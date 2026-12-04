@@ -31,7 +31,8 @@ own share is in its job summary. Mac-only code shows as not run.
   pip, several times faster); its download cache is keyed on the requirements files.
 - mypy restores its incremental cache from a compatible earlier run. The key includes its pinned version,
   runtime requirements and configuration; source changes are checked by mypy itself.
-- Windows starts Everything before installing Python dependencies, so indexing overlaps that work.
+- Windows starts Everything before installing Python dependencies. Nothing waits for its index: the core tests
+  start straight away, and only Everything's own test waits for it (up to four minutes) while the others run.
 - The Windows GUI tests have their own job, beside the core tests. There they run one at a time (the windows
   share one real desktop, and keyboard focus can't be shared); the three layout checks run side by side.
 - On Linux (offscreen, nothing shared) the GUI tests run in parallel too, each file's tests on one worker
