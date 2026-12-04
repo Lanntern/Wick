@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import detected
+from .tools import https_url
 
 
 @dataclass(frozen=True)
@@ -81,8 +82,8 @@ def download(addon: Addon, progress: Callable[[int, int], None] | None = None,
     try:
         h = hashlib.sha256()
         done = 0
-        req = urllib.request.Request(url or addon.url, headers={"User-Agent": "Wick"})
-        with os.fdopen(fd, "wb") as f, urllib.request.urlopen(req, timeout=60) as r:
+        req = urllib.request.Request(https_url(url or addon.url), headers={"User-Agent": "Wick"})  # noqa: S310 - https only (https_url)
+        with os.fdopen(fd, "wb") as f, urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310 - https only
             while chunk := r.read(1 << 20):
                 if cancel is not None and cancel.is_set():
                     raise Cancelled()

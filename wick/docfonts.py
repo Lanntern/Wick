@@ -317,7 +317,7 @@ def _tag(font, holder, data: bytes) -> None:
     """The subset tag the PDF standard asks for ("ABCDEF+Name"), on every name of the font."""
     import pikepdf
 
-    tag = "".join(chr(65 + b % 26) for b in hashlib.sha1(data).digest()[:6]) + "+"
+    tag = "".join(chr(65 + b % 26) for b in hashlib.sha1(data, usedforsecurity=False).digest()[:6]) + "+"
     name = str(holder.BaseFont)[1:]
     holder.BaseFont = pikepdf.Name("/" + tag + name)
     holder.FontDescriptor.FontName = pikepdf.Name("/" + tag + name)

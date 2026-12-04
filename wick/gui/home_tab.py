@@ -14,7 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import QAbstractItemView, QFrame, QHBoxLayout, QTreeWidget, QWidget
 
-from .. import overview
+from .. import overview, tools
 from ..fileops import BIN_NAME
 from ..formats import KIND_LABEL, human, plural, type_label
 from ..mediainfo import cadence_note, describe
@@ -377,7 +377,7 @@ class HomeTab(Page):
             if sys.platform == "win32":
                 import subprocess
 
-                subprocess.Popen(["explorer", "shell:RecycleBinFolder"])
+                subprocess.Popen([tools.windows_program("explorer.exe"), "shell:RecycleBinFolder"])
             else:
                 from .filelist import open_file
 

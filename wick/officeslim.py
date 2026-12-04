@@ -382,7 +382,7 @@ def epub_fonts(pkg: Package) -> int:
                 raise Protected("Copy-protected e-book")
             scrambled[unquote(uri.group(1))] = method.group(1)
     ident = _epub_identifier(pkg)
-    keys = {IDPF: hashlib.sha1(re.sub(r"[\x20\x09\x0d\x0a]", "", ident).encode()).digest()}
+    keys = {IDPF: hashlib.sha1(re.sub(r"[\x20\x09\x0d\x0a]", "", ident).encode(), usedforsecurity=False).digest()}
     try:
         keys[ADOBE] = uuid.UUID(ident.split(":")[-1]).bytes
     except ValueError:

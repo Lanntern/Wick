@@ -496,7 +496,7 @@ def _open_folder(folder: str) -> None:
     if sys.platform != "win32":
         return
     try:
-        os.startfile(folder)
+        os.startfile(folder)  # noqa: S606 - opens the folder in File Explorer
     except OSError:
         pass
 
@@ -510,6 +510,6 @@ def open_in_file_manager(path: str) -> None:
         if not _explorer_select([path]):
             _open_folder(path if os.path.isdir(path) else os.path.dirname(path))
     elif sys.platform == "darwin":
-        subprocess.Popen(["open", "-R", path])
+        subprocess.Popen(["/usr/bin/open", "-R", path])
     else:
-        subprocess.Popen(["xdg-open", os.path.dirname(path)])
+        subprocess.Popen(["xdg-open", os.path.dirname(path)])  # noqa: S607 - its place differs by system

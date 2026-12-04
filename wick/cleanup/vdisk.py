@@ -27,7 +27,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import powershell
+from .. import powershell, tools
 from .common import Candidate, cancelled
 
 IS_WINDOWS = sys.platform == "win32"
@@ -38,7 +38,8 @@ _NOWINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 def _wsl(*args: str, timeout: float = 60) -> subprocess.CompletedProcess | None:
     try:
-        return subprocess.run(["wsl.exe", *args], capture_output=True, timeout=timeout, creationflags=_NOWINDOW)
+        return subprocess.run([tools.windows_program("wsl.exe"), *args], capture_output=True, timeout=timeout,
+                              creationflags=_NOWINDOW)
     except (OSError, subprocess.SubprocessError):
         return None
 

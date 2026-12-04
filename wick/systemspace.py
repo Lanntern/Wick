@@ -114,7 +114,8 @@ def _snap_old_versions() -> int:
     if not shutil.which("snap"):
         return 0
     try:
-        out = subprocess.run(["snap", "list", "--all"], capture_output=True, text=True, timeout=30).stdout
+        out = subprocess.run(["snap", "list", "--all"],  # noqa: S607 - its place differs by distribution
+                             capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return 0
     total = 0

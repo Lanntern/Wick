@@ -122,7 +122,7 @@ def open_settings() -> None:
         return
     for target in ("windowsdefender:", "ms-settings:windowsdefender"):
         try:
-            os.startfile(target)
+            os.startfile(target)  # noqa: S606 - a Windows Security page, by its fixed address
             return
         except OSError:
             continue

@@ -168,7 +168,7 @@ def on_battery() -> bool | None:
             return None
     if sys.platform == "darwin":
         try:
-            out = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=5).stdout
+            out = subprocess.run(["/usr/bin/pmset", "-g", "batt"], capture_output=True, text=True, timeout=5).stdout
         except (OSError, subprocess.SubprocessError):
             return None
         if "InternalBattery" not in out:

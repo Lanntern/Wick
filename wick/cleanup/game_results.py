@@ -7,6 +7,8 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+from .. import tools
+
 URL = "https://raw.githubusercontent.com/IridiumIO/CompactGUI/database/database.json"
 PAGE = "https://github.com/IridiumIO/CompactGUI/wiki/Community-Compression-Results"
 MODES = ("xpress4k", "xpress8k", "xpress16k", "lzx")
@@ -65,8 +67,8 @@ def load() -> dict:
 def download() -> dict:
     if os.environ.get("WICK_NO_NETWORK"):
         raise RuntimeError("Network access is disabled")
-    request = urllib.request.Request(URL, headers={"User-Agent": "Wick game estimates"})
-    with urllib.request.urlopen(request, timeout=15) as response:
+    request = urllib.request.Request(tools.https_url(URL), headers={"User-Agent": "Wick game estimates"})  # noqa: S310 - https only (https_url)
+    with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310 - https only
         content = response.read(LIMIT + 1)
     if len(content) > LIMIT:
         raise ValueError("Community results exceed the download limit")

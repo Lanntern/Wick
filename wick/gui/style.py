@@ -470,7 +470,7 @@ def _asset(name: str, svg: str) -> str:
 
     folder = data_dir() / "ui"            # (in the app's own folder: removed with it, never left in %TEMP%)
     folder.mkdir(exist_ok=True)
-    path = folder / f"{name}-{hashlib.sha1(svg.encode()).hexdigest()[:10]}.svg"
+    path = folder / f"{name}-{hashlib.sha1(svg.encode(), usedforsecurity=False).hexdigest()[:10]}.svg"
     if not path.exists():
         path.write_text(svg, encoding="utf-8")
     return path.as_posix()

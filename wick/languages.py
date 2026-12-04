@@ -118,7 +118,8 @@ def _linux() -> list[str]:
         pass
     if not layouts:
         try:
-            out = subprocess.run(["setxkbmap", "-query"], capture_output=True, text=True, timeout=5).stdout
+            out = subprocess.run(["setxkbmap", "-query"],  # noqa: S607 - its place differs by distribution
+                                 capture_output=True, text=True, timeout=5).stdout
             layouts = next((ln.split(":", 1)[1].strip() for ln in out.splitlines() if ln.startswith("layout")), "")
         except (OSError, subprocess.SubprocessError):
             pass

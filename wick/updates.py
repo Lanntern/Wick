@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
+from .tools import https_url
 
 REPO = "Lanntern/Wick"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -97,10 +98,10 @@ def latest(timeout: float = 15) -> Release:
     import urllib.error  # (here, not at the top: loading the network code slows start-up)
     import urllib.request
 
-    req = urllib.request.Request(API, headers={"Accept": "application/vnd.github+json",
+    req = urllib.request.Request(https_url(API), headers={"Accept": "application/vnd.github+json",  # noqa: S310 - https only (https_url)
                                                "User-Agent": f"Wick/{__version__}"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - https only
             data = json.loads(r.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         if e.code == 404:

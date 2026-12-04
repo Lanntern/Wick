@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import powershell
+from .. import powershell, tools
 from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size
 
 IS_WINDOWS = sys.platform == "win32"
@@ -118,7 +118,8 @@ def _old_driver_bytes(cancel=None) -> int:
 def compact_os_state() -> bool | None:
     """Is Windows already compressed with Compact OS? None when it can't be told."""
     try:
-        out = subprocess.run(["compact.exe", "/compactos:query"], capture_output=True, text=True, timeout=60,
+        out = subprocess.run([tools.windows_program("compact.exe"), "/compactos:query"], capture_output=True,
+                             text=True, timeout=60,
                              creationflags=_NOWINDOW).stdout.lower()
     except (OSError, subprocess.SubprocessError):
         return None

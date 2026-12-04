@@ -187,6 +187,21 @@ class Cancelled(Exception):
     """Raised when the user cancels while a tool is running."""
 
 
+def windows_program(name: str) -> str:
+    """Windows' own copy of ``name`` by its full path (System32; explorer.exe is in the Windows folder). Started
+    by name alone, a program is looked for in the current folder and on PATH first, where something else could
+    have put a file with that name."""
+    root = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+    return str(root / name if name.lower() == "explorer.exe" else root / "System32" / name)
+
+
+def https_url(url: str) -> str:
+    """``url`` if it's https (what Wick downloads from), else ValueError: never a local file or another scheme."""
+    if not url.lower().startswith("https://"):
+        raise ValueError(f"Not an https address: {url[:80]}")
+    return url
+
+
 def app_dir() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent

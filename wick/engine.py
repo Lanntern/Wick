@@ -471,7 +471,7 @@ def tried_key(s: Settings, plan: Plan) -> str:
 
     d = {k: v for k, v in s.to_dict().items() if k not in _NOT_OUTPUT}
     blob = json.dumps([d, plan.route, plan.target_ext, plan.resize], sort_keys=True, default=str)
-    return hashlib.sha1(blob.encode()).hexdigest()[:16]
+    return hashlib.sha1(blob.encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 def already_tried(entry: FileEntry, plan: Plan, s: Settings) -> bool:
