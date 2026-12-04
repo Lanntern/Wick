@@ -35,7 +35,7 @@ fn clamped(b: &[u8], start: usize, end: usize) -> &[u8] {
 
 /// UTF-16-LE as Python decodes it with errors="replace".
 fn utf16(b: &[u8]) -> String {
-    let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
     let mut out = String::with_capacity(units.len());
     let mut it = char::decode_utf16(units.iter().copied()).peekable();
     while let Some(c) = it.next() {
