@@ -7,6 +7,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, cast
 
 from . import tools
 
@@ -16,6 +17,10 @@ def _int(value) -> int:
         return int(value or 0)
     except (TypeError, ValueError):
         return 0
+
+
+# An attached picture in an audio file: (stream index, codec, its stream tags in lower case).
+Picture = tuple[int, str, dict[str, str]]
 
 
 @dataclass
@@ -55,15 +60,15 @@ class VideoInfo:
     bit_rate: int              # whole file, bits/s
     main_video_index: int      # input stream index of the main video stream
     streams: list[StreamInfo] = field(default_factory=list)
-    tags: dict = field(default_factory=dict)   # container metadata
+    tags: dict[str, Any] = field(default_factory=dict)   # container metadata
     creation_time: str = ""
     cadence: int = 0           # N if one frame in every N is a repeat (24 fps stored as 30: 5); 0 = none found;
                                # NOT_MEASURED when repeated frames weren't looked for (the option was off)
     vfr: bool = False          # variable frame rate (phones)
     interlaced: bool = False   # fields, not frames (camcorders, TV recordings)
     hdr: str = ""              # "" (SDR), "HDR10", "HLG" or "Dolby Vision"
-    color: dict = field(default_factory=dict)       # primaries / transfer / matrix / range, as ffmpeg names them
-    mastering: dict = field(default_factory=dict)   # HDR10 mastering display + content light levels
+    color: dict[str, str] = field(default_factory=dict)       # primaries / transfer / matrix / range, as ffmpeg names them
+    mastering: dict[str, Any] = field(default_factory=dict)   # HDR10 mastering display + content light levels
     crop: tuple[int, int, int, int] | None = None   # (w, h, x, y) of the picture without black bars, when removed
     video_bit_rate: int = 0    # main picture only; never use the whole-file rate as a picture budget
     dv_profile: int = 0        # Dolby Vision profile (8: with a base layer other players show) and the base's
@@ -86,7 +91,7 @@ class VideoInfo:
     def subtitle_streams(self) -> list[StreamInfo]:
         return [s for s in self.streams if s.kind == "subtitle"]
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "codec": self.codec, "width": self.width, "height": self.height,
             "pix_fmt": self.pix_fmt, "fps": self.fps, "duration": self.duration,
@@ -107,13 +112,13 @@ def _fps(rate: str | None) -> float:
         return 0.0
 
 
-def probe_raw(path: Path) -> dict:
+def probe_raw(path: Path) -> dict[str, Any]:
     ffprobe = tools.require("ffprobe")
     proc = tools.run(
         [ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
         timeout=60,
     )
-    return json.loads(proc.stdout or "{}")
+    return cast("dict[str, Any]", json.loads(proc.stdout or "{}"))
 
 
 def _ratio(v) -> float:
@@ -126,9 +131,9 @@ def _ratio(v) -> float:
         return 0.0
 
 
-def _side_data_mastering(side_data: list) -> dict:
+def _side_data_mastering(side_data: list[Any]) -> dict[str, Any]:
     """HDR10 mastering-display and content-light values from ffprobe side data (a stream's or a frame's)."""
-    out: dict = {}
+    out: dict[str, Any] = {}
     for sd in side_data or []:
         t = str(sd.get("side_data_type", ""))
         if "Mastering display" in t:
@@ -142,7 +147,7 @@ def _side_data_mastering(side_data: list) -> dict:
     return out
 
 
-def _mastering(path: Path, index: int, stream_side_data: list | None = None) -> dict:
+def _mastering(path: Path, index: int, stream_side_data: list[Any] | None = None) -> dict[str, Any]:
     """HDR10 mastering-display and content-light metadata (kept when re-encoding). MKV and MP4 files usually carry
     it in the stream's own information, already read; only otherwise is the first frame read for it."""
     known = _side_data_mastering(stream_side_data or [])
@@ -293,7 +298,7 @@ def detect_cadence(path: Path, info: VideoInfo, seconds: float = 3.0) -> int:
     for hw in ((["-hwaccel", "auto"],) if _hw_decode_ok else ()) + ([],):
         try:
             ffmpeg = tools.require("ffmpeg")
-            proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", *hw,
+            proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, *hw,
                               "-ss", f"{start:.2f}", "-t", f"{seconds:.2f}", "-i", str(path),
                               "-map", f"0:{info.main_video_index}", "-an", "-sn", "-vf",
                               "scale=192:-2:flags=fast_bilinear,format=gray,tblend=all_mode=difference,signalstats,"
@@ -339,9 +344,9 @@ class AudioInfo:
     audio_index: int           # input stream index of the audio stream
     cover_index: int = -1      # attached picture (album art) stream, -1 if none
     cover_codec: str = ""
-    tags: dict = field(default_factory=dict)
+    tags: dict[str, Any] = field(default_factory=dict)
     # Every attached picture (album art: front, back, booklet...): (stream index, codec, its tags).
-    pictures: list = field(default_factory=list)
+    pictures: list[Picture] = field(default_factory=list)   # (stream index, codec, its tags)
 
 
 def probe_audio(path: Path, allow_video: bool = False) -> AudioInfo | None:
@@ -354,7 +359,7 @@ def probe_audio(path: Path, allow_video: bool = False) -> AudioInfo | None:
         ignored("probe.probe_audio")
         return None
     audio, cover = None, None
-    pictures = []
+    pictures: list[Picture] = []
     for st in data.get("streams", []):
         kind = st.get("codec_type")
         if kind == "audio" and (audio is None or (st.get("disposition", {}).get("default")

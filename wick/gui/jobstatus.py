@@ -12,6 +12,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QPixmap
@@ -22,9 +23,10 @@ from ..engine import CANCELLED, DONE, FAILED
 from ..eta import TimeLeft, say
 from ..formats import human, plural
 from ..log import ignored, log_file
+from .controls import ProgressBar
 from .filelist import open_file
 from .style import Space, Type, tokens
-from .widgets import Card, ElidedLabel, FlowLayout, ProgressBar, button, clear_layout, text
+from .widgets import Card, ElidedLabel, FlowLayout, button, clear_layout, text
 
 
 def _elapsed(seconds: float) -> str:
@@ -180,7 +182,7 @@ class JobStatus(Card):
         self.report_btn = button("Save Report…", "", None, "Save every file's result, sizes and where it was saved "
                                                          "as a spreadsheet (CSV)")
         self.report_btn.clicked.connect(self._save_report)
-        self._results: list = []
+        self._results: list[Any] = []
         self.undo_btn = button("Undo", "", "undo", "Put the originals back and remove the results. You'll be asked "
                                                    "first.")
         self.undo_btn.clicked.connect(self._undo)
@@ -219,7 +221,7 @@ class JobStatus(Card):
         self._tick.timeout.connect(self._render)
         self._outputs: list[Path] = []
         self._details = ""
-        self._running: dict[int, list] = {}      # id(entry) -> [name, size, step, fraction]
+        self._running: dict[int, list[Any]] = {}      # id(entry) -> [name, size, step, fraction]
         self._stage_times: dict[int, float] = {}
         self._activity: dict[int, float] = {}
         self._stall_logged: set[int] = set()

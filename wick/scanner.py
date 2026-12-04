@@ -353,7 +353,7 @@ def _walk(result: ScanResult, root: Path, settings: Settings, progress: Progress
           cancel: threading.Event | None, seen: set[str],
           found: Callable[[FileEntry], None] | None = None) -> None:
 
-    def enter(c: os.DirEntry) -> bool:
+    def enter(c: os.DirEntry[str]) -> bool:
         if c.name.lower() in EXCLUDED_DIR_NAMES or c.name.startswith(PARTS_PREFIX):
             return False
         if is_library(c.name):          # (Photos and other apps' libraries: see protected.py)

@@ -20,9 +20,10 @@ from PySide6.QtWidgets import (
 
 from .cleanup_section import ScanWorker, ToolSection
 from .cleanup_tools import tools
-from .dialogs import inform
+from .dialogs import dialog_buttons, dialog_layout, inform
+from .prefs import stored
 from .style import Space
-from .widgets import Page, button, dialog_buttons, dialog_layout
+from .widgets import Page, button
 
 # ---------------------------------------------------------------- page
 
@@ -46,7 +47,7 @@ class CleanupTab(Page):
             self.stack.addWidget(QWidget())               # (a placeholder until the tool is first shown)
         self.tabs.currentChanged.connect(self._show_tool)
         self._show_tool(0)
-        last = str(self.win.qsettings.value("cleanup/last_tool", "", str))        # open where it was left
+        last = stored(self.win.qsettings, "cleanup/last_tool", "")        # open where it was left
         index = next((i for i, tool in enumerate(self._tools) if tool.key == last and not tool.available()), 0)
         if index:
             self.tabs.setCurrentIndex(index)

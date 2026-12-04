@@ -15,6 +15,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ..formats import plural
 from .common import Candidate, ScanResult, cancelled, cloud_only
@@ -93,7 +94,7 @@ def _pct(part: int, whole: int) -> str:
     return f"{p:.0f}%" if p >= 1 else "<1%"
 
 
-def _forget(dirs: list[_Dir], parent: int, size: int, files: int, folder: int = -1, name: str = "") -> Callable:
+def _forget(dirs: list[_Dir], parent: int, size: int, files: int, folder: int = -1, name: str = "") -> Callable[..., Any]:
     """Take a removed folder (or file) out of the measurements."""
     def forget() -> None:
         node = dirs[parent]
@@ -140,12 +141,12 @@ def _folder(dirs: list[_Dir], i: int, whole: int, parent_name: str) -> Candidate
         detail = f"{_pct(node.size, whole)} of {parent_name} · {detail}"
     if locked and node.parent >= 0:
         detail += " · apps and Windows need this folder as it is"
-    extra: dict = {"children": _children(dirs, i) if node.subdirs or node.files else None, "locked": locked,
+    extra: dict[str, Any] = {"children": _children(dirs, i) if node.subdirs or node.files else None, "locked": locked,
                    "forget": _forget(dirs, node.parent, node.size, node.files, folder=i) if node.parent >= 0 else None}
     return Candidate(p, node.size, title=p.name or str(p), detail=detail, selected=False, is_dir=True, extra=extra)
 
 
-def find_folder_sizes(roots: list[Path], progress: Callable | None = None,
+def find_folder_sizes(roots: list[Path], progress: Callable[..., Any] | None = None,
                       cancel: threading.Event | None = None) -> ScanResult:
     dirs = _measure(roots, progress, cancel)
     tops = [i for i, d in enumerate(dirs) if d.parent < 0]

@@ -24,8 +24,8 @@ from .fileops import remove_quietly, temp_name
 from .images import VerificationFailed
 from .log import ignored
 from .plan import Plan
-from .probe import AudioInfo, probe_audio
-from .settings import Settings
+from .probe import AudioInfo, Picture, probe_audio
+from .settings import AudioSettings
 
 LOSSLESS_CODECS = {"flac", "alac", "ape", "wavpack", "tta", "mlp", "truehd", "wmalossless", "shorten"}
 
@@ -82,7 +82,7 @@ def cd_target(info: AudioInfo) -> tuple[int | None, int | None]:
     return rate, bits
 
 
-def flac_problem(info: AudioInfo, s: Settings) -> str:
+def flac_problem(info: AudioInfo, s: AudioSettings) -> str:
     """Why this source can't be stored losslessly as FLAC ("" if it can)."""
     if s.audio_cd_quality and cd_target(info)[1]:
         return ""  # becomes 16-bit anyway
@@ -98,7 +98,7 @@ def identical_channels(src: Path, info: AudioInfo, exact: bool) -> bool:
     if info.channels != 2:
         return False
     ffmpeg = tools.require("ffmpeg")
-    proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-i", str(src), "-map", f"0:{info.audio_index}",
+    proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, "-i", str(src), "-map", f"0:{info.audio_index}",
                       "-af", "pan=mono|c0=c0-c1,astats=metadata=0:measure_perchannel=none:measure_overall=Peak_level",
                       "-f", "null", "-"], timeout=1800, check=False)
     m = re.search(r"Peak level dB:\s*(-?inf|-?[0-9.]+)", proc.stderr)
@@ -147,13 +147,17 @@ def _cover_bytes(src: Path, info: AudioInfo, index: int | None = None) -> bytes:
     if index < 0 or codec not in ("mjpeg", "png"):
         return b""
     ffmpeg = tools.require("ffmpeg")
-    proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(src), "-map",
+    proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(src), "-map",
                       f"0:{index}", "-c", "copy", "-f", "image2pipe", "-"], timeout=120, text=False,
                      check=False)
     return (proc.stdout or b"") if proc.returncode == 0 else b""
 
 
-def pictures_of(info: AudioInfo) -> list[tuple[int, str, dict]]:
+# A picture to put in the output: (stream index, its smaller copy or None to copy it as it is, its tags).
+SmallPicture = tuple[int, Path | None, dict[str, str]]
+
+
+def pictures_of(info: AudioInfo) -> list[Picture]:
     """The pictures that travel along (JPEG and PNG), front cover first; older probes knew only the cover."""
     pics = [p for p in info.pictures if p[1] in ("mjpeg", "png")]
     if not pics and info.cover_index >= 0 and info.cover_codec in ("mjpeg", "png"):
@@ -161,9 +165,9 @@ def pictures_of(info: AudioInfo) -> list[tuple[int, str, dict]]:
     return sorted(pics, key=lambda p: p[0] != info.cover_index)
 
 
-def small_pictures(src: Path, info: AudioInfo, folder: Path | None = None) -> tuple[list, int]:
+def small_pictures(src: Path, info: AudioInfo, folder: Path | None = None) -> tuple[list[SmallPicture], int]:
     """[(stream index, the picture stored smaller or None to copy it as it is, its tags)], bytes saved."""
-    out: list[tuple[int, Path | None, dict]] = []
+    out: list[SmallPicture] = []
     saved = 0
     for index, _codec, tags in pictures_of(info):
         data = _cover_bytes(src, info, index)
@@ -178,7 +182,7 @@ def small_pictures(src: Path, info: AudioInfo, folder: Path | None = None) -> tu
     return out, saved
 
 
-def _picture_args(pictures: list, first_input: int) -> tuple[list[str], list[str]]:
+def _picture_args(pictures: list[SmallPicture], first_input: int) -> tuple[list[str], list[str]]:
     """(input arguments, output arguments) that put every picture in: copied, or from its smaller file. The
     smaller ones lose their stream tags on the way in, so the title and type ("Cover (back)") are set again."""
     inputs, outputs = [], []
@@ -212,14 +216,14 @@ def settings_tag(fmt: str, kbps: int, speech: bool) -> str:
     return "; ".join(x for x in (__version__, f"{fmt} {kbps}k" if kbps else fmt, "speech" if speech else "") if x)
 
 
-def build_args(src: Path, dst: Path, info: AudioInfo, s: Settings, fmt: str, mono: bool,
+def build_args(src: Path, dst: Path, info: AudioInfo, s: AudioSettings, fmt: str, mono: bool,
                meta: Path | None = None, kbps: int = 0, rate: int = 0, channels: int = 0,
-               pictures: list | None = None, speech: bool = False) -> list[str]:
+               pictures: list[SmallPicture] | None = None, speech: bool = False) -> list[str]:
     """``kbps``, ``rate`` and ``channels`` (Convert's per-file settings) override the automatic choices.
     ``pictures``: from small_pictures (every picture copied when None). ``speech``: mono, at the speech
     bitrate. Opus keeps only the front cover (in ``meta``)."""
     ffmpeg = tools.require("ffmpeg")
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1", "-nostats",
+    args = [ffmpeg, *tools.FFMPEG_JOB,
             "-i", str(src)]
     if meta is not None:
         args += ["-i", str(meta)]
@@ -286,7 +290,7 @@ def is_speech(src: Path, info: AudioInfo) -> bool:
     rate = 16000
     verdicts = []
     for at in (0.2, 0.5, 0.8):
-        p = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{info.duration * at:.1f}", "-t",
+        p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{info.duration * at:.1f}", "-t",
                        "30", "-i", str(src), "-map", f"0:{info.audio_index}", "-ac", "2", "-ar", str(rate), "-f",
                        "s16le", "-"], timeout=120, check=False, text=False)
         pcm = np.frombuffer(p.stdout or b"", dtype="<i2").astype(np.float32)
@@ -330,7 +334,7 @@ def upsampled_from(src: Path, info: AudioInfo) -> int:
     n = 16384
     power = np.zeros(n // 2 + 1)
     for at in (0.25, 0.5, 0.75):
-        p = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{info.duration * at:.1f}", "-t",
+        p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{info.duration * at:.1f}", "-t",
                        "10", "-i", str(src), "-map", f"0:{info.audio_index}", "-ac", "1", "-f", "f32le", "-"],
                       timeout=120, check=False, text=False)
         pcm = np.frombuffer(p.stdout or b"", dtype="<f4")
@@ -438,7 +442,7 @@ def trim_padding(src: Path, dst: Path) -> int:
 def pcm_md5(path: Path, stream: str, mono: bool = False) -> str:
     """MD5 of the decoded audio as 32-bit samples (comparable across WAV, FLAC, ALAC...)."""
     ffmpeg = tools.require("ffmpeg")
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(path), "-map", stream]
+    args = [ffmpeg, *tools.FFMPEG_QUIET, "-i", str(path), "-map", stream]
     if mono:
         args += ["-af", "pan=mono|c0=c0"]
     out = tools.run(args + ["-c:a", "pcm_s32le", "-f", "md5", "-"], timeout=3600).stdout
@@ -464,13 +468,13 @@ def verify_audio(src: Path, info: AudioInfo, out: Path, fmt: str, mono: bool, ex
             raise VerificationFailed("decoded audio differs from the original")
         return
     ffmpeg = tools.require("ffmpeg")
-    proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(out), "-map",
+    proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(out), "-map",
                       f"0:{got.audio_index}", "-f", "null", "-"], timeout=3600, check=False)
     if proc.returncode != 0 or proc.stderr.strip():
         raise VerificationFailed("result doesn't decode cleanly")
 
 
-def convert_audio(src: Path, info: AudioInfo, plan: Plan, s: Settings,
+def convert_audio(src: Path, info: AudioInfo, plan: Plan, s: AudioSettings,
                   on_progress: Callable[[float], None] | None = None,
                   cancel: threading.Event | None = None, kbps: int = 0, rate: int = 0, channels: int = 0) -> Path:
     """Encode to a temp file next to ``src``, verify it, and return its path."""
@@ -549,7 +553,7 @@ def _shrink_art(src: Path, info: AudioInfo, plan: Plan, on_progress, cancel) -> 
     out = temp_name(src.parent, src.suffix)
     ffmpeg = tools.require("ffmpeg")
     pic_in, pic_out = _picture_args(pictures, 1)
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1", "-nostats",
+    args = [ffmpeg, *tools.FFMPEG_JOB,
             "-i", str(src), *pic_in, "-map", f"0:{info.audio_index}", *pic_out, "-c:a", "copy",
             "-map_metadata", "0"]
     if src.suffix.lower() == ".mp3":

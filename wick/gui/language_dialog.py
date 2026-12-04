@@ -6,8 +6,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QLineEdit, QListWidget, QListWidgetItem
 
 from .. import languages
+from .dialogs import dialog_buttons, dialog_layout
 from .style import Size, Type
-from .widgets import button, dialog_buttons, dialog_layout, text
+from .widgets import button, text
 
 
 class LanguageDialog(QDialog):

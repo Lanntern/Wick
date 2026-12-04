@@ -7,9 +7,10 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QDialog, QFrame, QHeaderView, QTableWidget, QTableWidgetItem
 
 from ..activity import Activity
+from .dialogs import dialog_buttons, dialog_layout
 from .header import Header
 from .style import Size
-from .widgets import button, dialog_buttons, dialog_layout
+from .widgets import button
 
 
 class ActivityMonitor:

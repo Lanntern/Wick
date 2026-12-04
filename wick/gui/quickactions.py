@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import uuid
 from pathlib import Path
+from typing import Any
 
 ITEMS = {"Compress with Wick": [], "Convert with Wick…": ["--convert", "choose"]}
 
@@ -29,7 +30,7 @@ def installed() -> bool:
     return all(p.is_dir() for p in workflow_paths())
 
 
-def _document(command: str) -> dict:
+def _document(command: str) -> dict[str, Any]:
     """An Automator Quick Action: Run Shell Script with Finder's selected files as arguments."""
     return {
         "AMApplicationBuild": "523", "AMApplicationVersion": "2.10", "AMDocumentVersion": "2",
@@ -64,7 +65,7 @@ def _document(command: str) -> dict:
     }
 
 
-def _info(name: str) -> dict:
+def _info(name: str) -> dict[str, Any]:
     return {"NSServices": [{"NSMenuItem": {"default": name}, "NSMessage": "runWorkflowAsService",
                             "NSRequiredContext": {"NSApplicationIdentifier": "com.apple.finder"},
                             "NSSendFileTypes": ["public.item"]}]}

@@ -14,6 +14,7 @@ import sys
 
 from ..log import log
 from ..macobjc import Pool, cls, nsstring, sel, send
+from .prefs import stored
 from .style import icon_pixmap
 
 IS_WINDOWS = sys.platform == "win32"
@@ -39,9 +40,13 @@ class _ThumbButton(ctypes.Structure):
 
 def _hicon(name: str, size: int, light_taskbar: bool):
     """A Windows icon handle from one of the app's line icons (white on a dark taskbar, dark on a light one)."""
+    if sys.platform != "win32":
+        return None
     from ctypes import wintypes
 
     from PySide6.QtGui import QImage
+
+    from .com import bitmap_header
 
 
     img = icon_pixmap(name, "#202020" if light_taskbar else "#FFFFFF", size, 1.0, 2.0).toImage() \
@@ -49,22 +54,16 @@ def _hicon(name: str, size: int, light_taskbar: bool):
     w, h = img.width(), img.height()
     bits = bytes(img.constBits())[: w * h * 4]           # BGRA, top-down
 
-    class BitmapInfoHeader(ctypes.Structure):
-        _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
-                    ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
-                    ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long),
-                    ("biYPelsPerMeter", ctypes.c_long), ("biClrUsed", wintypes.DWORD),
-                    ("biClrImportant", wintypes.DWORD)]
 
     class IconInfo(ctypes.Structure):
         _fields_ = [("fIcon", wintypes.BOOL), ("xHotspot", wintypes.DWORD), ("yHotspot", wintypes.DWORD),
                     ("hbmMask", wintypes.HBITMAP), ("hbmColor", wintypes.HBITMAP)]
 
-    gdi, user = ctypes.windll.gdi32, ctypes.windll.user32  # type: ignore[attr-defined]
+    gdi, user = ctypes.windll.gdi32, ctypes.windll.user32
     gdi.CreateDIBSection.restype = wintypes.HBITMAP
     gdi.CreateBitmap.restype = wintypes.HBITMAP
     user.CreateIconIndirect.restype = wintypes.HICON
-    header = BitmapInfoHeader(ctypes.sizeof(BitmapInfoHeader), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+    header = bitmap_header(w, h)
     pixels = ctypes.c_void_p()
     color = gdi.CreateDIBSection(None, ctypes.byref(header), 0, ctypes.byref(pixels), None, 0)
     if not color:
@@ -110,7 +109,7 @@ class Taskbar:
             self._setup_dock_menu()
         if IS_WINDOWS:
             try:
-                self._created_msg = ctypes.windll.user32.RegisterWindowMessageW("TaskbarButtonCreated")  # type: ignore[attr-defined]
+                self._created_msg = ctypes.windll.user32.RegisterWindowMessageW("TaskbarButtonCreated")
             except Exception:  # noqa: BLE001
                 from wick.log import ignored
                 ignored("gui.taskbar.__init__")
@@ -118,11 +117,11 @@ class Taskbar:
     # ------------------------------------------------------------- settings
     @property
     def show_progress(self) -> bool:
-        return bool(self.qs.value("taskbar/progress", True, bool))
+        return stored(self.qs, "taskbar/progress", True)
 
     @property
     def show_buttons(self) -> bool:
-        return bool(self.qs.value("taskbar/buttons", True, bool))
+        return stored(self.qs, "taskbar/buttons", True)
 
     # ------------------------------------------------------------- COM
     def _taskbar(self):
@@ -130,7 +129,7 @@ class Taskbar:
             return None
         if self._list is None:
             try:
-                from .jumplist import create_instance
+                from .com import create_instance
 
                 tb = create_instance(CLSID_TaskbarList, IID_ITaskbarList3)
                 tb.call(_HR_INIT, ())
@@ -248,11 +247,13 @@ class Taskbar:
 
     # ------------------------------------------------------------- thumbnail buttons
     def _button_array(self):
+        if sys.platform != "win32":
+            raise OSError("Windows only")
         panel = self.active_panel()
         visible = panel is not None and self.show_buttons
         paused = bool(visible and getattr(panel, "_paused_reason", ""))
         light = _light_taskbar()
-        size = ctypes.windll.user32.GetSystemMetrics(49) or 16  # type: ignore[attr-defined]  # SM_CXSMICON
+        size = ctypes.windll.user32.GetSystemMetrics(49) or 16  # SM_CXSMICON
         arr = (_ThumbButton * 2)()
         for i, (bid, name, tip) in enumerate((
                 (PAUSE_ID, "play" if paused else "pause", "Resume" if paused else "Pause after the current file"),
@@ -268,6 +269,8 @@ class Taskbar:
         return arr
 
     def _update_buttons(self) -> None:
+        if sys.platform != "win32":
+            return
         tb = self._taskbar()
         if tb is None:
             return
@@ -282,7 +285,7 @@ class Taskbar:
         finally:
             for b in arr:
                 if b.hIcon:
-                    ctypes.windll.user32.DestroyIcon(ctypes.c_void_p(b.hIcon))  # type: ignore[attr-defined]
+                    ctypes.windll.user32.DestroyIcon(ctypes.c_void_p(b.hIcon))
 
     # ------------------------------------------------------------- window messages
     def native_event(self, msg) -> bool:

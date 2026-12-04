@@ -1,0 +1,5 @@
+# The Rust version CI and local builds use (a newer clippy brings new lints: update this on purpose).
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

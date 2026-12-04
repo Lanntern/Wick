@@ -9,6 +9,7 @@ import sys
 import time
 from functools import lru_cache
 from pathlib import Path
+from typing import cast
 
 from .formats import TEMP_PREFIX
 
@@ -105,9 +106,11 @@ def set_windows_creation_time(path: Path, ns: int) -> None:
 
 @lru_cache(maxsize=64)
 def _drive_type(root: str) -> int:
+    if sys.platform != "win32":
+        return 0                       # (DRIVE_UNKNOWN)
     import ctypes
 
-    return ctypes.windll.kernel32.GetDriveTypeW(root)  # type: ignore[attr-defined]
+    return cast(int, ctypes.windll.kernel32.GetDriveTypeW(root))
 
 
 def trash_available(path: Path) -> bool:
@@ -145,7 +148,7 @@ def recycle_bin_capacity(path: Path) -> int | None:
         import ctypes
         import winreg
 
-        k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        k32 = ctypes.windll.kernel32
         buf = ctypes.create_unicode_buffer(300)
         if not k32.GetVolumePathNameW(str(path), buf, 300):
             return None
@@ -258,7 +261,7 @@ def notify_shell(created=(), updated=(), deleted=()) -> None:
     try:
         import ctypes
 
-        shell32 = ctypes.windll.shell32  # type: ignore[attr-defined]
+        shell32 = ctypes.windll.shell32
         folders = set()
         for event, paths in ((_SHCNE_CREATE, created), (_SHCNE_UPDATEITEM, updated), (_SHCNE_DELETE, deleted)):
             for p in paths:
@@ -285,7 +288,7 @@ def supports_block_clone(path: Path) -> bool:
     try:
         import ctypes
 
-        k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        k32 = ctypes.windll.kernel32
         root = ctypes.create_unicode_buffer(300)
         if not k32.GetVolumePathNameW(str(path), root, 300):
             return False
@@ -321,7 +324,7 @@ def clone_file(src: Path, dst: Path) -> None:
         _fields_ = [("FileHandle", wintypes.HANDLE), ("SourceFileOffset", ctypes.c_int64),
                     ("TargetFileOffset", ctypes.c_int64), ("ByteCount", ctypes.c_int64)]
 
-    k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    k32 = ctypes.windll.kernel32
     k32.CreateFileW.restype = wintypes.HANDLE
     invalid = wintypes.HANDLE(-1).value
     GENERIC_READ, GENERIC_WRITE, SHARE_READ, OPEN_EXISTING, CREATE_NEW = 0x80000000, 0x40000000, 0x1, 3, 1

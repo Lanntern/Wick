@@ -57,7 +57,7 @@ def _matches(names: set[str], patterns: tuple[str, ...]) -> bool:
     return False
 
 
-def _listing(d: Path) -> list[os.DirEntry] | None:
+def _listing(d: Path) -> list[os.DirEntry[str]] | None:
     try:
         with os.scandir(d) as it:
             return list(it)
@@ -65,7 +65,7 @@ def _listing(d: Path) -> list[os.DirEntry] | None:
         return None
 
 
-def _is_link(e: os.DirEntry) -> bool:
+def _is_link(e: os.DirEntry[str]) -> bool:
     """Symlinks and Windows junctions/mount points: never followed, never removed through (see walk.is_link)."""
 
     return is_link(e)
@@ -171,7 +171,7 @@ def _scan_projects(roots: list[Path], progress: ProgressFn | None, cancel: threa
     return found
 
 
-def _rebuildable(e: os.DirEntry, beside: Path, names: set[str]) -> _Found | None:
+def _rebuildable(e: os.DirEntry[str], beside: Path, names: set[str]) -> _Found | None:
     """Folder ``e`` (in ``beside``, whose entries are ``names``) if a rule says it can be rebuilt."""
     p = Path(e.path)
     rule = next((r for r in BY_NAME.get(e.name, ()) if not r.next_to or _matches(names, r.next_to)), None)
@@ -187,7 +187,7 @@ def _rebuildable(e: os.DirEntry, beside: Path, names: set[str]) -> _Found | None
     return _Found(p, beside, rule.what, _restore_for(rule, names), warning, rule.kind)
 
 
-def _worth_entering(e: os.DirEntry) -> bool:
+def _worth_entering(e: os.DirEntry[str]) -> bool:
     """Not hidden, not a system folder, not the Mac's Library, not one never worth looking in."""
     if e.name.lower() in NEVER_ENTER or e.name.startswith(".") or Path(e.path) == Path.home() / "Library":
         return False

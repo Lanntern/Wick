@@ -10,11 +10,11 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import QDialog, QFrame, QVBoxLayout
 
-from .. import systemspace
+from .. import systemspace, tools
 from ..formats import human
-from .dialogs import ask, inform
+from .dialogs import ask, dialog_buttons, dialog_layout, inform
 from .style import Space, Type
-from .widgets import Card, button, clear_layout, dialog_buttons, dialog_layout, hbox, text
+from .widgets import Card, button, clear_layout, hbox, text
 
 
 class _Measure(QThread):
@@ -92,7 +92,7 @@ class HiddenSpaceDialog(QDialog):
                 inform(self, "Hibernation is still on", "Windows didn't allow the change.")
         elif h.action == systemspace.RESTORE_POINTS:
             try:
-                subprocess.Popen(["SystemPropertiesProtection.exe"])
+                subprocess.Popen([tools.windows_program("SystemPropertiesProtection.exe")])
             except OSError as e:
                 inform(self, "System Protection didn't open", str(e))
         elif h.action == systemspace.VIRTUAL_DISKS:

@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 import threading
 import time
-from typing import cast
 
 from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtGui import QGuiApplication
@@ -18,12 +17,14 @@ from ..formats import human
 from ..log import diagnostics
 from . import devmode, integration
 from . import style as _style
+from .controls import ToggleSwitch
 from .dialogs import ask, inform, warn
 from .main_window import MainWindow
+from .prefs import stored
 from .scroll_effects import EdgeScrollArea
 from .style import Space, Type
 from .theme import THEMES
-from .widgets import Card, Page, ToggleSwitch, button, text
+from .widgets import Card, Page, button, text
 
 CONTENT_MAX_WIDTH = 760
 HISTORY_CHOICES = [("Forever", 0), ("1 year", 365), ("6 months", 182), ("3 months", 91), ("1 month", 30),
@@ -47,7 +48,7 @@ def setting_row(title: str, description: str, control: QWidget, help_text: str =
     left = row.text_column = QVBoxLayout()
     left.setSpacing(Space.XXS)
     if help_text:
-        from .widgets import HelpTip
+        from .controls import HelpTip
 
         head = QHBoxLayout()
         head.setSpacing(Space.S)
@@ -98,32 +99,32 @@ class AppSettingsTab(Page):
         self.theme = QComboBox()
         for label, value in THEMES:
             self.theme.addItem(label, value)
-        self.theme.setCurrentIndex(max(0, self.theme.findData(self.qs.value("theme", "system", str))))
+        self.theme.setCurrentIndex(max(0, self.theme.findData(stored(self.qs, "theme", "system"))))
         self.theme.currentIndexChanged.connect(self._theme_changed)
         card.lay.addWidget(setting_row("Theme", "", self.theme))
 
         if _style.windows_accent() is not None:
             card.lay.addWidget(separator())
             self.system_accent = ToggleSwitch("Use the Windows accent color")
-            self.system_accent.setChecked(self.qs.value("accent/system", False, bool))
+            self.system_accent.setChecked(stored(self.qs, "accent/system", False))
             self.system_accent.toggled.connect(self._accent_toggled)
             card.lay.addWidget(setting_row("Use the Windows accent color", "", self.system_accent))
         card.lay.addWidget(separator())
         self.hover = ToggleSwitch("Preview on hover")
-        self.hover.setChecked(self.qs.value("hover_preview", True, bool))
+        self.hover.setChecked(stored(self.qs, "hover_preview", True))
         self.hover.toggled.connect(self._hover_toggled)
         card.lay.addWidget(setting_row("Preview on hover", "Press Space to preview the selected file.",
                                        self.hover))
         card.lay.addWidget(separator())
         self.auto = ToggleSwitch("Scan when Wick starts")
-        self.auto.setChecked(self.qs.value("home/auto_analyze", True, bool))
+        self.auto.setChecked(stored(self.qs, "home/auto_analyze", True))
         self.auto.toggled.connect(lambda on: self.qs.setValue("home/auto_analyze", on))
         card.lay.addWidget(setting_row("Scan when Wick starts", "Home checks your folders for savings in the "
                                                                 "background.",
                                        self.auto))
         card.lay.addWidget(separator())
         self.monthly = ToggleSwitch("Check for savings once a month")
-        self.monthly.setChecked(self.qs.value("monthly_check", False, bool))
+        self.monthly.setChecked(stored(self.qs, "monthly_check", False))
         self.monthly.toggled.connect(lambda on: self.qs.setValue("monthly_check", on))
         card.lay.addWidget(setting_row("Check for savings once a month",
                                        "Lets you know when 1 GB or more could be freed.", self.monthly))
@@ -133,7 +134,7 @@ class AppSettingsTab(Page):
         self.low_space.setAccessibleName("When a drive is almost full")
         for value, label in MainWindow.LOW_SPACE_CHOICES.items():
             self.low_space.addItem(label, value)
-        self.low_space.setCurrentIndex(max(0, self.low_space.findData(self.qs.value("low_space", "notify", str))))
+        self.low_space.setCurrentIndex(max(0, self.low_space.findData(stored(self.qs, "low_space", "notify"))))
         self.low_space.activated.connect(lambda _i: self.qs.setValue("low_space", self.low_space.currentData()))
         card.lay.addWidget(setting_row(
             "When a drive is almost full",
@@ -159,7 +160,7 @@ class AppSettingsTab(Page):
             menu_row.hide()
             sep.hide()
         self.quick = ToggleSwitch("Compress right away from the context menu")
-        self.quick.setChecked(self.qs.value("explorer/quick", False, bool))
+        self.quick.setChecked(stored(self.qs, "explorer/quick", False))
         self.quick.toggled.connect(lambda on: self.qs.setValue("explorer/quick", on))
         card.lay.addWidget(setting_row("Compress right away from the context menu",
                                        "Files sent to Wick are compressed with your current options without opening "
@@ -173,7 +174,7 @@ class AppSettingsTab(Page):
                                        self.autostart))
         card.lay.addWidget(separator())
         self.close_to_tray = ToggleSwitch(f"Keep running in the {integration.TRAY}")
-        self.close_to_tray.setChecked(self.qs.value("close_to_tray", True, bool))
+        self.close_to_tray.setChecked(stored(self.qs, "close_to_tray", True))
         self.close_to_tray.toggled.connect(lambda on: self.qs.setValue("close_to_tray", on))
         card.lay.addWidget(setting_row(f"Keep running in the {integration.TRAY}",
                                        "Closing the window doesn't stop watched folders.",
@@ -181,7 +182,7 @@ class AppSettingsTab(Page):
         if integration.IS_MAC:
             card.lay.addWidget(separator())
             self.taskbar_progress = ToggleSwitch("Progress on the Dock icon")
-            self.taskbar_progress.setChecked(self.qs.value("taskbar/progress", True, bool))
+            self.taskbar_progress.setChecked(stored(self.qs, "taskbar/progress", True))
             self.taskbar_progress.toggled.connect(lambda on: self._taskbar_setting("taskbar/progress", on))
             card.lay.addWidget(setting_row("Progress on the Dock icon", "How far a job is, ‖ when paused and ! if "
                                                                         "something failed. Pause and Stop are in the "
@@ -189,19 +190,19 @@ class AppSettingsTab(Page):
         if integration.IS_WINDOWS:
             card.lay.addWidget(separator())
             self.taskbar_progress = ToggleSwitch("Progress on the taskbar")
-            self.taskbar_progress.setChecked(self.qs.value("taskbar/progress", True, bool))
+            self.taskbar_progress.setChecked(stored(self.qs, "taskbar/progress", True))
             self.taskbar_progress.toggled.connect(lambda on: self._taskbar_setting("taskbar/progress", on))
             card.lay.addWidget(setting_row("Progress on the taskbar", "Turns yellow when paused and red if "
                                                                       "something failed.", self.taskbar_progress))
             card.lay.addWidget(separator())
             self.taskbar_buttons = ToggleSwitch("Pause and Stop in the taskbar preview")
-            self.taskbar_buttons.setChecked(self.qs.value("taskbar/buttons", True, bool))
+            self.taskbar_buttons.setChecked(stored(self.qs, "taskbar/buttons", True))
             self.taskbar_buttons.toggled.connect(lambda on: self._taskbar_setting("taskbar/buttons", on))
             card.lay.addWidget(setting_row("Pause and Stop in the taskbar preview",
                                            "", self.taskbar_buttons))
             card.lay.addWidget(separator())
             self.native_notes = ToggleSwitch("Windows notifications")
-            self.native_notes.setChecked(self.qs.value("notifications/native", True, bool))
+            self.native_notes.setChecked(stored(self.qs, "notifications/native", True))
             self.native_notes.toggled.connect(lambda on: self.qs.setValue("notifications/native", on))
             card.lay.addWidget(setting_row("Windows notifications",
                                            "When it's off, the tray icon shows a short message instead.", self.native_notes))
@@ -211,13 +212,13 @@ class AppSettingsTab(Page):
         col.addWidget(text("Power", Type.HEADLINE, bold=True, name="sectionTitle"))
         card = Card()
         self.keep_awake = ToggleSwitch("Keep the computer awake while working")
-        self.keep_awake.setChecked(self.qs.value("keep_awake", True, bool))
+        self.keep_awake.setChecked(stored(self.qs, "keep_awake", True))
         self.keep_awake.toggled.connect(self._keep_awake_toggled)
         card.lay.addWidget(setting_row("Keep the computer awake while working",
                                        "Sleep won't interrupt long jobs. The screen can still turn off.", self.keep_awake))
         card.lay.addWidget(separator())
         self.battery_pause = ToggleSwitch("Pause on battery power")
-        self.battery_pause.setChecked(self.qs.value("pause_on_battery", False, bool))
+        self.battery_pause.setChecked(stored(self.qs, "pause_on_battery", False))
         self.battery_pause.toggled.connect(self._battery_toggled)
         card.lay.addWidget(setting_row("Pause on battery power",
                                        "Jobs pause when you unplug and carry on when you plug back in.", self.battery_pause))
@@ -227,21 +228,21 @@ class AppSettingsTab(Page):
         col.addWidget(text("Data", Type.HEADLINE, bold=True, name="sectionTitle"))
         card = Card()
         self.index_on = ToggleSwitch("Remember file details")
-        self.index_on.setChecked(self.qs.value("index_enabled", True, bool))
+        self.index_on.setChecked(stored(self.qs, "index_enabled", True))
         self.index_on.toggled.connect(self._index_toggled)
         card.lay.addWidget(setting_row("Remember file details", "Later scans skip files that haven't changed.",
                                        self.index_on))
         if sys.platform == "win32":
             card.lay.addWidget(separator())
             self.fast_drives = ToggleSwitch("Fast whole-drive scanning")
-            self.fast_drives.setChecked(self.qs.value("fast_drive_scan", True, bool))
+            self.fast_drives.setChecked(stored(self.qs, "fast_drive_scan", True))
             self.fast_drives.toggled.connect(self._fast_drives_toggled)
             card.lay.addWidget(setting_row(
                 "Fast whole-drive scanning", "Reads a drive's file table directly, which takes seconds instead of "
                                              "minutes. Windows asks for permission each time.", self.fast_drives))
             card.lay.addWidget(separator())
             self.use_everything = ToggleSwitch("Use Everything when it's running")
-            self.use_everything.setChecked(self.qs.value("use_everything", True, bool))
+            self.use_everything.setChecked(stored(self.qs, "use_everything", True))
             self.use_everything.toggled.connect(self._everything_toggled)
             card.lay.addWidget(setting_row(
                 "Use Everything when it's running", "When the Everything search app is open, scans get the file "
@@ -255,7 +256,7 @@ class AppSettingsTab(Page):
         card.lay.addWidget(self.index_row)
         card.lay.addWidget(separator())
         self.history_on = ToggleSwitch("Keep a history and log")
-        self.history_on.setChecked(self.qs.value("history_enabled", True, bool))
+        self.history_on.setChecked(stored(self.qs, "history_enabled", True))
         self.history_on.toggled.connect(self._history_toggled)
         card.lay.addWidget(setting_row(
             "Keep a history and log",
@@ -266,7 +267,7 @@ class AppSettingsTab(Page):
         self.history_keep = QComboBox()
         for label, days in HISTORY_CHOICES:
             self.history_keep.addItem(label, days)
-        self.history_keep.setCurrentIndex(max(0, self.history_keep.findData(self.qs.value("history_days", 0, int))))
+        self.history_keep.setCurrentIndex(max(0, self.history_keep.findData(stored(self.qs, "history_days", 0))))
         self.history_keep.activated.connect(self._history_days_chosen)
         self.history_keep.setAccessibleName("Delete history older than")
         self.history_keep_row = setting_row(
@@ -358,7 +359,7 @@ class AppSettingsTab(Page):
         dl.addWidget(text("Developer", Type.HEADLINE, bold=True, name="sectionTitle"))
         card = Card()
         self.fluent_icons = ToggleSwitch("Use Windows' icons")
-        self.fluent_icons.setChecked(self.qs.value("dev/fluent_icons", devmode.fluent_default(), bool))
+        self.fluent_icons.setChecked(stored(self.qs, "dev/fluent_icons", devmode.fluent_default()))
         self.fluent_icons.toggled.connect(self._fluent_toggled)
         card.lay.addWidget(setting_row("Use Windows' icons", "Uses the icon fonts built into Windows where they "
                                                              "have a matching icon.", self.fluent_icons))
@@ -470,8 +471,8 @@ class AppSettingsTab(Page):
         if message:
             self.update_status.setText(message)
             return
-        last = cast(float, self.qs.value("updates/last_check", 0.0, float))
-        latest = cast(str, self.qs.value("updates/available", "", str))
+        last = stored(self.qs, "updates/last_check", 0.0)
+        latest = stored(self.qs, "updates/available", "")
         when = time.strftime("%d %b %Y, %H:%M", time.localtime(last)) if last else "never"
         from .. import updates
 
@@ -573,7 +574,7 @@ class AppSettingsTab(Page):
 
         self.qs.setValue("accent/system", on)
         _style.set_system_accent(on)
-        self.win.apply_theme(self.qs.value("theme", "system", str))
+        self.win.apply_theme(stored(self.qs, "theme", "system"))
 
     def _theme_changed(self) -> None:
         mode = self.theme.currentData()

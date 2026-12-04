@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from wick import convert, quality, steps, tools, video
+from wick import convert, quality, steps, tools, video, video_encoders
 from wick.formats import ImageInfo
 from wick.probe import StreamInfo, VideoInfo
 from wick.settings import Settings
@@ -115,7 +115,7 @@ class CancellationTests(unittest.TestCase):
             (frames / "partial.png").write_bytes(b"partial frame")
             info = VideoInfo("h264", 32, 24, "yuv420p", 24, 2, 1000, 0,
                              streams=[StreamInfo(0, "video", "h264")])
-            with patch.object(video, "choose_encoder", return_value="libx265"), \
+            with patch.object(video_encoders, "choose_encoder", return_value="libx265"), \
                     patch.object(video, "temp_name", return_value=sample), \
                     patch.object(video, "build_args", return_value=["ffmpeg"]), \
                     patch.object(tools, "run", side_effect=lambda *a, **k: sample.write_bytes(b"sample")), \

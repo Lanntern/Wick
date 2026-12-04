@@ -6,7 +6,6 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import cast
 
 from PySide6.QtWidgets import QComboBox, QFileDialog, QSpinBox
 
@@ -38,8 +37,10 @@ from ..cleanup.common import Candidate
 from ..fileops import BIN_NAME
 from .app_controls import FileTypePicker, algorithm_picker
 from .cleanup_section import Tool, ToolSection, existing_folders
-from .dialogs import inform
-from .widgets import SizeInput, button, dialog_buttons, dialog_layout, hbox
+from .controls import SizeInput
+from .dialogs import dialog_buttons, dialog_layout, inform
+from .prefs import stored
+from .widgets import button, hbox
 
 # ---------------------------------------------------------------- tool definitions
 
@@ -48,7 +49,7 @@ def _keep_options(sec: ToolSection):
     for label, value in (("Oldest copy", "oldest"), ("Newest copy", "newest"), ("Shortest path", "shortest_path"),
                          ("Copy in a chosen folder…", "folder")):
         keep.addItem(label, value)
-    keep.setCurrentIndex(max(0, keep.findData(sec.qs.value("cleanup/duplicates/keep", "oldest", str))))
+    keep.setCurrentIndex(max(0, keep.findData(stored(sec.qs, "cleanup/duplicates/keep", "oldest"))))
     keep.setToolTip("Which copy stays when files are identical")
 
     def changed():
@@ -71,13 +72,13 @@ def _size_setting(sec: ToolSection, key: str, default: int,
     """A size option, remembered in bytes (earlier versions kept a whole number of KB or MB)."""
     old = sec.qs.value(f"{key}/{old_unit[0]}", None)
     start = int(str(old)) * old_unit[1] if old is not None else default
-    w = SizeInput(cast(int, sec.qs.value(f"{key}/min_bytes", start, int)))
+    w = SizeInput(stored(sec.qs, f"{key}/min_bytes", start))
     w.changed.connect(lambda b: sec.qs.setValue(f"{key}/min_bytes", b))
     return w
 
 
 def _scan_duplicates(sec: ToolSection, progress, cancel):
-    prefer = cast(str, sec.qs.value("cleanup/duplicates/prefer", "", str))
+    prefer = stored(sec.qs, "cleanup/duplicates/prefer", "")
     return duplicates.find_duplicates(sec.folders, min_size=sec.extra_min.bytes(),
                                       keep=sec.extra_keep.currentData(), prefer=Path(prefer) if prefer else None,
                                       progress=progress, cancel=cancel)
@@ -87,7 +88,7 @@ def _similar_options(sec: ToolSection):
     how = QComboBox()
     for label, value in (("Nearly identical", "very"), ("Similar", "similar")):
         how.addItem(label, value)
-    how.setCurrentIndex(max(0, how.findData(sec.qs.value("cleanup/similar/strictness", "very", str))))
+    how.setCurrentIndex(max(0, how.findData(stored(sec.qs, "cleanup/similar/strictness", "very"))))
     how.setToolTip("Nearly identical finds re-saved, resized or slightly edited copies. Similar also finds burst "
                    "shots.")
     how.currentIndexChanged.connect(lambda: sec.qs.setValue("cleanup/similar/strictness", how.currentData()))
@@ -101,7 +102,7 @@ def _large_options(sec: ToolSection):
     kind = QComboBox()
     for value, label in largefiles.KINDS.items():
         kind.addItem(label, value)
-    kind.setCurrentIndex(max(0, kind.findData(sec.qs.value("cleanup/large/kind", "all", str))))
+    kind.setCurrentIndex(max(0, kind.findData(stored(sec.qs, "cleanup/large/kind", "all"))))
     kind.currentIndexChanged.connect(lambda: sec.qs.setValue("cleanup/large/kind", kind.currentData()))
     kind.setAccessibleName("Type of file")
     sec.extra_how = kind
@@ -122,7 +123,7 @@ def _videos_options(sec: ToolSection):
     how = QComboBox()
     for label, value in (("Nearly identical", "very"), ("Similar", "similar")):
         how.addItem(label, value)
-    how.setCurrentIndex(max(0, how.findData(sec.qs.value("cleanup/videos/strictness", "very", str))))
+    how.setCurrentIndex(max(0, how.findData(stored(sec.qs, "cleanup/videos/strictness", "very"))))
     how.setToolTip("Nearly identical finds the same video in another size or format. Similar also finds copies with "
                    "changed colors, a watermark or burned-in subtitles.")
     how.currentIndexChanged.connect(lambda: sec.qs.setValue("cleanup/videos/strictness", how.currentData()))
@@ -134,7 +135,7 @@ def _music_options(sec: ToolSection):
     how = QComboBox()
     for label, value in (("Same recording", "sound"), ("Same title and artist", "tags")):
         how.addItem(label, value)
-    how.setCurrentIndex(max(0, how.findData(sec.qs.value("cleanup/music/by", "sound", str))))
+    how.setCurrentIndex(max(0, how.findData(stored(sec.qs, "cleanup/music/by", "sound"))))
     how.setToolTip("Same recording listens to the songs, whatever their names and tags. Same title and artist only "
                    "reads the tags, which is faster.")
     how.currentIndexChanged.connect(lambda: sec.qs.setValue("cleanup/music/by", how.currentData()))
@@ -143,7 +144,7 @@ def _music_options(sec: ToolSection):
 
 
 def _scan_music(sec: ToolSection, progress, cancel):
-    phone = cast(str, sec.qs.value("mirror/dest", "", str))      # (the phone copy is meant to repeat the library)
+    phone = stored(sec.qs, "mirror/dest", "")      # (the phone copy is meant to repeat the library)
     return music.find_same_music(sec.folders, by=sec.extra_how.currentData(), exclude=[Path(phone)] if phone else [],
                                  progress=progress, cancel=cancel)
 
@@ -154,7 +155,7 @@ def _broken_options(sec: ToolSection):
     box = QCheckBox("Play videos and music all the way through")
     box.setToolTip("Finds damage anywhere in a video or song, not just a missing end. Takes about as long as "
                    "converting them.")
-    box.setChecked(cast(bool, sec.qs.value("cleanup/broken/thorough", False, bool)))
+    box.setChecked(stored(sec.qs, "cleanup/broken/thorough", False))
     box.toggled.connect(lambda on: sec.qs.setValue("cleanup/broken/thorough", on))
     sec.extra_thorough = box
     return [("", box)]
@@ -164,7 +165,7 @@ def _pairs_options(sec: ToolSection):
     combo = QComboBox()
     combo.addItem("List the JPEGs (keep the RAW files)", "raw")
     combo.addItem("List the RAW files (keep the JPEGs)", "jpeg")
-    combo.setCurrentIndex(max(0, combo.findData(sec.qs.value("cleanup/pairs/keep", "raw", str))))
+    combo.setCurrentIndex(max(0, combo.findData(stored(sec.qs, "cleanup/pairs/keep", "raw"))))
     combo.setAccessibleName("Which of each pair to list")
     combo.currentIndexChanged.connect(lambda _i: sec.qs.setValue("cleanup/pairs/keep", combo.currentData()))
     sec.extra_keep = combo
@@ -181,7 +182,7 @@ def _days_option(key: str, default: int, label: str, tip: str):
         spin = QSpinBox()
         spin.setRange(1, 3650)
         spin.setSuffix(" days")
-        spin.setValue(cast(int, sec.qs.value(f"cleanup/{key}/days", default, int)))
+        spin.setValue(stored(sec.qs, f"cleanup/{key}/days", default))
         spin.setToolTip(tip)
         spin.valueChanged.connect(lambda v: sec.qs.setValue(f"cleanup/{key}/days", v))
         sec.extra_days = spin
@@ -194,10 +195,10 @@ def _appcompress_options(sec: ToolSection):
     from PySide6.QtWidgets import QCheckBox, QDialog, QWidget
 
 
-    group, algorithm = algorithm_picker(sec.qs.value('appcompress/algorithm', appcompress.DEFAULT_ALGORITHM, str))
+    group, algorithm = algorithm_picker(stored(sec.qs, 'appcompress/algorithm', appcompress.DEFAULT_ALGORITHM))
     algorithm.setAccessibleName('App and game compression algorithm')
     algorithm.currentIndexChanged.connect(lambda: sec.qs.setValue('appcompress/algorithm', algorithm.currentData()))
-    skip = FileTypePicker(str(sec.qs.value('appcompress/skip', appcompress.DEFAULT_SKIP, str)))
+    skip = FileTypePicker(stored(sec.qs, 'appcompress/skip', appcompress.DEFAULT_SKIP))
     skip.changed.connect(lambda: sec.qs.setValue('appcompress/skip', ','.join(skip.values())))
     explanation = ('Updates replace some compressed files with new, uncompressed copies. While Wick is open, '
                    'it watches for file changes and also checks every 15 minutes, compressing only new, uncompressed files, '
@@ -206,7 +207,7 @@ def _appcompress_options(sec: ToolSection):
                    'remember tracked folders. Undo is available there too.')
     box = QCheckBox('Compress again after game updates')
     box.setToolTip(explanation)
-    box.setChecked(cast(bool, sec.qs.value('appcompress/recompress', True, bool)))
+    box.setChecked(stored(sec.qs, 'appcompress/recompress', True))
     box.toggled.connect(lambda on: sec.qs.setValue('appcompress/recompress', on))
     help_button = button('?', '', None, explanation)
     help_button.setAccessibleName('Explain compression after game updates')
@@ -214,31 +215,31 @@ def _appcompress_options(sec: ToolSection):
     watch = QWidget()
     watch.setLayout(hbox(box, help_button, None))
     idle = QCheckBox('Wait for 5 minutes without input')
-    idle.setChecked(cast(bool, sec.qs.value('appcompress/idle_only', True, bool)))
+    idle.setChecked(stored(sec.qs, 'appcompress/idle_only', True))
     idle.setToolTip('Waits for 5 minutes without keyboard or mouse input to reduce interference with other work. '
                     'Running games and battery policy are checked too.')
     idle.toggled.connect(lambda on: sec.qs.setValue('appcompress/idle_only', on))
     tray = QCheckBox('Keep watching in the tray after closing')
-    tray.setChecked(cast(bool, sec.qs.value('appcompress/tray', False, bool)))
+    tray.setChecked(stored(sec.qs, 'appcompress/tray', False))
     tray.setToolTip('Wick stays running in the notification area. Use Quit in the tray menu to stop watching.')
     tray.toggled.connect(lambda on: sec.qs.setValue('appcompress/tray', on))
     sec.app_algorithm, sec.app_skip = algorithm, skip
     old = QCheckBox('Also suggest folders unchanged for 6 months')
-    old.setChecked(cast(bool, sec.qs.value('appcompress/old_folders', False, bool)))
+    old.setChecked(stored(sec.qs, 'appcompress/old_folders', False))
     old.setToolTip('Looks in Documents, Downloads and Desktop for folders of 1 GB or more that nothing has changed '
                    'in for 6 months, and that aren\'t mostly photos, videos or archives (those are compressed '
                    'already). Their files open as usual; Windows decompresses them as they\'re read.')
     old.toggled.connect(lambda on: sec.qs.setValue('appcompress/old_folders', on))
     sec.app_old = old
     samples = QCheckBox('Test temporary samples for estimates (slower)')
-    samples.setChecked(cast(bool, sec.qs.value('appcompress/sample', False, bool)))
+    samples.setChecked(stored(sec.qs, 'appcompress/sample', False))
     samples.setToolTip('Reads small portions of up to 8 files and compresses temporary copies using the chosen '
                        'algorithm. Originals are not changed. Sample files are deleted afterward.')
     samples.toggled.connect(lambda on: sec.qs.setValue('appcompress/sample', on))
 
     def preferences():
         try:
-            value = json.loads(str(sec.qs.value('appcompress/folder_options', '{}', str)))
+            value = json.loads(stored(sec.qs, 'appcompress/folder_options', '{}'))
             return {k: v for k, v in value.items() if isinstance(v, dict)} if isinstance(value, dict) else {}
         except (ValueError, TypeError):
             return {}
@@ -323,13 +324,13 @@ def _takeout_options(sec: ToolSection):
         albums.addItem(label, value)
     albums.setToolTip("Takeout puts a copy of every album photo in the year folders as well. Links keep your albums "
                       "as folders without storing each photo twice.")
-    albums.setCurrentIndex(max(0, albums.findData(sec.qs.value("cleanup/takeout/albums", "link", str))))
+    albums.setCurrentIndex(max(0, albums.findData(stored(sec.qs, "cleanup/takeout/albums", "link"))))
     albums.currentIndexChanged.connect(lambda: sec.qs.setValue("cleanup/takeout/albums", albums.currentData()))
     edited = QComboBox()
     for label, value in (("Keep both", "both"), ("Only the edited one", "edited"), ("Only the original", "original")):
         edited.addItem(label, value)
     edited.setToolTip("Photos you edited in Google Photos come out twice, as the original and an \"-edited\" copy.")
-    edited.setCurrentIndex(max(0, edited.findData(sec.qs.value("cleanup/takeout/edited", "both", str))))
+    edited.setCurrentIndex(max(0, edited.findData(stored(sec.qs, "cleanup/takeout/edited", "both"))))
     edited.currentIndexChanged.connect(lambda: sec.qs.setValue("cleanup/takeout/edited", edited.currentData()))
     sec.takeout_albums, sec.takeout_edited = albums, edited
     return [("Albums", albums), ("Edited photos", edited)]

@@ -16,6 +16,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from .macobjc import Pool, cls, nsstring_path, sel, send, text_of
 
@@ -47,7 +48,7 @@ def _record_file() -> Path:
     return data_dir() / "trash-macos.json"
 
 
-def _load() -> list[dict]:
+def _load() -> list[dict[str, Any]]:
     try:
         data = json.loads(_record_file().read_text("utf-8"))
         return data if isinstance(data, list) else []
@@ -55,7 +56,7 @@ def _load() -> list[dict]:
         return []
 
 
-def _save(entries: list[dict]) -> None:
+def _save(entries: list[dict[str, Any]]) -> None:
     path = _record_file()
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(entries, ensure_ascii=False), "utf-8")

@@ -32,8 +32,9 @@ from .fileops import remove_quietly
 from .formats import plural
 from .probe import VideoInfo, probe_video
 from .scanner import PARTS_PREFIX
-from .settings import Settings
-from .video import drops_repeats, has_filter, is_gpu
+from .settings import VideoSettings
+from .video import drops_repeats, has_filter
+from .video_encoders import is_gpu
 
 PARTS_VERSION = 2
 PARTS_KEEP_DAYS = 14
@@ -44,7 +45,7 @@ MAX_PARTS = 600
 SCENE_THRESHOLD = 12          # ffmpeg scdet: how different two frames must be to count as a cut (0-100)
 
 
-def applies(info: VideoInfo, s: Settings, encoder: str) -> bool:
+def applies(info: VideoInfo, s: VideoSettings, encoder: str) -> bool:
 
     return (s.video_chunked and not is_gpu(encoder) and info.duration >= MIN_VIDEO_SECONDS
             and info.fps > 0 and not drops_repeats(info, s))
@@ -57,7 +58,7 @@ def scene_cuts(src: Path, info: VideoInfo, cancel: threading.Event | None = None
     if not has_filter("scdet"):
         return []
     ffmpeg = tools.require("ffmpeg")
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-v", "info", "-i", str(src), "-map", f"0:{info.main_video_index}",
+    args = [ffmpeg, *tools.FFMPEG_BASE, "-v", "info", "-i", str(src), "-map", f"0:{info.main_video_index}",
             "-an", "-sn", "-dn", "-vf", f"scale=-2:180,scdet=threshold={SCENE_THRESHOLD}", "-f", "null", "-"]
     if cancel is not None and cancel.is_set():
         raise tools.Cancelled()
@@ -107,7 +108,7 @@ def _video_stream_number(info: VideoInfo) -> str:
     return f"v:{videos.index(info.main_video_index)}" if info.main_video_index in videos else "v:0"
 
 
-def part_workers(info: VideoInfo, s: Settings) -> tuple[int, int]:
+def part_workers(info: VideoInfo, s: VideoSettings) -> tuple[int, int]:
     """(parts encoded at once, encoder threads each): about 4-8 threads a part, fewer parts when memory is short
     (an SVT-AV1 instance needs roughly 1.5 GB at 1080p, 5 GB at 4K) or when several videos run at once."""
     from .video import parallel_videos
@@ -169,7 +170,7 @@ def prune(max_age_days: float = PARTS_KEEP_DAYS) -> int:
     return removed
 
 
-def parts_folder(src: Path, s: Settings, encoder: str, grain: int) -> Path:
+def parts_folder(src: Path, s: VideoSettings, encoder: str, grain: int) -> Path:
     """Next to the video (same drive as the result, so space is checked where it's needed), named after
     everything that shapes the parts, so changed settings or a changed file start afresh."""
     st = src.stat()
@@ -184,11 +185,11 @@ def _hide(folder: Path) -> None:
     if sys.platform == "win32":
         import ctypes
 
-        ctypes.windll.kernel32.SetFileAttributesW(str(folder), 0x2)  # type: ignore[attr-defined]  # HIDDEN
+        ctypes.windll.kernel32.SetFileAttributesW(str(folder), 0x2)  # HIDDEN
 
 
 # ---------------------------------------------------------------- encoding
-def encode(src: Path, out: Path, info: VideoInfo, s: Settings, encoder: str, grain: int,
+def encode(src: Path, out: Path, info: VideoInfo, s: VideoSettings, encoder: str, grain: int,
            on_progress: Callable[[float], None] | None = None,
            cancel: threading.Event | None = None, fonts=None) -> tuple[Path, list[str]]:
     """Encode ``src`` scene by scene into ``out`` (with all the other tracks; ``fonts``: a subfonts.FontPlan).
@@ -203,7 +204,7 @@ class _SceneEncode:
     """A video encoded in parts cut at scene changes, several at a time, each at the quality its scene needs.
     The parts are kept in a folder (parts_folder) until the whole video is done, so a stopped job carries on."""
 
-    def __init__(self, src: Path, info: VideoInfo, s: Settings, encoder: str, grain: int,
+    def __init__(self, src: Path, info: VideoInfo, s: VideoSettings, encoder: str, grain: int,
                  on_progress: Callable[[float], None] | None, cancel: threading.Event):
         from . import quality
         from .video import frame_size, measures_quality
@@ -227,7 +228,7 @@ class _SceneEncode:
             planned = plan_parts(info.duration, info.fps, scene_cuts(src, info, cancel))
             self.state = {"parts": planned, "starts": first_frames(src, info, planned), "q": {}, "done": []}
             self.save()
-        self.parts: list[tuple[float, float]] = [tuple(p) for p in self.state["parts"]]  # type: ignore[misc]
+        self.parts: list[tuple[float, float]] = [tuple(p) for p in self.state["parts"]]
         self.done: set[int] = {i for i in self.state.get("done", []) if _part_ok(self.folder, i)}
         self.resumed = len(self.done)
         self.workers, self.threads = part_workers(info, s)
@@ -254,7 +255,8 @@ class _SceneEncode:
     def choose(self, i: int) -> tuple[int, int]:
         """(quality setting, grain level) for part ``i``. A part whose target can't be reached with grain
         re-created (some textures don't survive the denoising) is encoded with its grain kept instead."""
-        from .video import SMART_STEPS, encoder_quality
+        from .video import SMART_STEPS
+        from .video_encoders import encoder_quality
 
         if not self.smart:
             return encoder_quality(self.s, self.encoder), self.grain
@@ -378,7 +380,7 @@ class _SceneEncode:
             for i in range(n)), "utf-8")
         joined = self.folder / "joined.mkv"
         ffmpeg = tools.require("ffmpeg")
-        tools.run([ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i",
+        tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-y", "-f", "concat", "-safe", "0", "-i",
                    str(listing), "-c", "copy", str(joined)], timeout=3600)
         steps.report("Adding the soundtrack, subtitles and chapters")
         tools.run_ffmpeg_progress(build_args(self.src, out, self.info, self.s, self.encoder, video_from=joined,
@@ -391,7 +393,7 @@ class _SceneEncode:
         if kept:
             notes.append(f"grain kept in {plural(kept, 'part')} (needed for the quality target)")
         if self.smart and self.state["q"]:
-            from .video import quality_label
+            from .video_encoders import quality_label
 
             qs = [int(v) for v in self.state["q"].values()]
             notes.append(f"{quality_label(self.encoder)} {min(qs)}–{max(qs)} by scene" if min(qs) != max(qs)
@@ -407,7 +409,7 @@ def _part_ok(folder: Path, i: int) -> bool:
         return False
 
 
-def finished(src: Path, s: Settings, encoder: str, grain: int) -> None:
+def finished(src: Path, s: VideoSettings, encoder: str, grain: int) -> None:
     """The video is done (or was encoded another way): its parts aren't needed any more."""
     folder = parts_folder(src, s, encoder, grain)
     shutil.rmtree(folder, ignore_errors=True)

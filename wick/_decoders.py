@@ -25,6 +25,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from . import tools, winapi
 from .cleanup.similar import fingerprint, inspect
@@ -37,9 +38,9 @@ LOW_INTEGRITY_RID = 0x1000        # SECURITY_MANDATORY_LOW_RID
 # ------------------------------------------------------------------------------------------ giving up rights
 
 
-def enter_sandbox(tmp_dir: str, memory_limit: int) -> dict:
+def enter_sandbox(tmp_dir: str, memory_limit: int) -> dict[str, Any]:
     """Restrict this process (before any untrusted file is read). Returns what took effect, for the log."""
-    applied: dict = {}
+    applied: dict[str, Any] = {}
     if tmp_dir:
         os.makedirs(tmp_dir, exist_ok=True)
         for var in ("TEMP", "TMP", "TMPDIR"):
@@ -77,7 +78,7 @@ def _windows_job(memory_limit: int) -> bool:
         raise OSError(ctypes.get_last_error(), "SetInformationJobObject (UI) failed")
     if not k32.AssignProcessToJobObject(wintypes.HANDLE(job), k32.GetCurrentProcess()):
         raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed")
-    _windows_job.handle = job  # type: ignore[attr-defined]   # (kept open: closing it ends the worker)
+    _windows_job.handle = job  # type: ignore[attr-defined, unused-ignore]   # (kept open: closing it ends the worker)
     return True
 
 
@@ -134,7 +135,7 @@ def _windows_low_integrity() -> str:
     return "low"
 
 
-def _posix_limits(memory_limit: int) -> dict:
+def _posix_limits(memory_limit: int) -> dict[str, Any]:
     if sys.platform == "win32":
         return {}
     import resource
@@ -209,7 +210,7 @@ def thumbnail(path: str, kind: str, max_px: int):
                  [["-ss", "1", "-i", path], ["-i", path]])        # (a very short clip: its first frame)
         data = b""
         for inp in tries:
-            proc = tools.run([ffmpeg, "-v", "error", "-nostdin", *inp, "-frames:v", "1", "-vf", scale,
+            proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, *inp, "-frames:v", "1", "-vf", scale,
                               "-f", "image2pipe", "-c:v", "png", "-"], timeout=20, check=False, text=False)
             data = proc.stdout or b""
             if proc.returncode == 0 and data:
@@ -243,7 +244,7 @@ def display_image(path: str, max_pixels: int):
     return _rgba(open_for_display(Path(path)), int(max_pixels))
 
 
-_GUI: list = []
+_GUI: list[Any] = []
 
 
 def svg_same(a: str, b: str):
@@ -260,7 +261,7 @@ def svg_same(a: str, b: str):
     return {"result": bool(looks_same(x, y, 256) and looks_same(x, y, 1024))}, None
 
 
-FUNCTIONS: dict[str, Callable] = {f.__name__: f for f in (broken_check, similar_fingerprint, similar_inspect, thumbnail,
+FUNCTIONS: dict[str, Callable[..., Any]] = {f.__name__: f for f in (broken_check, similar_fingerprint, similar_inspect, thumbnail,
                                                           display_image, svg_same)}
 
 

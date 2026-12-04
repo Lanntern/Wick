@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from wick import trash_restore
+from wick import trash_restore, video_encoders
 from wick.fileops import final_path
 from wick.formats import GIF, JPEG, PNG, VIDEO, ImageInfo, classify, read_png_info, video_output_ext
 from wick.plan import plan_entry
@@ -672,18 +672,19 @@ def test_gpu_encoders_nvidia_intel_amd(monkeypatch):
 
     for works, expect in (({"hevc_nvenc"}, "hevc_nvenc"), ({"hevc_qsv", "hevc_amf"}, "hevc_qsv"),
                           ({"hevc_amf"}, "hevc_amf"), (set(), "libx265")):
-        monkeypatch.setattr(video, "encoder_works", lambda e, w=works: e in w)
-        assert video.choose_encoder("hevc", "auto") == expect
-    monkeypatch.setattr(video, "encoder_works", lambda e: False)
+        monkeypatch.setattr(video_encoders, "encoder_works", lambda e, w=works: e in w)
+        assert video_encoders.choose_encoder("hevc", "auto") == expect
+    monkeypatch.setattr(video_encoders, "encoder_works", lambda e: False)
     with pytest.raises(RuntimeError, match="NVIDIA.*Intel.*AMD|Macs can't encode AV1"):
-        video.choose_encoder("av1", "gpu")
-    assert "-global_quality" in video._gpu_quality_args("hevc_qsv", 26)
-    assert video._gpu_quality_args("av1_amf", 124)[-4:] == ["-qp_i", "124", "-qp_p", "124"]
+        video_encoders.choose_encoder("av1", "gpu")
+    assert "-global_quality" in video_encoders.gpu_quality_args("hevc_qsv", 26)
+    assert video_encoders.gpu_quality_args("av1_amf", 124)[-4:] == ["-qp_i", "124", "-qp_p", "124"]
     s = Settings(video_quality="custom", video_crf=30)
-    assert video.encoder_quality(s, "av1_amf") == 120 and video.encoder_quality(s, "hevc_amf") == 30
-    assert [video.quality_label(e) for e in ("hevc_nvenc", "av1_qsv", "av1_amf", "libx265")] == ["CQ", "ICQ", "QP", "CRF"]
-    for encoder in (*video.GPU_ENCODERS["av1"], *video.GPU_ENCODERS["hevc"]):
-        assert encoder in video._QUALITY and encoder in video.SMART_STEPS and encoder in video.CRF_MAX
+    assert video_encoders.encoder_quality(s, "av1_amf") == 120 and video_encoders.encoder_quality(s, "hevc_amf") == 30
+    labels = [video_encoders.quality_label(e) for e in ("hevc_nvenc", "av1_qsv", "av1_amf", "libx265")]
+    assert labels == ["CQ", "ICQ", "QP", "CRF"]
+    for encoder in (*video_encoders.GPU_ENCODERS["av1"], *video_encoders.GPU_ENCODERS["hevc"]):
+        assert encoder in video_encoders._QUALITY and encoder in video.SMART_STEPS and encoder in video_encoders.CRF_MAX
 
 
 def test_videotoolbox_on_a_mac(monkeypatch):
@@ -691,24 +692,24 @@ def test_videotoolbox_on_a_mac(monkeypatch):
     from wick import video
     from wick.probe import StreamInfo, VideoInfo
 
-    assert video.is_gpu("hevc_videotoolbox") and "hevc_videotoolbox" not in video.GPU_ENCODERS["av1"]
-    q = video._QUALITY["hevc_videotoolbox"]
+    assert video_encoders.is_gpu("hevc_videotoolbox") and "hevc_videotoolbox" not in video_encoders.GPU_ENCODERS["av1"]
+    q = video_encoders._QUALITY["hevc_videotoolbox"]
     assert q["high"] > q["balanced"] > q["small"]                        # (higher is better)
     steps = video.SMART_STEPS["hevc_videotoolbox"]
     assert steps == sorted(steps, reverse=True)                          # best quality first
-    assert video.encoder_quality(Settings(video_quality="custom", video_crf=24), "hevc_videotoolbox") == 64
-    assert video.encoder_quality(Settings(video_quality="custom", video_crf=18), "hevc_videotoolbox") == 76
-    args = video._gpu_quality_args("hevc_videotoolbox", 64)
+    assert video_encoders.encoder_quality(Settings(video_quality="custom", video_crf=24), "hevc_videotoolbox") == 64
+    assert video_encoders.encoder_quality(Settings(video_quality="custom", video_crf=18), "hevc_videotoolbox") == 76
+    args = video_encoders.gpu_quality_args("hevc_videotoolbox", 64)
     assert args[:2] == ["-q:v", "64"] and "-allow_sw" in args
     hdr = VideoInfo("hevc", 1920, 1080, "yuv420p10le", 30, 60, 6_000_000, 0, [StreamInfo(0, "video", "hevc")])
     args = video.build_args(Path("a.mov"), Path("b.mp4"), hdr, Settings(), "hevc_videotoolbox", 64)
     assert "main10" in args and "p010le" in args and "hvc1" in args
     # Automatic picks HEVC on a Mac whose media engine works (no AV1 encoder there); AV1 elsewhere.
-    monkeypatch.setattr(video, "encoder_works", lambda e: e == "hevc_videotoolbox")
+    monkeypatch.setattr(video_encoders, "encoder_works", lambda e: e == "hevc_videotoolbox")
     monkeypatch.setattr(video.sys, "platform", "darwin")
     assert video.codec_for(None, Settings()) == "hevc"
     assert video.codec_for(None, Settings(video_encoder="cpu")) == "av1"
-    assert video.choose_encoder("hevc", "auto") == "hevc_videotoolbox"
+    assert video_encoders.choose_encoder("hevc", "auto") == "hevc_videotoolbox"
     monkeypatch.setattr(video.sys, "platform", "linux")
     assert video.codec_for(None, Settings()) == "av1"
 
@@ -956,3 +957,17 @@ def test_an_ffmpeg_that_errors_and_hangs_is_stopped(tmp_path, monkeypatch):
     with pytest.raises(tools.ToolError) as err:
         tools.run_ffmpeg_progress([sys.executable, str(script)], 10.0)
     assert "stopped responding" in str(err.value.stderr if hasattr(err.value, "stderr") else err.value)
+
+
+def test_settings_are_read_with_the_defaults_type(tmp_path):
+    """gui.prefs.stored: the type comes from the default; anything that can't be read as it gives the default."""
+    from PySide6.QtCore import QSettings
+
+    from wick.gui.prefs import stored
+
+    ini = tmp_path / "s.ini"
+    ini.write_text("[General]\nflag=true\noff=false\nnumber=5\nratio=0.5\nword=hello\nbad=abc\n", encoding="utf-8")
+    qs = QSettings(str(ini), QSettings.Format.IniFormat)
+    assert stored(qs, "flag", False) is True and stored(qs, "off", True) is False
+    assert stored(qs, "number", 0) == 5 and stored(qs, "ratio", 0.0) == 0.5 and stored(qs, "word", "") == "hello"
+    assert stored(qs, "missing", 7) == 7 and stored(qs, "bad", 3) == 3     # unset, or not a number: the default

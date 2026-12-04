@@ -58,8 +58,9 @@ target-version = "py311"
 extend-exclude = ["wick/_ssimulacra2.py"]   # vendored (BSD), kept as published
 
 [tool.ruff.lint]
-# Bugs first: pyflakes, pycodestyle errors, bugbear, pylint errors.
-select = ["E4", "E7", "E9", "E501", "F", "B", "BLE", "ARG", "PLE", "W6", "C901", "I", "UP"]
+# Bugs first: pyflakes, pycodestyle errors, bugbear, pylint errors. No print() in the app (T20): the log instead.
+select = ["E4", "E7", "E9", "E501", "F", "B", "BLE", "ARG", "S", "T20", "PLE", "W6", "C901", "I", "UP"]
+ignore = ["S101", "S603"]   # (why: above [tool.ruff.lint.per-file-ignores])
 
 [tool.ruff.lint.isort]
 known-first-party = ["wick"]
@@ -68,10 +69,16 @@ known-first-party = ["wick"]
 # No new function this branchy (most stay well under 10). The ones marked "noqa: C901 (to split up)" are older.
 max-complexity = 20
 
+# Security rules (S) with two exceptions: S101, asserts state what the code guarantees for the type checker (Wick
+# never runs with -O); S603, every subprocess call passes an argument list, and S602 already rejects shell=True.
 [tool.ruff.lint.per-file-ignores]
 "wick/gui/style.py" = ["E501"]                # icon paths and stylesheet text
 "wick/gui/file_model.py" = ["B008"]           # Qt's own QModelIndex() default argument idiom
-"tests/**" = ["ARG"]                           # fixtures asked for their effect; fakes keep the real signatures
+"tests/**" = ["ARG", "S", "T20"]               # fixtures asked for their effect; fakes keep the real signatures;
+                                              # test data, temporary paths and fake keys
+"packaging/**" = ["S607", "T20"]              # build steps run hdiutil, codesign, brew... from PATH on CI
+"scripts/**" = ["S607", "T20"]                # (and print what they do)
+"wick/cli.py" = ["T20"]                       # the command line prints its answers
 
 [tool.vulture]
 # Unused code (CI's lint job). Qt and pytest call these names themselves; the allow-list holds the rest.
@@ -82,10 +89,15 @@ ignore_names = ["*Event", "paintSection", "filterAcceptsRow", "expandingDirectio
                 "actualSize", "pytest_*", "pytestmark", "no_real_dialogs"]   # (an autouse fixture)
 
 [tool.coverage.run]
-# (CI's Linux job; Windows- and Mac-only code shows as not run there)
+# (CI's Linux and Windows jobs, combined by the coverage job; Mac-only code shows as not run)
 source = ["wick"]
 omit = ["wick/_ssimulacra2.py"]   # vendored
 branch = true
+relative_files = true
+
+[tool.coverage.paths]
+# The same files, as Linux and Windows name them (for combining the two)
+source = ["wick", "*/wick", "*\\wick"]
 
 [tool.coverage.report]
 show_missing = true
@@ -96,7 +108,12 @@ fail_under = 65    # (69 % when this was added: a drop below this fails CI)
 python_version = "3.12"     # (CI's Python; numpy's own type stubs need 3.12 syntax)
 ignore_missing_imports = true
 follow_imports = "silent"
-warn_unused_ignores = false
+# Strict where it finds bugs: every generic says what it holds (Any where it's JSON or mixed), values from untyped
+# libraries (ctypes, Qt, lxml) are cast where they're returned, and stale "type: ignore"s are reported.
+warn_unused_ignores = true
+warn_return_any = true
+disallow_any_generics = true
+warn_redundant_casts = true
 check_untyped_defs = true
 # Not checked: Qt's "lambda: (a(), b())" slot idiom, and notes about unannotated functions.
 disable_error_code = ["func-returns-value", "annotation-unchecked"]

@@ -84,7 +84,7 @@ def _windows() -> list[str]:
     from ctypes import wintypes
 
     found: list[str] = []
-    k32, user32 = ctypes.windll.kernel32, ctypes.windll.user32  # type: ignore[attr-defined]
+    k32, user32 = ctypes.windll.kernel32, ctypes.windll.user32
     # Display languages, in the user's order (Settings → Time & language → Language).
     num, size = wintypes.ULONG(), wintypes.ULONG(0)
     if k32.GetUserPreferredUILanguages(0x8, ctypes.byref(num), None, ctypes.byref(size)) and size.value:
@@ -118,7 +118,8 @@ def _linux() -> list[str]:
         pass
     if not layouts:
         try:
-            out = subprocess.run(["setxkbmap", "-query"], capture_output=True, text=True, timeout=5).stdout
+            out = subprocess.run(["setxkbmap", "-query"],  # noqa: S607 - its place differs by distribution
+                                 capture_output=True, text=True, timeout=5).stdout
             layouts = next((ln.split(":", 1)[1].strip() for ln in out.splitlines() if ln.startswith("layout")), "")
         except (OSError, subprocess.SubprocessError):
             pass

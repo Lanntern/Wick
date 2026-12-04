@@ -4,6 +4,8 @@ listing. (Talking to a running Everything is Windows-only: tested in CI on Windo
 import struct
 from pathlib import Path, PureWindowsPath
 
+import pytest
+
 from wick import everything
 
 
@@ -57,6 +59,7 @@ def test_search_asks_for_folders_and_the_listed_types():
     assert s.endswith('<folder:|ext:jpg;png>') and s.startswith('"')
 
 
+@pytest.mark.runs_long      # (waits for a fresh index: started first, so the other workers carry on meanwhile)
 def test_a_running_everything_lists_a_folder(tmp_path):
     """Windows CI installs and starts Everything (WICK_REQUIRE_EVERYTHING=1); elsewhere this is skipped."""
     import os
@@ -70,8 +73,9 @@ def test_a_running_everything_lists_a_folder(tmp_path):
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "photo.jpg").write_bytes(b"x" * 1234)
     (tmp_path / "notes.txt").write_text("not asked for")
-    # A fresh install indexes the whole drive first: on a busy CI runner that has taken over 50 s.
-    for _ in range(120):
+    # A fresh install indexes the whole drive first: on a busy CI runner that has taken over a minute (CI starts
+    # the tests meanwhile; this one waits, the other workers carry on).
+    for _ in range(240):
         if everything.available():
             break
         time.sleep(1)

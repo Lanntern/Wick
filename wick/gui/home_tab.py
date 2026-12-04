@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import os
 import shutil
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -12,12 +10,13 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import QAbstractItemView, QFrame, QHBoxLayout, QTreeWidget, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from .. import overview
 from ..fileops import BIN_NAME
 from ..formats import KIND_LABEL, human, plural, type_label
 from ..mediainfo import cadence_note, describe
+from .controls import STATUS_ROLE, ProgressBar, StatusDelegate
 from .dialogs import inform
 from .filelist import (
     ListPlaceholder,
@@ -26,6 +25,7 @@ from .filelist import (
     click_to_check,
     created_time,
     file_menu,
+    file_tree,
     filling,
     format_date,
     keyboard_list,
@@ -35,23 +35,11 @@ from .filelist import (
     set_sort_keys,
     top_items,
 )
+from .prefs import stored
 from .space_card import SpaceCard
-from .style import Size, Space, Type, safe_filter
+from .style import Space, Type, safe_filter
 from .thumbs import HoverPreviewer
-from .widgets import (
-    CARD_INSET,
-    STATUS_ROLE,
-    BodyScroll,
-    Card,
-    ElidedLabel,
-    Page,
-    ProgressBar,
-    StatTile,
-    StatusDelegate,
-    button,
-    hbox,
-    text,
-)
+from .widgets import CARD_INSET, BodyScroll, Card, ElidedLabel, Page, StatTile, button, hbox, text
 
 C_FILE, C_TYPE, C_INFO, C_SIZE, C_SAVE, C_CONF, C_CREATED, C_MODIFIED, C_WHY = range(9)
 
@@ -167,17 +155,9 @@ class HomeTab(Page):
                          secondary=True, wrap=True)
         self.hint.setContentsMargins(Space.L, Space.S, Space.L, Space.S)
         card.lay.addWidget(self.hint)
-        self.tree = QTreeWidget()
-        self.tree.setAccessibleName("Top savings, ranked by expected saving and confidence")
-        self.tree.setHeaderLabels(["File", "Type", "Details", "Size", "Saves", "Confidence", "Created", "Modified", "Why"])
-        self.tree.setRootIsDecorated(False)
-        self.tree.setFrameShape(QFrame.Shape.NoFrame)
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setUniformRowHeights(True)
-        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setStyleSheet(f"QTreeView::item {{ height: {Size.ROW}px; }}")
+        self.tree = file_tree("Top savings, ranked by expected saving and confidence",
+                              ["File", "Type", "Details", "Size", "Saves", "Confidence", "Created", "Modified", "Why"])
         self.tree.setItemDelegateForColumn(C_CONF, StatusDelegate(self.tree))
-        self.tree.header().setStretchLastSection(True)
         for col, w in ((C_FILE, 240), (C_TYPE, 80), (C_INFO, 220), (C_SIZE, 90), (C_SAVE, 120), (C_CONF, 120)):
             self.tree.setColumnWidth(col, w)
         self.tree.itemChanged.connect(lambda *_: self._update_send())
@@ -222,7 +202,7 @@ class HomeTab(Page):
         self._opps, self._side = card, side
 
         self.hover = HoverPreviewer(self.tree, self._hover_info, self)
-        self.hover.enabled = self.qs.value("hover_preview", True, bool)
+        self.hover.enabled = stored(self.qs, "hover_preview", True)
         self._show_folders()
         self._update_send()
 
@@ -374,15 +354,9 @@ class HomeTab(Page):
             drive = b.drive if b is not None else str(Path(self.roots[0]).anchor if self.roots else Path.home().anchor)
             hidden_space.show(drive, self.win.open_cleanup_tool, self)
         elif key == space.BIN:
-            if sys.platform == "win32":
-                import subprocess
+            from .filelist import open_bin
 
-                subprocess.Popen(["explorer", "shell:RecycleBinFolder"])
-            else:
-                from .filelist import open_file
-
-                xdg = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-                open_file(Path(xdg) / "Trash" / "files")
+            open_bin()
         else:                       # photos, videos, music, documents: review them on Compress
             self.win.go_to(self.win.compress)
             self.win.compress.add_paths([str(r) for r in self.roots])

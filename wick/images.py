@@ -12,15 +12,18 @@ import hashlib
 import io
 import math
 import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 from . import metadata as md
 from . import steps, tools
 from .fileops import link_or_copy, remove_quietly, temp_name
 from .formats import BMP, GIF, HEIC, JPEG, PNG, TIFF, WEBP, ImageInfo, human, register_heif
 from .plan import Plan
-from .settings import Settings
+from .settings import ImageSettings
 
 
 class VerificationFailed(RuntimeError):
@@ -41,7 +44,7 @@ class Ctx:
     kind: str
     info: ImageInfo | None         # (None: not read, such as a file converted straight from another format)
     plan: Plan
-    s: Settings
+    s: ImageSettings
     out: Path
     staged: Path = None  # type: ignore[assignment]
     temps: list[Path] = field(default_factory=list)
@@ -80,7 +83,7 @@ SMART_ROUTES = {"jxl", "webp", "avif", "heic", "jpeg", "png_quant"}
 SMART_QUALITIES = [96, 93, 90, 88, 85, 82, 79, 76, 72, 68, 64, 60, 55, 50]  # best quality first
 
 
-def convert_image(src: Path, kind: str, info, plan: Plan, s: Settings) -> Path:
+def convert_image(src: Path, kind: str, info, plan: Plan, s: ImageSettings) -> Path:
     """Encode ``src`` per ``plan`` into a temp file next to it, verify, return its path.
 
     With Smart quality (lossy static images), searches for the most compressed quality
@@ -112,7 +115,7 @@ def convert_image(src: Path, kind: str, info, plan: Plan, s: Settings) -> Path:
 FIT_QUALITIES = [95, 92, 90, 87, 85, 82, 80, 77, 75, 72, 70, 65, 60, 55, 50, 45, 40]   # best first
 
 
-def _convert_to_fit(src: Path, kind: str, info, plan: Plan, s: Settings, limit: int) -> Path:
+def _convert_to_fit(src: Path, kind: str, info, plan: Plan, s: ImageSettings, limit: int) -> Path:
     """The best quality that fits under ``limit`` bytes; if even low quality doesn't, smaller dimensions too."""
 
 
@@ -120,7 +123,7 @@ def _convert_to_fit(src: Path, kind: str, info, plan: Plan, s: Settings, limit: 
     try:
         def attempt(q: int, resize=None) -> Path:
             p = dataclasses.replace(plan, resize=resize) if resize is not None else plan
-            out = _convert_once(src, kind, info, p, dataclasses.replace(s, image_quality=q),
+            out = _convert_once(src, kind, info, p, s.with_image_quality(q),
                                 label=f"Trying quality {q} to fit under {human(limit)}")
             outputs.append(out)
             return out
@@ -161,7 +164,7 @@ def _convert_to_fit(src: Path, kind: str, info, plan: Plan, s: Settings, limit: 
         raise
 
 
-def _convert_smart(src: Path, kind: str, info, plan: Plan, s: Settings) -> Path:
+def _convert_smart(src: Path, kind: str, info, plan: Plan, s: ImageSettings) -> Path:
 
     from . import quality
 
@@ -174,7 +177,7 @@ def _convert_smart(src: Path, kind: str, info, plan: Plan, s: Settings) -> Path:
         reference = _intermediate_png(ref_ctx)
 
         def attempt(q: int) -> tuple[bool, tuple[Path, quality.Score]]:
-            out = _convert_once(src, kind, info, plan, dataclasses.replace(s, image_quality=q),
+            out = _convert_once(src, kind, info, plan, s.with_image_quality(q),
                                 label=f"Trying quality {q} (Smart quality looks for the smallest that looks the same)")
             outputs.append(out)
             by_quality[q] = out
@@ -188,7 +191,7 @@ def _convert_smart(src: Path, kind: str, info, plan: Plan, s: Settings) -> Path:
             q = SMART_QUALITIES[0]
             out = by_quality.get(q)          # the attempt at this quality (not just any attempt)
             if out is None or not out.exists():
-                out = _convert_once(src, kind, info, plan, dataclasses.replace(s, image_quality=q))
+                out = _convert_once(src, kind, info, plan, s.with_image_quality(q))
                 outputs.append(out)
             plan.outcome = f"quality {q} (target not reached)"
         else:
@@ -206,7 +209,7 @@ def _convert_smart(src: Path, kind: str, info, plan: Plan, s: Settings) -> Path:
         remove_quietly(*ref_ctx.temps)
 
 
-def measure_quality(src: Path, kind: str, info, plan: Plan, s: Settings, out: Path):
+def measure_quality(src: Path, kind: str, info, plan: Plan, s: ImageSettings, out: Path):
     """Perceptual score of ``out`` against the (resized) original, as Smart quality measures it."""
     from . import quality
 
@@ -222,11 +225,11 @@ def measure_quality(src: Path, kind: str, info, plan: Plan, s: Settings, out: Pa
         remove_quietly(*ctx.temps)
 
 
-def _convert_once(src: Path, kind: str, info, plan: Plan, s: Settings, label: str = "") -> Path:
+def _convert_once(src: Path, kind: str, info, plan: Plan, s: ImageSettings, label: str = "") -> Path:
     if kind == HEIC or plan.route == "heic":
         register_heif()
     ctx = Ctx(src, kind, info, plan, s, temp_name(src.parent, plan.target_ext))
-    try:
+    with building(ctx):
         ctx.staged = ctx.tmp(src.suffix.lower(), "-in")
         link_or_copy(src, ctx.staged)
         if s.metadata != "keep" and kind in (JPEG, PNG, WEBP):
@@ -234,17 +237,54 @@ def _convert_once(src: Path, kind: str, info, plan: Plan, s: Settings, label: st
             if md.rewrite_file_meta(ctx.staged, cleaned, kind, s.metadata):
                 ctx.staged = cleaned
         steps.report(label or f"Encoding {steps.format_name(plan.target_ext)}")
-        check = ROUTES[plan.route](ctx)
-        if not ctx.out.exists() or ctx.out.stat().st_size == 0:
-            raise RuntimeError("Encoder produced no output")
-        steps.report("Checking the result")
-        check()
-        return ctx.out
+        return finish(ctx, ROUTES[plan.route](ctx))
+
+
+def finish(ctx: Ctx, check: Callable[[], None]) -> Path:
+    """After encoding: the output must exist and not be empty, and pass ``check``. Returns it."""
+    if not ctx.out.exists() or ctx.out.stat().st_size == 0:
+        raise RuntimeError("The encoder produced no output")
+    steps.report("Checking the result")
+    check()
+    return ctx.out
+
+
+@contextmanager
+def building(ctx: Ctx) -> Iterator[None]:
+    """Around making ``ctx.out``: removes it if anything fails, and the working files in any case."""
+    try:
+        yield
     except BaseException:
         remove_quietly(ctx.out)
         raise
     finally:
         remove_quietly(*ctx.temps)
+
+
+def decode_fully(path: Path) -> tuple[tuple[int, int], int]:
+    """(width and height, frame count) of a picture, after decoding its last frame fully, which catches a file
+    cut short. VerificationFailed if it can't be read."""
+    try:
+        with open_image(path) as im:
+            size = im.size
+            n = getattr(im, "n_frames", 1)
+            im.seek(n - 1)
+            im.load()
+    except VerificationFailed:
+        raise
+    except Exception as e:  # noqa: BLE001 - whatever the decoder raises, the result is unreadable
+        raise VerificationFailed(f"The result can't be opened ({e})") from e
+    return (size[0], size[1]), n
+
+
+def check_picture(path: Path, want: tuple[int, int], frames: int, turned: bool = False) -> None:
+    """The picture at ``path`` decodes, is ``want`` in size (either way round when ``turned``), and has
+    ``frames`` frames when it's animated."""
+    size, n = decode_fully(path)
+    if size != tuple(want) and not (turned and size == (want[1], want[0])):
+        raise VerificationFailed(f"The result is {size[0]}×{size[1]}, expected {want[0]}×{want[1]}")
+    if frames > 1 and n != frames:
+        raise VerificationFailed(f"The result has {n} frames, expected {frames}")
 
 
 # ======================================================================= helpers
@@ -312,7 +352,7 @@ def jpeg_extras(ctx: Ctx, new: bytes) -> bytes:
 def _ffmpeg_png(ctx: Ctx, src: Path, size: tuple[int, int] | None, eight_bit: bool = False) -> Path:
     """Decode with ffmpeg to PNG (keeps 16-bit unless ``eight_bit``), optionally resized."""
     out = ctx.tmp(".png", "-ff")
-    args = [tools.require("ffmpeg"), "-v", "error", "-nostdin", "-y", "-i", src.name, "-frames:v", "1"]
+    args = [tools.require("ffmpeg"), *tools.FFMPEG_QUIET, "-y", "-i", src.name, "-frames:v", "1"]
     if size:
         args += ["-vf", f"scale={size[0]}:{size[1]}:flags=lanczos+accurate_rnd+full_chroma_int"]
     if eight_bit:
@@ -433,7 +473,7 @@ def _djxl_fast(path: Path, make_out, png_only: bool = False) -> Path | None:
             else:   # (output elsewhere, e.g. the temp folder: run there, with the output's ASCII name)
                 tools.run([tools.require("djxl"), str(path), out.name], cwd=out.parent, timeout=1800)
             if out.exists():
-                return out
+                return cast("Path | None", out)
         except tools.ToolError:
             remove_quietly(out)
             if ext == ".png":
@@ -488,7 +528,7 @@ def pixel_hash(path: Path, deep: bool = False) -> str:
     """SHA-256 of the first frame decoded by ffmpeg as RGBA (16-bit when ``deep``)."""
     ffmpeg = tools.require("ffmpeg")
     proc = tools.run(
-        [ffmpeg, "-v", "error", "-nostdin", "-i", path.name, "-map", "0:v:0", "-frames:v", "1",
+        [ffmpeg, *tools.FFMPEG_QUIET, "-i", path.name, "-map", "0:v:0", "-frames:v", "1",
          "-c:v", "rawvideo", "-pix_fmt", "rgba64le" if deep else "rgba", "-f", "hash", "-hash", "sha256", "-"],
         cwd=path.parent, timeout=600,
     )
@@ -526,21 +566,7 @@ def _check_decodes(ctx: Ctx):
     rotated = _orientation(ctx.staged) in (5, 6, 7, 8)
 
     def check():
-        path = decoded_path(ctx, ctx.out)
-        try:
-            with open_image(path) as im:
-                size = im.size
-                n = getattr(im, "n_frames", 1)
-                im.seek(n - 1)
-                im.load()  # decode the last frame fully: catches truncation
-        except VerificationFailed:
-            raise
-        except Exception as e:  # noqa: BLE001
-            raise VerificationFailed(f"Output can't be decoded ({e})") from e
-        if tuple(size) != tuple(want) and not (rotated and tuple(size) == (want[1], want[0])):
-            raise VerificationFailed(f"Output is {size[0]}×{size[1]}, expected {want[0]}×{want[1]}")
-        if frames > 1 and n != frames:
-            raise VerificationFailed(f"Output has {n} frames, expected {frames}")
+        check_picture(decoded_path(ctx, ctx.out), want, frames, turned=rotated)
     return check
 
 

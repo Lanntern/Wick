@@ -11,6 +11,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import tools
 from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size
 
 IS_WINDOWS = sys.platform == "win32"
@@ -170,7 +171,8 @@ def running_processes() -> set[str]:
     names: set[str] = set()
     try:
         if IS_WINDOWS:
-            out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=10,
+            out = subprocess.run([tools.windows_program("tasklist.exe"), "/FO", "CSV", "/NH"], capture_output=True,
+                                 text=True, timeout=10,
                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
             for line in out.splitlines():
                 if line.startswith('"'):

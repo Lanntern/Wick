@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, Literal, cast, overload
 
 from .detected import detected
 from .log import log
@@ -36,9 +37,9 @@ _BELOW_NORMAL = 0x00004000  # Windows BELOW_NORMAL_PRIORITY_CLASS
 _CREATIONFLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 
 
-def _popen_kwargs() -> dict:
+def _popen_kwargs() -> dict[str, Any]:
     flags = _CREATIONFLAGS
-    kw: dict = {}
+    kw: dict[str, Any] = {}
     if LOW_PRIORITY:
         if sys.platform == "win32":
             flags |= _BELOW_NORMAL
@@ -79,7 +80,7 @@ def encoder_memory_limit() -> int:
     return int(max(2.0, total * 0.75) * 1024 ** 3) if total else 0
 
 
-def _considerate(proc: subprocess.Popen) -> None:
+def _considerate(proc: subprocess.Popen[Any]) -> None:
     """Windows: put a just-started encoder in the job object, and in low-priority mode also give it low disk
     and memory priority (so the computer stays responsive while it works), plus Windows' efficiency mode while
     Wick runs hidden in the tray (power.set_efficiency_mode). Best effort: never stops an encode."""
@@ -89,8 +90,8 @@ def _considerate(proc: subprocess.Popen) -> None:
         import ctypes
         from ctypes import wintypes
 
-        handle = wintypes.HANDLE(int(proc._handle))  # type: ignore[attr-defined]
-        k = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = wintypes.HANDLE(int(proc._handle))  # type: ignore[attr-defined, unused-ignore]  # (the Windows process handle: not in the stubs)
+        k = ctypes.windll.kernel32
         job = _windows_job()
         if job:
             k.AssignProcessToJobObject(wintypes.HANDLE(job), handle)
@@ -99,7 +100,7 @@ def _considerate(proc: subprocess.Popen) -> None:
         low = wintypes.ULONG(2)                                              # MEMORY_PRIORITY_LOW
         k.SetProcessInformation(handle, 0, ctypes.byref(low), ctypes.sizeof(low))   # ProcessMemoryPriority
         io_low = wintypes.ULONG(1)                                           # IoPriorityLow
-        ctypes.windll.ntdll.NtSetInformationProcess(  # type: ignore[attr-defined]
+        ctypes.windll.ntdll.NtSetInformationProcess(
             handle, 33, ctypes.byref(io_low), ctypes.sizeof(io_low))         # ProcessIoPriority
         from . import power
 
@@ -140,8 +141,8 @@ def total_memory_gb() -> float:
 
             st = MemoryStatus()
             st.dwLength = ctypes.sizeof(st)
-            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))  # type: ignore[attr-defined]
-            return st.ullTotalPhys / 1024 ** 3
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
+            return cast(float, st.ullTotalPhys / 1024 ** 3)
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024 ** 3
     except (OSError, ValueError, AttributeError):
         return 0.0
@@ -153,7 +154,7 @@ def lower_thread_priority() -> None:
         if sys.platform == "win32":
             import ctypes
 
-            k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            k32 = ctypes.windll.kernel32
             k32.SetThreadPriority(k32.GetCurrentThread(), -1)  # THREAD_PRIORITY_BELOW_NORMAL
         elif sys.platform.startswith("linux") and hasattr(os, "setpriority"):
             # (Linux only: there a thread's id works as a process id. On macOS it doesn't, and could name some
@@ -185,6 +186,21 @@ class ToolError(RuntimeError):
 
 class Cancelled(Exception):
     """Raised when the user cancels while a tool is running."""
+
+
+def windows_program(name: str) -> str:
+    """Windows' own copy of ``name`` by its full path (System32; explorer.exe is in the Windows folder). Started
+    by name alone, a program is looked for in the current folder and on PATH first, where something else could
+    have put a file with that name."""
+    root = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+    return str(root / name if name.lower() == "explorer.exe" else root / "System32" / name)
+
+
+def https_url(url: str) -> str:
+    """``url`` if it's https (what Wick downloads from), else ValueError: never a local file or another scheme."""
+    if not url.lower().startswith("https://"):
+        raise ValueError(f"Not an https address: {url[:80]}")
+    return url
 
 
 def app_dir() -> Path:
@@ -263,14 +279,20 @@ def _log_run(cmd: list[str], seconds: float, code: int | None, stderr: str | byt
         log.info("%s took %.1fs", name, seconds)
 
 
+@overload
+def run(args: Sequence[str | os.PathLike[str]], *, cwd: str | os.PathLike[str] | None = None,
+        timeout: float | None = None, check: bool = True, text: Literal[True] = True) -> subprocess.CompletedProcess[str]: ...
+@overload
+def run(args: Sequence[str | os.PathLike[str]], *, cwd: str | os.PathLike[str] | None = None,
+        timeout: float | None = None, check: bool = True, text: Literal[False]) -> subprocess.CompletedProcess[bytes]: ...
 def run(
-    args: Sequence[str | os.PathLike],
+    args: Sequence[str | os.PathLike[str]],
     *,
-    cwd: str | os.PathLike | None = None,
+    cwd: str | os.PathLike[str] | None = None,
     timeout: float | None = None,
     check: bool = True,
     text: bool = True,
-) -> subprocess.CompletedProcess:
+) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
 
     cancel = getattr(_cancel_context, "event", None)
     if cancel is not None and cancel.is_set():
@@ -328,8 +350,15 @@ def _has_output(f) -> bool:
         return False
 
 
+# How Wick starts ffmpeg: no banner, never reading the keyboard; QUIET adds "errors only"; JOB is an encode whose
+# output may be replaced and whose progress run_ffmpeg_progress reads from stdout.
+FFMPEG_BASE = ("-hide_banner", "-nostdin")
+FFMPEG_QUIET = (*FFMPEG_BASE, "-v", "error")
+FFMPEG_JOB = (*FFMPEG_BASE, "-y", "-v", "error", "-progress", "pipe:1", "-nostats")
+
+
 def run_ffmpeg_progress(
-    args: Sequence[str | os.PathLike],
+    args: Sequence[str | os.PathLike[str]],
     duration: float | None,
     on_progress: Callable[[float], None] | None = None,
     cancel: threading.Event | None = None,

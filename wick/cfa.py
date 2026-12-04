@@ -12,6 +12,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from . import APP_NAME
 
@@ -27,16 +28,16 @@ HOW = ("Windows' Controlled folder access (ransomware protection) only lets appr
        "Virus & threat protection → Manage ransomware protection → Allow an app through Controlled folder "
        f"access, and add {APP_NAME}. Or leave it on, and {APP_NAME} will skip those folders.")
 
-_cache: tuple[float, dict] | None = None
+_cache: tuple[float, dict[str, Any]] | None = None
 IS_WINDOWS = sys.platform == "win32"
 
 
-def _state() -> dict:
+def _state() -> dict[str, Any]:
     """{"on": bool, "folders": [Path], "apps": [str]} from the registry (read at most once a minute)."""
     global _cache
     if _cache is not None and time.monotonic() - _cache[0] < 60:
         return _cache[1]
-    state: dict = {"on": False, "folders": [], "apps": []}
+    state: dict[str, Any] = {"on": False, "folders": [], "apps": []}
     if sys.platform == "win32":
         import winreg
 
@@ -118,9 +119,11 @@ def blocked(error: BaseException, path: Path) -> bool:
 
 def open_settings() -> None:
     """Windows Security (where the allowed apps are chosen)."""
+    if sys.platform != "win32":
+        return
     for target in ("windowsdefender:", "ms-settings:windowsdefender"):
         try:
-            os.startfile(target)  # type: ignore[attr-defined]
+            os.startfile(target)  # noqa: S606 - a Windows Security page, by its fixed address
             return
         except OSError:
             continue

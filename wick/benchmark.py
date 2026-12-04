@@ -40,7 +40,7 @@ def _photos(folder: Path, n: int) -> None:
 def _videos(folder: Path, n: int, seconds: int = 12) -> None:
     ffmpeg = tools.require("ffmpeg")
     for i in range(n):
-        tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
+        tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-y", "-f", "lavfi", "-i",
                    f"testsrc2=s=1920x1080:r=30:d={seconds},noise=alls={8 + i * 3}:allf=t", "-c:v", "libx264",
                    "-preset", "veryfast", "-crf", "18", str(folder / f"clip_{i}.mp4")], timeout=600)
 
@@ -66,7 +66,8 @@ def run(progress: Progress | None = None, photos: int = 16, videos: int = 4,
         cancel: threading.Event | None = None) -> str:
     """Run the comparison and return a short plain-text report."""
     say = progress or (lambda _m: None)
-    from .video import choose_encoder, parallel_videos
+    from .video import parallel_videos
+    from .video_encoders import choose_encoder
 
     base = Settings(image_format="jxl", jpeg_mode="lossy", image_quality=85, video_codec="hevc",
                     video_quality="balanced")

@@ -73,8 +73,8 @@ _GROUP_WORDS = {"video": ("video", "videos"), "image": ("picture", "pictures"), 
 def savings_breakdown(items) -> list[tuple[str, int, int]]:
     """(group, files, bytes it would save) for (FileEntry, Plan) pairs, biggest saving first; groups that save
     nothing are left out."""
-    files: Counter = Counter()
-    saved: Counter = Counter()
+    files: Counter[str] = Counter()
+    saved: Counter[str] = Counter()
     for e, p in items:
         g = group_of(e.kind)
         files[g] += 1

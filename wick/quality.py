@@ -146,7 +146,7 @@ def _xpsnr_selftest() -> bool:
     ffmpeg = tools.find_tool("ffmpeg")
     if not ffmpeg:
         return False
-    proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-f", "lavfi", "-i", "testsrc2=s=64x64:d=0.2",
+    proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, "-f", "lavfi", "-i", "testsrc2=s=64x64:d=0.2",
                       "-f", "lavfi", "-i", "testsrc2=s=64x64:d=0.2", "-lavfi", "[0:v][1:v]xpsnr", "-f", "null", "-"],
                      timeout=60, check=False)
     return _parse(proc.stderr, "XPSNR") is not None
@@ -213,7 +213,7 @@ def score_images(reference: Path, candidate: Path) -> Score:
     if _python_ssimulacra2_available():
         return _python_score(reference, candidate)
     ffmpeg = tools.require("ffmpeg")
-    proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-i", candidate.name, "-i", reference.name,
+    proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, "-i", candidate.name, "-i", reference.name,
                       "-lavfi", "[0:v]format=yuv444p[a];[1:v]format=yuv444p[b];[a][b]ssim", "-f", "null", "-"],
                      cwd=reference.parent, timeout=600, check=False)
     m = re.search(r"Y:([0-9.]+)", proc.stderr)
@@ -256,7 +256,7 @@ def _compare(dist: list[str], ref: list[str], length: float, size: tuple[int, in
     dist_f = "[0:v]format=yuv420p,setpts=PTS-STARTPTS[d]"
     compare = {"VMAF": f"libvmaf=n_threads=4:n_subsample={max(1, subsample)}", "SSIM-video": "ssim",
                "XPSNR": "xpsnr"}[metric]
-    proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", *no_grain, *dist, *ref, "-lavfi",
+    proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, *no_grain, *dist, *ref, "-lavfi",
                       f"{dist_f};{ref_f};[d][r]{compare}", "-f", "null", "-"], timeout=3600, check=False)
     value = _parse(proc.stderr, metric)
     if value is None:
@@ -304,9 +304,9 @@ def _compare_frames(ffmpeg: str, dist: list[str], ref: list[str], length: float,
         for i in range(count):
             at = length * (i + 0.5) / count
             a, b = folder / f"r{i}.png", folder / f"d{i}.png"
-            tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", *seek_args(ref, at), "-frames:v", "1",
+            tools.run([ffmpeg, *tools.FFMPEG_QUIET, *seek_args(ref, at), "-frames:v", "1",
                        "-vf", ref_chain + ",format=rgb24", str(a)], timeout=600)
-            tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", *seek_args(dist, at), "-frames:v", "1",
+            tools.run([ffmpeg, *tools.FFMPEG_QUIET, *seek_args(dist, at), "-frames:v", "1",
                        "-vf", "format=rgb24", str(b)], timeout=600)
             if not (a.exists() and b.exists()):
                 continue

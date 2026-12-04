@@ -166,7 +166,7 @@ def diagnostics(include_log: bool = True) -> str:
     for name, path in tools.tool_status().items():
         out.append(f"  {name:12} {path or 'missing'}")
     try:
-        from .video import available_encoders
+        from .video_encoders import available_encoders
 
         enc = ", ".join(k for k, ok in available_encoders().items() if ok) or "none"
         out.append(f"Video encoders: {enc}")

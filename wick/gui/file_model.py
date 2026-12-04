@@ -7,6 +7,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
 
@@ -16,9 +17,9 @@ from ..mediainfo import cadence_note, describe
 from ..plan import Plan, plan_entry
 from ..scanner import FileEntry
 from ..settings import Settings
+from .controls import PROGRESS_ROLE, STATUS_ROLE
 from .filelist import format_date
 from .theme import muted_color
-from .widgets import PROGRESS_ROLE, STATUS_ROLE
 
 SORT_ROLE = Qt.ItemDataRole.UserRole + 1
 COLUMNS = ("", "Name", "Folder", "Type", "Details", "Size", "After", "Created", "Modified", "Status")
@@ -181,7 +182,7 @@ class FileTableModel(QAbstractTableModel):
             r.checked = checked
         self._changed_all()
 
-    def _selectable_rows(self) -> list:
+    def _selectable_rows(self) -> list[Any]:
         """Rows that can be selected: ones that would be compressed and haven't been yet."""
         return [r for r in self.rows if r.plan.convert and not (r.result and r.result.status == DONE)]
 
@@ -439,11 +440,13 @@ def open_in_file_manager_many(paths) -> None:
 
 def _explorer_select(paths: list[str]) -> bool:
     """SHOpenFolderAndSelectItems for each folder of ``paths``. False if Windows refused (the caller falls back)."""
+    if sys.platform != "win32":
+        return False
     try:
         import ctypes
         from ctypes import wintypes
 
-        shell32, ole32 = ctypes.windll.shell32, ctypes.windll.ole32  # type: ignore[attr-defined]
+        shell32, ole32 = ctypes.windll.shell32, ctypes.windll.ole32
         shell32.ILFindLastID.restype = ctypes.c_void_p
         shell32.ILFindLastID.argtypes = [ctypes.c_void_p]
         ole32.CoInitializeEx(None, 2)
@@ -457,7 +460,7 @@ def _explorer_select(paths: list[str]) -> bool:
             found = parse(path)
             if found is None and len(path) >= 248:  # past the shell's limit: its short (8.3) name may fit
                 buf = ctypes.create_unicode_buffer(1024)
-                n = ctypes.windll.kernel32.GetShortPathNameW("\\\\?\\" + path, buf, 1024)  # type: ignore[attr-defined]
+                n = ctypes.windll.kernel32.GetShortPathNameW("\\\\?\\" + path, buf, 1024)
                 if 0 < n < 1024:
                     found = parse(buf.value.removeprefix("\\\\?\\"))
             return found
@@ -491,8 +494,10 @@ def _explorer_select(paths: list[str]) -> bool:
 
 
 def _open_folder(folder: str) -> None:
+    if sys.platform != "win32":
+        return
     try:
-        os.startfile(folder)  # type: ignore[attr-defined]
+        os.startfile(folder)  # noqa: S606 - opens the folder in File Explorer
     except OSError:
         pass
 
@@ -506,6 +511,6 @@ def open_in_file_manager(path: str) -> None:
         if not _explorer_select([path]):
             _open_folder(path if os.path.isdir(path) else os.path.dirname(path))
     elif sys.platform == "darwin":
-        subprocess.Popen(["open", "-R", path])
+        subprocess.Popen(["/usr/bin/open", "-R", path])
     else:
-        subprocess.Popen(["xdg-open", os.path.dirname(path)])
+        subprocess.Popen(["xdg-open", os.path.dirname(path)])  # noqa: S607 - its place differs by system

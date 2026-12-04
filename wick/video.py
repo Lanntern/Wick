@@ -4,21 +4,19 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import json
-import os
 import re
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import audio as audio_mod
 from . import steps, tools
+from . import video_encoders as encoders
 from .audio import SPEECH_KBPS
 from .detected import detected
 from .fileops import remove_quietly, temp_name
@@ -26,239 +24,35 @@ from .formats import human, plural
 from .images import NotWorthIt, VerificationFailed
 from .log import log
 from .plan import Plan
+
+if TYPE_CHECKING:
+    from .subfonts import FontPlan
+
 from .probe import NOT_MEASURED, AudioInfo, StreamInfo, VideoInfo, detect_cadence, is_camera_original, probe_video
-from .settings import Settings, my_languages
-
-# GPU encoders, tried in this order: NVIDIA (NVENC), Intel (Quick Sync), AMD (AMF), Apple (VideoToolbox: Macs have
-# no AV1 encoder). Each is used only if a short test encode with its real settings works on this computer
-# (encoder_works); otherwise the next, then the CPU.
-GPU_ENCODERS = {"av1": ("av1_nvenc", "av1_qsv", "av1_amf"),
-                "hevc": ("hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_videotoolbox")}
-CPU_ENCODERS = {"av1": "libsvtav1", "hevc": "libx265"}
-
-# Constant-quality values per encoder for high / balanced / small. NVENC: CQ; Quick Sync: ICQ (1-51); AMF: a
-# constant QP (HEVC 0-51; AV1 0-255, so about four times the others' numbers); VideoToolbox: quality 1-100
-# (higher is better); CPU: CRF.
-_QUALITY = {
-    "av1_nvenc": {"high": 26, "balanced": 32, "small": 38},
-    "hevc_nvenc": {"high": 22, "balanced": 27, "small": 32},
-    "av1_qsv": {"high": 24, "balanced": 30, "small": 36},
-    "hevc_qsv": {"high": 22, "balanced": 26, "small": 30},
-    "av1_amf": {"high": 100, "balanced": 124, "small": 148},
-    "hevc_amf": {"high": 22, "balanced": 26, "small": 30},
-    # VideoToolbox's constant quality (Apple silicon): 1-100, higher is better.
-    "hevc_videotoolbox": {"high": 72, "balanced": 64, "small": 56},
-    "libsvtav1": {"high": 26, "balanced": 32, "small": 38},
-    "libx265": {"high": 20, "balanced": 24, "small": 28},
-}
-
-
-def is_gpu(encoder: str) -> bool:
-    return encoder.endswith(("_nvenc", "_qsv", "_amf", "_videotoolbox"))
-
-
-def quality_label(encoder: str) -> str:
-    """How each encoder names its quality number ("CRF 24", "CQ 27"...)."""
-    return {"_nvenc": "CQ", "_qsv": "ICQ", "_amf": "QP", "_videotoolbox": "quality"}.get(
-        encoder[encoder.rfind("_"):], "CRF")
-
-
-NVENC_BASIC = ("-preset", "p6", "-tune", "hq")
-# Best first; the first one this GPU and ffmpeg accept is used (ultra high quality: RTX 40 and later, ffmpeg 7.1+
-# for HEVC and newer for AV1; a deeper preset and look-ahead everywhere else they work).
-NVENC_TUNINGS = (("-preset", "p7", "-tune", "uhq", "-rc-lookahead", "32"),
-                 ("-preset", "p7", "-tune", "hq", "-rc-lookahead", "32"))
-SPLIT_FROM_PIXELS = 3840 * 2160 * 0.9   # 4K and up: both encoders of a two-encoder GPU work on each frame
-
-
-@detected
-def nvenc_tuning(encoder: str) -> tuple[str, ...]:
-    """The best NVENC settings this computer takes (each tried once with a tiny encode)."""
-    ffmpeg = tools.find_tool("ffmpeg")
-    for tuning in NVENC_TUNINGS:
-        if ffmpeg and _test_encode(ffmpeg, encoder, tuning):
-            return tuning
-    return NVENC_BASIC
-
-
-@detected
-def nvenc_split(encoder: str) -> bool:
-    """Whether split-frame encoding works here (GPUs with two or more encoders, recent drivers): tried once
-    with a 4K frame, the size it's used for."""
-    ffmpeg = tools.find_tool("ffmpeg")
-    if not ffmpeg:
-        return False
-    return _test_encode(ffmpeg, encoder, (*nvenc_tuning(encoder), "-split_encode_mode", "forced"), size="3840x2160")
-
-
-def _nvenc_args(encoder: str, pixels: int = 0) -> list[str]:
-    split = ["-split_encode_mode", "forced"] if pixels >= SPLIT_FROM_PIXELS and nvenc_split(encoder) else []
-    return [*nvenc_tuning(encoder), *split]
-
-
-# Extra settings tried one by one on top of the tuning; each is kept if this GPU and driver accept it.
-# NVENC: a full-resolution first pass, temporal AQ (more bits where motion hides less), B-frames as references.
-NVENC_EXTRAS: tuple[tuple[str, ...], ...] = (("-multipass", "fullres"), ("-temporal-aq", "1"),
-                                             ("-b_ref_mode", "middle"))
-# Quick Sync: look-ahead with the extended rate control (LA-ICQ: bits go where they're seen).
-QSV_EXTRAS: tuple[tuple[str, ...], ...] = (("-extbrc", "1", "-look_ahead_depth", "40"),)
-
-
-@detected
-def gpu_extras(encoder: str) -> tuple[str, ...]:
-    """The extra settings (NVENC_EXTRAS, QSV_EXTRAS) this GPU takes, each tried once with a tiny encode."""
-    ffmpeg = tools.find_tool("ffmpeg")
-    if not ffmpeg:
-        return ()
-    kept: list[str] = []
-    if encoder.endswith("_nvenc"):
-        base = nvenc_tuning(encoder)
-        for extra in NVENC_EXTRAS:
-            if _test_encode(ffmpeg, encoder, (*base, *kept, *extra)):
-                kept += extra
-    elif encoder.endswith("_qsv"):
-        for extra in QSV_EXTRAS:
-            if _test_encode(ffmpeg, encoder, (*kept, *extra)):
-                kept += extra
-    return tuple(kept)
-
-
-# AMF: quality-defined VBR with pre-analysis and variance-based AQ spends bits where they're seen, unlike a
-# constant QP for every frame. Its quality level (1-51, higher is better) has no fixed relation to a QP, so each
-# QP Wick would use is matched once to the level that gives the same size on a short test clip.
-AMF_EXTRAS: tuple[tuple[str, ...], ...] = (("-preanalysis", "1", "-vbaq", "1"), ("-preanalysis", "1"), ())
-_TEST_CLIP = "testsrc2=s=640x360:r=30:d=1,noise=alls=12:allf=t"
-
-
-def _clip_size(ffmpeg: str, encoder: str, args: list[str]) -> int | None:
-    """Bytes ``encoder`` makes of a short test clip with ``args`` (None if it refused)."""
-    try:
-        proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-i", _TEST_CLIP,
-                          "-c:v", encoder, *args, "-pix_fmt", "nv12", "-f", "nut", "-"],
-                         timeout=120, check=False, text=False)
-    except Exception:  # noqa: BLE001
-        from wick.log import ignored
-        ignored("video._clip_size")
-        return None
-    return len(proc.stdout) if proc.returncode == 0 and proc.stdout else None
-
-
-def _qvbr(level: int, extras: tuple[str, ...]) -> list[str]:
-    return ["-quality", "quality", "-rc", "qvbr", "-qvbr_quality_level", str(level), *extras]
-
-
-@detected
-def amf_extras(encoder: str) -> tuple[str, ...] | None:
-    """The pre-analysis settings this AMD GPU takes with QVBR, or None if it doesn't do QVBR."""
-    ffmpeg = tools.find_tool("ffmpeg")
-    for extras in AMF_EXTRAS:
-        if ffmpeg and _clip_size(ffmpeg, encoder, _qvbr(30, extras)):
-            return extras
-    return None
-
-
-@detected
-def amf_qvbr_level(encoder: str, qp: int) -> int | None:
-    """The QVBR level that makes about the same size as constant QP ``qp`` on the test clip (None: use the QP)."""
-    ffmpeg = tools.find_tool("ffmpeg")
-    extras = amf_extras(encoder)
-    if not ffmpeg or extras is None:
-        return None
-    target = _clip_size(ffmpeg, encoder, ["-quality", "quality", "-rc", "cqp", "-qp_i", str(qp), "-qp_p", str(qp)])
-    low, high = _clip_size(ffmpeg, encoder, _qvbr(1, extras)), _clip_size(ffmpeg, encoder, _qvbr(51, extras))
-    if not target or not low or not high or high <= low:
-        return None                       # (not the expected direction: don't guess)
-    lo, hi = 1, 51
-    while hi - lo > 1:
-        mid = (lo + hi) // 2
-        size = _clip_size(ffmpeg, encoder, _qvbr(mid, extras))
-        if size is None:
-            return None
-        if size < target:
-            lo = mid
-        else:
-            hi = mid
-    return lo
-
-
-@detected
-def svt_tuning() -> str:
-    """SVT-AV1's visual-quality tuning (instead of its default, which aims at the PSNR number) and variance boost
-    (protects dark and flat areas), where the bundled build has them; tried once."""
-    ffmpeg = tools.find_tool("ffmpeg")
-    for params in ("tune=0:enable-variance-boost=1", "tune=0"):
-        if ffmpeg and _test_encode(ffmpeg, "libsvtav1", ("-svtav1-params", params)):
-            return params
-    return ""
-
-
-def _gpu_quality_args(encoder: str, q: int, tuned: bool = True, pixels: int = 0) -> list[str]:
-    """Constant-quality settings for a GPU encoder (``tuned=False``: the basic ones its availability test uses)."""
-    if encoder.endswith("_nvenc"):
-        tuning = [*_nvenc_args(encoder, pixels), *gpu_extras(encoder)] if tuned else list(NVENC_BASIC)
-        return [*tuning, "-rc", "vbr", "-cq", str(q), "-b:v", "0", "-spatial-aq", "1"]
-    if encoder.endswith("_qsv"):
-        return ["-preset", "slower", "-global_quality", str(q), *(gpu_extras(encoder) if tuned else ())]
-    if encoder.endswith("_videotoolbox"):
-        # Constant quality, hardware only (a software fallback would be slower than x265), B-frames on.
-        return ["-q:v", str(q), "-allow_sw", "0", "-realtime", "0", "-prio_speed", "0"]
-    level = amf_qvbr_level(encoder, q) if tuned else None
-    if level is not None:
-        return _qvbr(level, amf_extras(encoder) or ())
-    return ["-quality", "quality", "-rc", "cqp", "-qp_i", str(q), "-qp_p", str(q)]       # AMF
-
-
-def _gpu_rate_args(encoder: str, kbps: int, pixels: int = 0) -> list[str]:
-    """Average-bitrate settings for a GPU encoder (a size limit)."""
-    rate = ["-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.5)}k", "-bufsize", f"{kbps * 2}k"]
-    if encoder.endswith("_nvenc"):
-        return [*_nvenc_args(encoder, pixels), "-rc", "vbr", "-multipass", "fullres", *rate, "-spatial-aq", "1"]
-    if encoder.endswith("_qsv"):
-        return ["-preset", "slower", *rate]
-    if encoder.endswith("_videotoolbox"):
-        return ["-b:v", f"{kbps}k", "-allow_sw", "0", "-realtime", "0", "-prio_speed", "0"]
-    return ["-quality", "quality", "-rc", "vbr_peak", *rate]
+from .settings import VideoSettings, my_languages
 
 # Audio codecs that can be copied into MP4 as-is; anything else becomes AAC.
 _MP4_AUDIO_OK = {"aac", "mp3", "ac3", "eac3", "alac", "opus", "flac"}
 _TEXT_SUBS = {"mov_text", "subrip", "srt", "ass", "ssa", "webvtt", "text"}
 
 
-_ENCODER_CACHE_DAYS = 7
 HW_DECODE = True    # decode sources on the GPU where possible (falls back to the CPU per file)
-SVT_PROBE_PRESET = 10   # quick encodes for choosing the quality scene by scene (the final encode uses svt_preset)
 
-
-def svt_preset(s: Settings) -> int:
-    """SVT-AV1's preset for a final encode: 6, or 5 when the person chose slower encodes for smaller files."""
-    return 5 if s.video_effort == "slow" else 6
 
 # Film grain: the noise level (standard deviation, 8-bit scale) in flat areas -> SVT-AV1 film-grain level. Below
 # the first step the video counts as clean (digital cameras, animation, screen recordings).
 GRAIN_STEPS = ((1.6, 0), (2.5, 6), (3.5, 10), (5.0, 14), (float("inf"), 18))
 BANDING_GRAIN = 4       # "banding": a light grain on clean videos, nothing removed first (not one of GRAIN_STEPS)
 GRAIN_SAMPLES = 6
-CRF_MAX = {"av1_nvenc": 63, "libsvtav1": 63, "hevc_nvenc": 51, "libx265": 51, "av1_qsv": 51, "hevc_qsv": 51,
-           "av1_amf": 255, "hevc_amf": 51, "hevc_videotoolbox": 100}
 
 
-def encoder_quality(s: Settings, encoder: str) -> int:
-    """The constant-quality value for ``encoder`` (Custom: the user's own, within the encoder's range)."""
-    if s.video_quality == "custom":
-        if encoder.endswith("_videotoolbox"):     # (its scale runs the other way: CRF 24 is about quality 64)
-            return max(1, min(100, round(112 - 2 * s.video_crf)))
-        value = s.video_crf * 4 if encoder == "av1_amf" else s.video_crf    # (AMF's AV1 scale is 0-255)
-        return max(1, min(CRF_MAX.get(encoder, 51), value))
-    return _QUALITY[encoder]["balanced" if s.video_quality == "identical" else s.video_quality]
-
-
-def measures_quality(s: Settings) -> bool:
+def measures_quality(s: VideoSettings) -> bool:
     """Whether the quality is chosen by measuring samples (Visually identical, or Smart quality's target).
     A Custom value is used as it is."""
     return s.video_quality == "identical" or (s.smart_quality and s.video_quality != "custom")
 
 
-def source_rate_limit(info: VideoInfo, s: Settings, encoder: str) -> int:
+def source_rate_limit(info: VideoInfo, s: VideoSettings, encoder: str) -> int:
     """Picture bitrate ceiling in kbps when savings are required. Leave room for muxing and savings.
 
     Audio is excluded: a lossless soundtrack must not inflate the picture's budget. Missing stream rates
@@ -275,104 +69,11 @@ def source_rate_limit(info: VideoInfo, s: Settings, encoder: str) -> int:
     return max(1, int(info.video_bit_rate * fraction * 0.90 / 1000))
 
 
-def check_quality_budget(score, info: VideoInfo, s: Settings, encoder: str) -> None:
+def check_quality_budget(score, info: VideoInfo, s: VideoSettings, encoder: str) -> None:
     """A bitrate ceiling must not silently override a measured quality target."""
     target = "identical" if s.video_quality == "identical" else s.smart_target
     if score is not None and source_rate_limit(info, s, encoder) and measures_quality(s) and not score.meets(target):
         raise NotWorthIt("Result misses the requested video quality within the bitrate budget; original kept")
-
-
-def _encoder_cache(ffmpeg: str) -> tuple[Path, str, dict]:
-    """Saved test results for this exact ffmpeg build (so each launch doesn't re-test the GPU)."""
-
-    from .journal import data_dir
-
-    path = data_dir() / "encoders.json"
-    try:
-        st = os.stat(ffmpeg)
-        stamp = f"{ffmpeg}|{st.st_size}|{int(st.st_mtime)}"
-    except OSError:
-        stamp = ffmpeg
-    try:
-        data = json.loads(path.read_text("utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    return path, stamp, data
-
-
-@detected
-def encoder_works(encoder: str) -> bool:
-    """Try a tiny test encode; NVENC is only usable with a supported NVIDIA GPU + driver.
-    Results are remembered for a week per ffmpeg build (a GPU that stops working still falls back to the
-    CPU encoder on Auto)."""
-
-    ffmpeg = tools.find_tool("ffmpeg")
-    if not ffmpeg:
-        return False
-    path, stamp, data = _encoder_cache(ffmpeg)
-    hit = data.get(stamp, {}).get(encoder)
-    if hit is not None and time.time() - hit[1] < _ENCODER_CACHE_DAYS * 86400:
-        return bool(hit[0])
-    ok = _test_encode(ffmpeg, encoder)
-    data.setdefault(stamp, {})[encoder] = [ok, time.time()]
-    try:
-        path.write_text(json.dumps({stamp: data[stamp]}), "utf-8")   # keep only the current build's results
-    except OSError:
-        pass
-    return ok
-
-
-def _test_encode(ffmpeg: str, encoder: str, options: tuple[str, ...] | None = None, size: str = "320x240") -> bool:
-    """A short test encode with the settings jobs use (so a driver that rejects one of them counts as
-    unavailable, rather than failing every video later). ``options``: try these encoder settings instead (an
-    optional extra, e.g. a newer tuning: the basic ones decide whether the encoder is usable at all)."""
-    extra: list[str] = []
-    if is_gpu(encoder):
-        if options is not None and encoder.endswith("_nvenc"):
-            extra = [*options, "-rc", "vbr", "-cq", "30", "-b:v", "0"]
-        elif encoder in _QUALITY:
-            extra = [*_gpu_quality_args(encoder, _QUALITY[encoder]["balanced"], tuned=False), *(options or ())]
-        extra += ["-pix_fmt", "yuv420p" if encoder.endswith("_nvenc") else "nv12"]
-    elif options is not None:
-        extra = [*options, "-crf", "40", "-preset", "12"]
-    try:
-        proc = tools.run(
-            [ffmpeg, "-hide_banner", "-nostdin", "-v", "warning" if options is not None else "error", "-f", "lavfi",
-             "-i", f"color=black:s={size}:r=30:d=0.2", "-c:v", encoder, *extra, "-f", "null", "-"],
-            timeout=120, check=False,
-        )
-        # (SVT-AV1 only warns about settings it doesn't know, and carries on without them.)
-        rejected = re.search(r"Error parsing option|Unrecognized option|Unknown option|not supported",
-                             proc.stderr or "", re.I)
-        return proc.returncode == 0 and not (options is not None and rejected)
-    except Exception:  # noqa: BLE001 - logged; an encoder that can't be tried isn't offered
-        from wick.log import ignored
-        ignored("video._test_encode")
-        return False
-
-
-def available_encoders() -> dict[str, bool]:
-    gpus = [e for family in GPU_ENCODERS.values() for e in family]
-    return {e: encoder_works(e) for e in (*gpus, *CPU_ENCODERS.values())}
-
-
-def choose_encoder(codec: str, preference: str) -> str:
-    cpu = CPU_ENCODERS[codec]
-    if preference == "cpu":
-        return cpu
-    for gpu in GPU_ENCODERS[codec]:
-        if encoder_works(gpu):
-            return gpu
-    if preference == "gpu":
-        newer = codec == "av1"
-        if sys.platform == "darwin":
-            raise RuntimeError(f"Macs can't encode {codec.upper()} in hardware. Pick HEVC, or Auto or CPU.")
-        raise RuntimeError(
-            f"No GPU can encode {codec.upper()} here (NVIDIA{' RTX 40 series or newer' if newer else ''}, "
-            f"Intel{' Arc or Core Ultra' if newer else ''} or AMD{' RX 7000 or newer' if newer else ''}, "
-            "with a recent driver). Pick Auto or CPU."
-        )
-    return cpu
 
 
 LOCATION_KEYS = ("location", "location-eng", "com.apple.quicktime.location.ISO6709")
@@ -397,20 +98,20 @@ def metadata_args(policy: str, info: VideoInfo | None = None) -> list[str]:
     return args
 
 
-def parallel_videos(s: Settings) -> int:
+def parallel_videos(s: VideoSettings) -> int:
     """Videos encoded at once. NVIDIA GPUs from the RTX 40 series up have two NVENC encoders, so two GPU
     encodes run side by side at nearly full speed each; CPU encoders already use every core."""
     if s.video_jobs:
         return s.video_jobs
     try:
-        return 2 if choose_encoder(codec_for(None, s), s.video_encoder).endswith("_nvenc") else 1
+        return 2 if encoders.choose_encoder(codec_for(None, s), s.video_encoder).endswith("_nvenc") else 1
     except Exception:  # noqa: BLE001
         from wick.log import ignored
         ignored("video.parallel_videos")
         return 1
 
 
-def codec_for(info: VideoInfo | None, s: Settings) -> str:
+def codec_for(info: VideoInfo | None, s: VideoSettings) -> str:
     """Automatic: HEVC for videos straight from a camera or phone (grain and fine detail, where AV1 encoders
     smooth too much; and more devices play it), AV1 for everything else."""
     if s.video_codec != "auto":
@@ -420,12 +121,12 @@ def codec_for(info: VideoInfo | None, s: Settings) -> str:
         return "hevc"
     # A Mac has no AV1 encoder in hardware: HEVC on Apple's media engine is many times faster than AV1 on the
     # processor, at a modestly larger size. (The processor's AV1 when "Processor" is chosen.)
-    if sys.platform == "darwin" and s.video_encoder != "cpu" and encoder_works("hevc_videotoolbox"):
+    if sys.platform == "darwin" and s.video_encoder != "cpu" and encoders.encoder_works("hevc_videotoolbox"):
         return "hevc"
     return "av1"
 
 
-def select_tracks(info: VideoInfo, s: Settings) -> tuple[list, list, list]:
+def select_tracks(info: VideoInfo, s: VideoSettings) -> tuple[list[StreamInfo], list[StreamInfo], list[StreamInfo]]:
     """(audio kept, subtitles kept, dropped) under the "only my languages" option.
 
     Kept: tracks in my languages, untagged tracks (their language is unknown), and the main soundtrack (the
@@ -439,7 +140,7 @@ def select_tracks(info: VideoInfo, s: Settings) -> tuple[list, list, list]:
         codes = track_codes(my_languages(s))
         main = next((a for a in audio if a.default), audio[0] if audio else None)
 
-        def mine(st) -> bool:
+        def mine(st: StreamInfo) -> bool:
             return not st.language or st.language in codes
 
         keep_a = [a for a in audio if mine(a) or a is main]
@@ -455,12 +156,12 @@ def select_tracks(info: VideoInfo, s: Settings) -> tuple[list, list, list]:
     return keep_a, keep_s, dropped
 
 
-def is_lossless_audio(st) -> bool:
+def is_lossless_audio(st: StreamInfo) -> bool:
     return (st.codec in _LOSSLESS_AUDIO or st.codec.startswith("pcm_")
             or (st.codec == "dts" and "MA" in st.profile.upper().split()))
 
 
-def lower_copies(audio: list) -> list:
+def lower_copies(audio: list[StreamInfo]) -> list[StreamInfo]:
     """Lossy soundtracks that only repeat a lossless one in the same language (a Blu-ray's TrueHD or DTS-HD MA
     track with its AC-3 copy for older players): with no more channels than the lossless one, and neither a
     commentary. Untagged tracks are never compared (they may be in different languages)."""
@@ -474,7 +175,7 @@ def lower_copies(audio: list) -> list:
     return copies
 
 
-def tracks_note(info: VideoInfo, s: Settings) -> str:
+def tracks_note(info: VideoInfo, s: VideoSettings) -> str:
     """What happens to the audio and subtitle tracks, in words ("" when nothing is left out)."""
     _a, _s, dropped = select_tracks(info, s)
     if not dropped:
@@ -503,12 +204,12 @@ def find_duplicate_subtitles(src: Path, info: VideoInfo) -> None:
     """Mark text subtitle tracks that repeat another one in the same language (same lines at the same times,
     styling aside). Of each set, a styled (ASS) track is kept over a plain one, else the first."""
 
-    seen: dict[tuple, StreamInfo] = {}
+    seen: dict[tuple[Any, ...], StreamInfo] = {}
     tracks = sorted((t for t in info.subtitle_streams() if t.codec in _TEXT_SUBTITLES),
                     key=lambda t: (t.codec not in ("ass", "ssa"), t.index))
     ffmpeg = tools.require("ffmpeg")
     for t in tracks:
-        p = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(src), "-map", f"0:{t.index}",
+        p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(src), "-map", f"0:{t.index}",
                        "-f", "srt", "-"], timeout=300, check=False)
         if p.returncode != 0 or not (p.stdout or "").strip():
             continue
@@ -520,7 +221,7 @@ def find_duplicate_subtitles(src: Path, info: VideoInfo) -> None:
             seen[key] = t
 
 
-def analyse_audio(src: Path, info: VideoInfo, s: Settings, mp4: bool) -> None:
+def analyse_audio(src: Path, info: VideoInfo, s: VideoSettings, mp4: bool) -> None:
     """Listen to the soundtracks where the answer changes what's done: silent ones (when they may be left out),
     stereo with identical channels (stored as mono when the track is encoded), and talk (a lower bitrate)."""
 
@@ -553,7 +254,7 @@ def analyse_audio(src: Path, info: VideoInfo, s: Settings, mp4: bool) -> None:
 
 def _silent(src: Path, index: int) -> bool:
     ffmpeg = tools.require("ffmpeg")
-    p = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-i", str(src), "-map", f"0:{index}", "-af", "volumedetect",
+    p = tools.run([ffmpeg, *tools.FFMPEG_BASE, "-i", str(src), "-map", f"0:{index}", "-af", "volumedetect",
                    "-f", "null", "-"], timeout=3600, check=False)
     m = re.search(r"max_volume:\s*(-?inf|-?[0-9.]+) dB", p.stderr or "")
     return p.returncode == 0 and m is not None and (m.group(1).endswith("inf") or float(m.group(1)) <= -60.0)
@@ -606,12 +307,12 @@ def display_filter(info: VideoInfo) -> str:
     return ",".join(parts)
 
 
-def drops_repeats(info: VideoInfo, s: Settings) -> bool:
+def drops_repeats(info: VideoInfo, s: VideoSettings) -> bool:
     """Whether repeated (padding) frames are removed, restoring the original frame rate."""
     return bool(s.video_fix_cadence and info.cadence > 0)
 
 
-def output_fps(info: VideoInfo, s: Settings) -> float | None:
+def output_fps(info: VideoInfo, s: VideoSettings) -> float | None:
     """The capped frame rate, or None if the frame rate isn't capped."""
     fps = info.content_fps if drops_repeats(info, s) else info.fps
     if s.video_max_fps and fps and fps > s.video_max_fps + 0.5:
@@ -624,7 +325,7 @@ def picture_size(info: VideoInfo) -> tuple[int, int]:
     return (info.crop[0], info.crop[1]) if info.crop else (info.width, info.height)
 
 
-def frame_size(info: VideoInfo, s: Settings) -> tuple[int, int]:
+def frame_size(info: VideoInfo, s: VideoSettings) -> tuple[int, int]:
     """The output frame size (bars removed, then the size limit from the options)."""
     return s.video_target_size(*picture_size(info))
 
@@ -645,7 +346,7 @@ def detect_bars(src: Path, info: VideoInfo, cancel: threading.Event | None = Non
     for at in points:
         if cancel is not None and cancel.is_set():
             raise tools.Cancelled()
-        proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-ss", f"{at:.2f}", "-i", str(src), "-t", "2",
+        proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, "-ss", f"{at:.2f}", "-i", str(src), "-t", "2",
                           "-map", f"0:{info.main_video_index}", "-vf", "cropdetect=limit=0.094:round=2:reset=0",
                           "-f", "null", "-"], timeout=300, check=False)
         crops = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", proc.stderr or "")
@@ -669,7 +370,7 @@ FIT_HEIGHTS = (2160, 1440, 1080, 720, 540, 480, 360, 240)
 FIT_MIN_BPP = 0.035          # bits per pixel per frame below which HEVC/AV1 pictures fall apart
 
 
-def fit_bitrates(info: VideoInfo, s: Settings, audio_tracks: int) -> tuple[int, int, tuple[int, int]]:
+def fit_bitrates(info: VideoInfo, s: VideoSettings, audio_tracks: int) -> tuple[int, int, tuple[int, int]]:
     """(video kbps, audio kbps per track, frame size) for a file of at most ``s.fit_under_kb``. The picture is
     made smaller when the bitrate would be too low for its size. Raises ValueError if it can't fit."""
     seconds = max(1.0, info.duration)
@@ -706,7 +407,7 @@ def noise_sigma(src: Path, info: VideoInfo, cancel: threading.Event | None = Non
         if cancel is not None and cancel.is_set():
             raise tools.Cancelled()
         at = info.duration * (0.15 + 0.7 * i / max(1, GRAIN_SAMPLES - 1))
-        proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{at:.3f}", "-i", str(src),
+        proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{at:.3f}", "-i", str(src),
                           "-map", f"0:{info.main_video_index}", "-frames:v", "1",
                           "-vf", f"crop={w}:{h},format=gray", "-f", "rawvideo", "-"], timeout=300, check=False,
                          text=False)
@@ -731,7 +432,7 @@ def noise_sigma(src: Path, info: VideoInfo, cancel: threading.Event | None = Non
     return float(np.median(sigmas)) if sigmas else 0.0
 
 
-def grain_level(src: Path, info: VideoInfo, s: Settings, encoder: str,
+def grain_level(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
                 cancel: threading.Event | None = None) -> int:
     """The film-grain synthesis level for this video (0: none). Only for SVT-AV1, and not for interlaced video
     (its combing looks like noise)."""
@@ -749,7 +450,7 @@ def grain_level(src: Path, info: VideoInfo, s: Settings, encoder: str,
     return level or (BANDING_GRAIN if s.video_grain == "banding" else 0)
 
 
-def build_args(src: Path, dst: Path, info: VideoInfo, s: Settings, encoder: str, q: int | None = None,
+def build_args(src: Path, dst: Path, info: VideoInfo, s: VideoSettings, encoder: str, q: int | None = None,
                segment: tuple[float, float] | None = None, progress: bool = True, remux: bool = False,
                fit: tuple[int, int, tuple[int, int]] | None = None, hw_decode: bool = False, grain: int = 0,
                threads: int = 0, video_from: Path | None = None, probe: bool = False, fonts=None) -> list[str]:
@@ -763,7 +464,7 @@ def build_args(src: Path, dst: Path, info: VideoInfo, s: Settings, encoder: str,
     tools)."""
     mp4 = is_mp4(dst.suffix)
     if q is None and not remux:
-        q = encoder_quality(s, encoder)
+        q = encoders.encoder_quality(s, encoder)
     args, picture_input = _input_args(src, segment, progress, hw_decode, video_from,
                                       fonts.covers if fonts is not None and not segment else {})
     keep_audio, mapped = _mapped_streams(info, s, mp4, segment, fonts)
@@ -790,19 +491,7 @@ def build_args(src: Path, dst: Path, info: VideoInfo, s: Settings, encoder: str,
                                 live_photo_id(info))
         args.append(str(dst))
         return args
-    args += [f"-c:v:{v_out}", encoder]
-    if info.hdr == "Dolby Vision" and _encoder_option(encoder, "dolbyvision"):
-        args += ["-dolbyvision", "0"]          # (the Dolby Vision layer isn't carried over: the base layer is kept)
-    rate, pix = _rate_args(info, s, encoder, q, fit, probe, grain, threads)
-    args += rate
-    args += [f"-pix_fmt:v:{v_out}", pix]
-    args += _color_args(info, v_out)        # (essential for HDR: without it the picture looks washed out)
-    filters = _video_filters(info, s, fit, segment)
-    if filters:
-        args += [f"-filter:v:{v_out}", ",".join(filters)]
-    if mp4 and (encoder.startswith("hevc_") or encoder == "libx265"):
-        args += [f"-tag:v:{v_out}", "hvc1"]  # plays in Windows/Apple players
-
+    args += _encode_args(info, s, encoder, q, fit, probe, grain, threads, segment, mp4, v_out)
     if not segment:
         args += _audio_args(keep_audio, s, mp4, fit) + default_audio_args(info, keep_audio)
         args += _container_args(dst, s, mapped, fonts,
@@ -811,11 +500,28 @@ def build_args(src: Path, dst: Path, info: VideoInfo, s: Settings, encoder: str,
     return args
 
 
+def _encode_args(info: VideoInfo, s: VideoSettings, encoder: str, q: int | None, fit, probe: bool, grain: int,
+                 threads: int, segment, mp4: bool, v_out: int) -> list[str]:
+    """The main video stream's encoder, quality, pixel format, colors and filters (output video ``v_out``)."""
+    args = [f"-c:v:{v_out}", encoder]
+    if info.hdr == "Dolby Vision" and _encoder_option(encoder, "dolbyvision"):
+        args += ["-dolbyvision", "0"]          # (the Dolby Vision layer isn't carried over: the base layer is kept)
+    rate, pix = _rate_args(info, s, encoder, q, fit, probe, grain, threads)
+    args += [*rate, f"-pix_fmt:v:{v_out}", pix]
+    args += _color_args(info, v_out)        # (essential for HDR: without it the picture looks washed out)
+    filters = _video_filters(info, s, fit, segment)
+    if filters:
+        args += [f"-filter:v:{v_out}", ",".join(filters)]
+    if mp4 and (encoder.startswith("hevc_") or encoder == "libx265"):
+        args += [f"-tag:v:{v_out}", "hvc1"]  # plays in Windows/Apple players
+    return args
+
+
 def _input_args(src: Path, segment, progress: bool, hw_decode: bool, video_from: Path | None,
-                pictures: dict) -> tuple[list[str], dict[int, int]]:
+                pictures: dict[int, Any]) -> tuple[list[str], dict[int, int]]:
     """ffmpeg and its inputs: the source (or a part of it), the already-encoded video, smaller cover pictures.
     Also, for each cover stream, the input it now comes from."""
-    args = [tools.require("ffmpeg"), "-hide_banner", "-nostdin", "-y", "-v", "error"]
+    args = [tools.require("ffmpeg"), *tools.FFMPEG_QUIET, "-y"]
     if progress:
         args += ["-progress", "pipe:1", "-nostats"]
     if hw_decode:
@@ -830,14 +536,14 @@ def _input_args(src: Path, segment, progress: bool, hw_decode: bool, video_from:
     args += ["-i", str(src)]
     if video_from is not None:
         args += ["-i", str(video_from)]
-    picture_input = {}
+    picture_input: dict[int, int] = {}
     for n, (index, path) in enumerate(sorted(pictures.items())):
         args += ["-i", str(path)]
         picture_input[index] = (2 if video_from is not None else 1) + n
     return args, picture_input
 
 
-def _mapped_streams(info: VideoInfo, s: Settings, mp4: bool, segment, fonts) -> tuple[list, list]:
+def _mapped_streams(info: VideoInfo, s: VideoSettings, mp4: bool, segment, fonts) -> tuple[list[StreamInfo], list[StreamInfo]]:
     """(audio tracks kept, every input stream that goes into the output, in order)."""
     keep_audio, keep_subs, dropped = select_tracks(info, s)
     if segment:
@@ -864,60 +570,61 @@ def _color_args(info: VideoInfo, v_out: int) -> list[str]:
     return args
 
 
-def _rate_args(info: VideoInfo, s: Settings, encoder: str, q: int | None, fit, probe: bool, grain: int,
+def _svt_params(info: VideoInfo, grain: int, threads: int, hdr10: str, cap: int) -> str:
+    """SVT-AV1's own settings: the tuning, screen content, HDR10, film grain, threads and a bitrate cap."""
+    denoise = int(grain != BANDING_GRAIN)       # (the banding grain goes on top: nothing is removed first)
+    parts = (encoders.svt_tuning(), "scm=1" if info.screen else "", hdr10,
+             f"film-grain={grain}:film-grain-denoise={denoise}" if grain else "",
+             f"lp={threads}" if threads else "", f"mbr={min(cap, 100000)}" if cap else "")
+    return ":".join(p for p in parts if p)
+
+
+def _x265_params(hdr10: str, threads: int) -> str:
+    return ":".join(p for p in ("log-level=error", hdr10, f"pools={threads}" if threads else "") if p)
+
+
+def _rate_args(info: VideoInfo, s: VideoSettings, encoder: str, q: int | None, fit, probe: bool, grain: int,
                threads: int) -> tuple[list[str], str]:
-    """The encoder's quality (or, with a size limit, bitrate) settings, and the pixel format it encodes."""
+    """The encoder's quality (or, with a size limit, bitrate) settings, and the pixel format it encodes.
+    With ``fit`` (a size limit) an average bitrate, else a constant quality ``q``."""
     ten_bit = info.is_10bit or bool(info.hdr) or encoder in ("av1_nvenc", "libsvtav1")
-    gpu_pix = "p010le" if ten_bit else ("yuv420p" if encoder.endswith("_nvenc") else "nv12")   # (QSV/AMF: NV12)
     hdr10 = _hdr10_params(info, encoder)
     out_w, out_h = fit[2] if fit is not None else frame_size(info, s)
-    pixels = out_w * out_h
     cap = source_rate_limit(info, s, encoder) if fit is None else 0
-    denoise = int(grain != BANDING_GRAIN)       # (the banding grain goes on top: nothing is removed first)
-    svt = ":".join(p for p in (svt_tuning() if encoder == "libsvtav1" else "",
-                               "scm=1" if info.screen and encoder == "libsvtav1" else "",
-                               hdr10 if encoder == "libsvtav1" else "",
-                               f"film-grain={grain}:film-grain-denoise={denoise}" if grain and encoder == "libsvtav1"
-                               else "",
-                               f"lp={threads}" if threads and encoder == "libsvtav1" else "") if p)
-    if cap and encoder == "libsvtav1":
-        svt = ":".join(p for p in (svt, f"mbr={min(cap, 100000)}") if p)
-    x265 = ":".join(p for p in ("log-level=error", hdr10 if encoder == "libx265" else "",
-                                f"pools={threads}" if threads and encoder == "libx265" else "") if p)
-    args: list[str] = []
-    if fit is not None:                  # a size limit: an average bitrate instead of a constant quality
-        kbps = fit[0]
-        rate = ["-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.5)}k", "-bufsize", f"{kbps * 2}k"]
-        if is_gpu(encoder):
-            args += _gpu_rate_args(encoder, kbps, pixels)
-            pix = gpu_pix
-        elif encoder == "libsvtav1":
-            args += ["-preset", str(svt_preset(s)), "-b:v", f"{kbps}k"]
-            if svt:
-                args += ["-svtav1-params", svt]
-            pix = "yuv420p10le"
+    kbps = fit[0] if fit is not None else 0
+    args: list[str]
+    if encoders.is_gpu(encoder):
+        if fit is not None:
+            args = [*encoders.gpu_rate_args(encoder, kbps, out_w * out_h)]
         else:
-            args += ["-preset", s.video_effort, *rate, "-x265-params", x265]
-            pix = "yuv420p10le" if ten_bit else "yuv420p"
-    elif is_gpu(encoder):
-        args += _gpu_quality_args(encoder, q if q is not None else encoder_quality(s, encoder), pixels=pixels)
-        pix = gpu_pix
+            quality = q if q is not None else encoders.encoder_quality(s, encoder)
+            args = [*encoders.gpu_quality_args(encoder, quality, pixels=out_w * out_h)]
+        pix = "p010le" if ten_bit else ("yuv420p" if encoder.endswith("_nvenc") else "nv12")   # (QSV/AMF: NV12)
+        if encoder.endswith("_videotoolbox") and pix == "p010le":
+            args += ["-profile:v", "main10"]    # (10-bit, HDR included: VideoToolbox needs the profile named)
     elif encoder == "libsvtav1":
-        args += ["-crf", str(q), "-preset", str(SVT_PROBE_PRESET if probe else svt_preset(s))]
+        if fit is not None:
+            args = ["-preset", str(encoders.svt_preset(s)), "-b:v", f"{kbps}k"]
+        else:
+            args = ["-crf", str(q), "-preset", str(encoders.SVT_PROBE_PRESET if probe else encoders.svt_preset(s))]
+        svt = _svt_params(info, grain, threads, hdr10, cap)
         if svt:
             args += ["-svtav1-params", svt]
-        pix = "yuv420p10le"
+        return args, "yuv420p10le"              # (SVT-AV1 caps its own rate: mbr above)
     else:  # libx265
-        args += ["-crf", str(q), "-preset", "veryfast" if probe else s.video_effort, "-x265-params", x265]
+        if fit is not None:
+            args = ["-preset", s.video_effort, "-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.5)}k",
+                    "-bufsize", f"{kbps * 2}k"]
+        else:
+            args = ["-crf", str(q), "-preset", "veryfast" if probe else s.video_effort]
+        args += ["-x265-params", _x265_params(hdr10, threads)]
         pix = "yuv420p10le" if ten_bit else "yuv420p"
-    if encoder.endswith("_videotoolbox") and pix == "p010le":
-        args += ["-profile:v", "main10"]        # (10-bit, HDR included: VideoToolbox needs the profile named)
-    if cap and encoder != "libsvtav1":
+    if cap:
         args += ["-maxrate", f"{cap}k", "-bufsize", f"{cap * 2}k"]
     return args, pix
 
 
-def _video_filters(info: VideoInfo, s: Settings, fit, segment) -> list[str]:
+def _video_filters(info: VideoInfo, s: VideoSettings, fit, segment) -> list[str]:
     """Deinterlacing, black bars, repeated frames, size and frame rate, in that order."""
     filters = []
     if info.interlaced:
@@ -946,14 +653,14 @@ def is_mp4(ext: str) -> bool:
     return ext.lower() in (".mp4", ".mov")
 
 
-def settings_tag(s: Settings, video: str, grain: int = 0, fonts=None) -> str:
+def settings_tag(s: VideoSettings, video: str, grain: int = 0, fonts=None) -> str:
     """What made this file, in short: "0.2.0; libsvtav1 30; preset 4; grain 6; audio 128k; fonts cut". Read
     back by the plan, so a file Wick already made isn't done again."""
     from . import __version__
 
     parts = [__version__, video]
     if video.startswith("libsvtav1"):
-        parts.append(f"preset {svt_preset(s)}")
+        parts.append(f"preset {encoders.svt_preset(s)}")
     elif video.startswith("libx265"):
         parts.append(f"preset {s.video_effort}")
     if grain:
@@ -1007,7 +714,7 @@ def screen_recording(src: Path, info: VideoInfo, cancel: threading.Event | None 
         if cancel is not None and cancel.is_set():
             raise tools.Cancelled()
         w, h = info.width, info.height
-        p = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{info.duration * at:.2f}", "-i",
+        p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{info.duration * at:.2f}", "-i",
                        str(src), "-map", f"0:{info.main_video_index}", "-frames:v", "1", "-f", "rawvideo",
                        "-pix_fmt", "gray", "-"], timeout=120, check=False, text=False)
         frame = np.frombuffer(p.stdout or b"", dtype=np.uint8)
@@ -1019,7 +726,7 @@ def screen_recording(src: Path, info: VideoInfo, cancel: threading.Event | None 
     return min(flat) > 0.6
 
 
-def _container_args(dst: Path, s: Settings, mapped: list, fonts, video: str, grain: int,
+def _container_args(dst: Path, s: VideoSettings, mapped: list[StreamInfo], fonts, video: str, grain: int,
                     live_id: str = "") -> list[str]:
     """Subtitles for MP4, the subtitle fonts, and the settings tag."""
     from . import subfonts
@@ -1062,44 +769,51 @@ def packs_as_flac(st, mp4: bool) -> bool:
     return not mp4 and st.codec in _FLAC_PCM and st.bits in (0, 16, 20, 24)
 
 
-def _audio_args(keep_audio: list, s: Settings, mp4: bool, fit, remux: bool = False) -> list[str]:
+def _track_codec(st: StreamInfo, s: VideoSettings, mp4: bool, fit, remux: bool, downmix: bool,
+                 mono: bool) -> tuple[str, int] | None:
+    """What a kept soundtrack becomes: (codec, kbps; 0 for FLAC), or None to copy it as it is. The first
+    reason that applies wins: a size limit, lossless packing, what the container can't hold, the bitrate
+    setting, then a mixdown or mono."""
+    lossy = "aac" if mp4 else "libopus"
+    channels = 2 if downmix else 1 if mono else st.channels
+    if fit is not None and fit[1]:
+        return lossy, fit[1]
+    if packs_as_flac(st, mp4) and (not s.audio_bitrate or remux):
+        return "flac", 0
+    if remux and not mp4 and st.codec in _NOT_IN_MKV_AUDIO:
+        return lossy, audio_rate(s.audio_bitrate or 160, channels)      # (broadcast AAC-LATM: MKV can't hold it)
+    if s.audio_bitrate and not remux:
+        kbps = audio_rate(s.audio_bitrate, channels)
+        if st.speech:
+            kbps = min(kbps, round(_speech_kbps(mp4) * (1 if channels == 1 else 1.5)))
+        # Already at or under the target (and lossy, and fits the container): re-encoding would only make it
+        # bigger and sound worse.
+        if (not downmix and not mono and st.bit_rate and st.bit_rate <= kbps * 1000 * 1.05
+                and not is_lossless_audio(st) and (not mp4 or st.codec in _MP4_AUDIO_OK)):
+            return None
+        return lossy, kbps
+    if mp4 and st.codec not in _MP4_AUDIO_OK:
+        return "aac", audio_rate(192, channels)
+    if downmix:
+        return lossy, audio_rate(s.audio_bitrate or (192 if mp4 else 160), 2)
+    if mono and packs_as_flac(st, mp4):
+        return "flac", 0
+    return None
+
+
+def _audio_args(keep_audio: list[StreamInfo], s: VideoSettings, mp4: bool, fit, remux: bool = False) -> list[str]:
     """Per kept track: copy it, pack it losslessly (FLAC), or encode it. ``remux``: the picture is copied, so
     only lossless packing and the chosen stereo mix happen."""
     args: list[str] = []
-    lossy = "aac" if mp4 else "libopus"
     for i, st in enumerate(keep_audio):
         downmix = s.video_stereo and st.channels > 2
         mono = s.audio_mono and st.identical and not downmix
-        channels = 2 if downmix else 1 if mono else st.channels
-        codec, kbps = lossy, 0
-        if fit is not None and fit[1]:
-            kbps = fit[1]
-        elif packs_as_flac(st, mp4) and (not s.audio_bitrate or remux):
-            codec = "flac"
-        elif remux and not mp4 and st.codec in _NOT_IN_MKV_AUDIO:
-            kbps = audio_rate(s.audio_bitrate or 160, channels)      # (broadcast AAC-LATM: MKV can't hold it)
-        elif s.audio_bitrate and not remux:
-            kbps = audio_rate(s.audio_bitrate, channels)
-            if st.speech:
-                kbps = min(kbps, round(_speech_kbps(mp4) * (1 if channels == 1 else 1.5)))
-            # Already at or under the target (and lossy, and fits the container): re-encoding would only make it
-            # bigger and sound worse.
-            if (not downmix and not mono and st.bit_rate and st.bit_rate <= kbps * 1000 * 1.05
-                    and not is_lossless_audio(st) and (not mp4 or st.codec in _MP4_AUDIO_OK)):
-                continue
-        elif mp4 and st.codec not in _MP4_AUDIO_OK:
-            codec, kbps = "aac", audio_rate(192, channels)
-        elif downmix:
-            kbps = audio_rate(s.audio_bitrate or (192 if mp4 else 160), 2)
-        elif mono and packs_as_flac(st, mp4):
-            codec = "flac"
-        else:
+        chosen = _track_codec(st, s, mp4, fit, remux, downmix, mono)
+        if chosen is None:
             continue
+        codec, kbps = chosen
         args += [f"-c:a:{i}", codec]
-        if codec == "flac":
-            args += [f"-compression_level:a:{i}", "12"]
-        else:
-            args += [f"-b:a:{i}", f"{kbps}k"]
+        args += [f"-compression_level:a:{i}", "12"] if codec == "flac" else [f"-b:a:{i}", f"{kbps}k"]
         if downmix:
             args += [f"-ac:a:{i}", "2"]
         elif mono:
@@ -1119,7 +833,7 @@ def _speech_kbps(mp4: bool) -> int:
     return SPEECH_KBPS["aac" if mp4 else "opus"]["balanced"]
 
 
-def _audio_note(keep_audio: list, s: Settings, mp4: bool, remux: bool = False) -> str:
+def _audio_note(keep_audio: list[StreamInfo], s: VideoSettings, mp4: bool, remux: bool = False) -> str:
     parts = []
     identical = sum(1 for a in keep_audio if a.identical and s.audio_mono and not (s.video_stereo and a.channels > 2)
                     and (s.audio_bitrate or packs_as_flac(a, mp4)))
@@ -1135,7 +849,7 @@ def _audio_note(keep_audio: list, s: Settings, mp4: bool, remux: bool = False) -
     return ", ".join(parts)
 
 
-def default_audio_args(info: VideoInfo, keep_audio: list) -> list[str]:
+def default_audio_args(info: VideoInfo, keep_audio: list[StreamInfo]) -> list[str]:
     """When the default soundtrack was left out as a lower-quality copy, the lossless one it copied becomes the
     default."""
     if not keep_audio or any(a.default for a in keep_audio) or not any(a.default for a in info.audio_streams()):
@@ -1168,7 +882,7 @@ def sample_segments(duration: float) -> list[tuple[float, float]]:
     return [(max(0.0, duration * f - SAMPLE_SECONDS / 2), SAMPLE_SECONDS) for f in (0.2, 0.5, 0.8)]
 
 
-def smart_quality(src: Path, info: VideoInfo, s: Settings, encoder: str,
+def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
                   cancel: threading.Event | None = None, grain: int = 0) -> tuple[int, str]:
     """Pick the most compressed quality setting whose samples meet the perceptual target."""
     from . import quality
@@ -1183,7 +897,7 @@ def smart_quality(src: Path, info: VideoInfo, s: Settings, encoder: str,
     def attempt(q: int):
         scores = []
         for number, (start, length) in enumerate(segments, 1):
-            steps.report(f"Testing {quality_label(encoder)} {q}: sample {number} of {len(segments)}")
+            steps.report(f"Testing {encoders.quality_label(encoder)} {q}: sample {number} of {len(segments)}")
             if cancel is not None and cancel.is_set():
                 raise tools.Cancelled()
             sample = temp_name(src.parent, ".mkv", "-sample")
@@ -1205,10 +919,10 @@ def smart_quality(src: Path, info: VideoInfo, s: Settings, encoder: str,
             grain = 0
             chosen = quality.search(ladder, attempt)
             if chosen is not None:
-                return chosen[0], f"{quality_label(encoder)} {chosen[0]} (grain kept)"
+                return chosen[0], f"{encoders.quality_label(encoder)} {chosen[0]} (grain kept)"
     finally:
         remove_quietly(*samples)
-    name = quality_label(encoder)
+    name = encoders.quality_label(encoder)
     if chosen is None:
         if source_rate_limit(info, s, encoder):
             raise NotWorthIt("Requested video quality cannot be reached within the source bitrate budget; original kept")
@@ -1217,7 +931,7 @@ def smart_quality(src: Path, info: VideoInfo, s: Settings, encoder: str,
     return q, f"{name} {q}"
 
 
-def measure(src: Path, info: VideoInfo, out: Path, s: Settings, cancel: threading.Event | None = None,
+def measure(src: Path, info: VideoInfo, out: Path, s: VideoSettings, cancel: threading.Event | None = None,
             grain: int = 0):
     """How close the finished video is to the original (VMAF, or the measure chosen in the settings) over up to
     three short stretches, the worst one counting. None if it can't be measured."""
@@ -1251,8 +965,8 @@ class VideoPreview:
     length: float
     encoder: str
     note: str              # Smart quality choice and/or measured score
-    frames: list = field(default_factory=list)   # [(original frame PNG path, compressed frame PNG path)]
-    times: list = field(default_factory=list)    # position of each frame in the video (seconds)
+    frames: list[tuple[Path, Path]] = field(default_factory=list)   # [(original frame PNG path, compressed frame PNG path)]
+    times: list[float] = field(default_factory=list)    # position of each frame in the video (seconds)
     folder: Path | None = None                   # temp folder holding the frames (caller removes it)
 
 
@@ -1262,7 +976,7 @@ _DEFAULT_AUDIO_BPS = 160_000  # when the source audio bitrate isn't known
 
 def _frame_png(path: Path, at: float, stream: str, vf: str = "") -> bytes:
     ffmpeg = tools.require("ffmpeg")
-    proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{max(0.0, at):.3f}", "-i",
+    proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{max(0.0, at):.3f}", "-i",
                       str(path), "-map", stream, *(["-vf", vf] if vf else []), "-frames:v", "1", "-f", "image2pipe",
                       "-c:v", "png", "-"], timeout=300, text=False)
     if not proc.stdout:
@@ -1274,7 +988,7 @@ def _frame_sequence(path: Path, stream: str, folder: Path, prefix: str, count: i
                     start: float | None = None, vf: str = "") -> list[Path]:
     """``count`` evenly spaced frames (PNG files) from the first ``length`` seconds (after ``start``)."""
     ffmpeg = tools.require("ffmpeg")
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-v", "error"]
+    args = [ffmpeg, *tools.FFMPEG_QUIET]
     if start is not None:
         args += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}"]
     chain = ",".join(x for x in (vf, f"fps={count / length:.6f}") if x)
@@ -1284,7 +998,7 @@ def _frame_sequence(path: Path, stream: str, folder: Path, prefix: str, count: i
     return sorted(folder.glob(f"{prefix}_*.png"))
 
 
-def preview_video(src: Path, info: VideoInfo, s: Settings, cancel: threading.Event | None = None,
+def preview_video(src: Path, info: VideoInfo, s: VideoSettings, cancel: threading.Event | None = None,
                   start: float | None = None, frame_count: int = 12) -> VideoPreview:
     """Encode a short sample (from the middle, or from ``start``), measure it, estimate the full result,
     and extract matching frames from the original and the sample for a side-by-side comparison."""
@@ -1292,7 +1006,7 @@ def preview_video(src: Path, info: VideoInfo, s: Settings, cancel: threading.Eve
     from . import quality
 
     codec = codec_for(info, s)
-    encoder = choose_encoder(codec, s.video_encoder)
+    encoder = encoders.choose_encoder(codec, s.video_encoder)
     if s.video_crop_bars:
         bars = detect_bars(src, info, cancel)
         if bars:
@@ -1301,7 +1015,7 @@ def preview_video(src: Path, info: VideoInfo, s: Settings, cancel: threading.Eve
     if measures_quality(s):
         q, note = smart_quality(src, info, s, encoder, cancel)
     elif s.video_quality != "custom":           # (Custom's value is in the description already)
-        note = f"{quality_label(encoder)} {encoder_quality(s, encoder)}"
+        note = f"{encoders.quality_label(encoder)} {encoders.encoder_quality(s, encoder)}"
     length = min(PREVIEW_SECONDS, info.duration)
     if start is None:
         start = info.duration / 2 - length / 2
@@ -1313,9 +1027,9 @@ def preview_video(src: Path, info: VideoInfo, s: Settings, cancel: threading.Eve
             tools.run(build_args(src, sample, info, s, encoder, q, segment=(start, length), progress=False),
                       timeout=1800)
         except tools.ToolError:
-            if s.video_encoder != "auto" or encoder == CPU_ENCODERS[codec]:
+            if s.video_encoder != "auto" or encoder == encoders.CPU_ENCODERS[codec]:
                 raise
-            encoder, q, note = CPU_ENCODERS[codec], None, ""
+            encoder, q, note = encoders.CPU_ENCODERS[codec], None, ""
             tools.run(build_args(src, sample, info, s, encoder, segment=(start, length), progress=False),
                       timeout=1800)
         if cancel is not None and cancel.is_set():
@@ -1366,7 +1080,7 @@ def convert_video(
     src: Path,
     info: VideoInfo,
     plan: Plan,
-    s: Settings,
+    s: VideoSettings,
     on_progress: Callable[[float], None] | None = None,
     cancel: threading.Event | None = None,
 ) -> tuple[Path, str]:
@@ -1385,7 +1099,7 @@ def convert_video(
         return _convert(src, info, plan, s, fonts, on_progress, cancel)
 
 
-def _font_plan(src: Path, info: VideoInfo, s: Settings, ext: str, folder: Path):
+def _font_plan(src: Path, info: VideoInfo, s: VideoSettings, ext: str, folder: Path):
     """The subtitle fonts' plan (subfonts.FontPlan), or None: nothing to change, or it couldn't be worked out."""
     from . import subfonts
 
@@ -1413,7 +1127,7 @@ def _font_plan(src: Path, info: VideoInfo, s: Settings, ext: str, folder: Path):
         return None
 
 
-def _convert(src: Path, info: VideoInfo, plan: Plan, s: Settings, fonts, on_progress, cancel) -> tuple[Path, str]:
+def _convert(src: Path, info: VideoInfo, plan: Plan, s: VideoSettings, fonts, on_progress, cancel) -> tuple[Path, str]:
     out = temp_name(src.parent, plan.target_ext)
     keep_audio, _subs, dropped = select_tracks(info, s)
     if plan.route == "video_remux":   # efficient already: tracks, fonts and lossless audio packing only
@@ -1421,7 +1135,7 @@ def _convert(src: Path, info: VideoInfo, plan: Plan, s: Settings, fonts, on_prog
     codec = codec_for(info, s)
     if codec == "av1" and out.suffix.lower() == ".mov":
         codec = "hevc"                     # (QuickTime files can't hold AV1: a Live Photo's clip stays a .mov)
-    encoder = choose_encoder(codec, s.video_encoder)
+    encoder = encoders.choose_encoder(codec, s.video_encoder)
     if s.video_crop_bars:
         steps.report("Looking for black bars")
         bars = detect_bars(src, info, cancel)
@@ -1442,8 +1156,8 @@ def _convert(src: Path, info: VideoInfo, plan: Plan, s: Settings, fonts, on_prog
     return job.encode_whole()
 
 
-def _remux(src: Path, out: Path, info: VideoInfo, plan: Plan, s: Settings, fonts, keep_audio: list,
-           dropped: list, on_progress, cancel) -> tuple[Path, str]:
+def _remux(src: Path, out: Path, info: VideoInfo, plan: Plan, s: VideoSettings, fonts, keep_audio: list[StreamInfo],
+           dropped: list[StreamInfo], on_progress, cancel) -> tuple[Path, str]:
     """The picture is copied as it is; only the tracks, subtitle fonts and audio packing change."""
     if not (dropped or fonts is not None or info.container == "mpegts"
             or _audio_args(keep_audio, s, is_mp4(out.suffix), None, remux=True)):
@@ -1477,11 +1191,11 @@ class _VideoEncode:
     out: Path
     info: VideoInfo
     plan: Plan
-    s: Settings
-    fonts: Any            # (subfonts.FontPlan | None)
-    on_progress: Callable | None
+    s: VideoSettings
+    fonts: FontPlan | None
+    on_progress: Callable[..., Any] | None
     cancel: threading.Event | None
-    keep_audio: list
+    keep_audio: list[StreamInfo]
     codec: str
     encoder: str
     q: int | None = None
@@ -1552,7 +1266,7 @@ class _VideoEncode:
             except tools.ToolError:
                 # Some sources exceed GPU limits (e.g. > 8K, unusual formats). On Auto,
                 # retry on the CPU; on an explicit GPU choice, report the failure.
-                if self.s.video_encoder != "auto" or self.encoder == CPU_ENCODERS[self.codec]:
+                if self.s.video_encoder != "auto" or self.encoder == encoders.CPU_ENCODERS[self.codec]:
                     raise
                 self._encode_on_the_processor()
             return self.finish(self.encoder)
@@ -1578,7 +1292,7 @@ class _VideoEncode:
 
     def _encode_on_the_processor(self) -> None:
         remove_quietly(self.out)
-        self.encoder, self.notes = CPU_ENCODERS[self.codec], []   # the measured choice was for the GPU encoder
+        self.encoder, self.notes = encoders.CPU_ENCODERS[self.codec], []   # the measured choice was for the GPU encoder
         self.q, self.grain = None, 0
         if measures_quality(self.s):
             self.q, choice = smart_quality(self.src, self.info, self.s, self.encoder, self.cancel)
@@ -1607,7 +1321,7 @@ class _VideoEncode:
         return self.out, used
 
 
-def _encode_to_fit(src: Path, out: Path, info: VideoInfo, plan: Plan, s: Settings, codec: str, encoder: str,
+def _encode_to_fit(src: Path, out: Path, info: VideoInfo, plan: Plan, s: VideoSettings, codec: str, encoder: str,
                    audio_tracks: int, on_progress, cancel, fonts=None) -> tuple[Path, str]:
     """Encode at the bitrate that fits ``s.fit_under_kb``; if the encoder overshoots, again a little lower."""
 
@@ -1624,10 +1338,10 @@ def _encode_to_fit(src: Path, out: Path, info: VideoInfo, plan: Plan, s: Setting
                 tools.run_ffmpeg_progress(build_args(src, out, info, s, encoder, fit=fit, fonts=fonts), info.duration,
                                           on_progress, cancel)
             except tools.ToolError:
-                if s.video_encoder != "auto" or encoder == CPU_ENCODERS[codec]:
+                if s.video_encoder != "auto" or encoder == encoders.CPU_ENCODERS[codec]:
                     raise
                 remove_quietly(out)
-                encoder = CPU_ENCODERS[codec]
+                encoder = encoders.CPU_ENCODERS[codec]
                 tools.run_ffmpeg_progress(build_args(src, out, info, s, encoder, fit=fit, fonts=fonts), info.duration,
                                           on_progress, cancel)
             got = out.stat().st_size
@@ -1696,7 +1410,7 @@ def _decode_check(path: Path, seek: list[str]) -> tuple[int, list[str]]:
     """Decode 3 s of the first video track (``-t 3``: the start, ``-sseof -3``: the end): the exit code and what
     FFmpeg reported at error level."""
     pre, post = (seek, []) if seek[0] == "-sseof" else ([], seek)
-    proc = tools.run([tools.require("ffmpeg"), "-hide_banner", "-nostdin", "-v", "error", *pre, "-i", str(path),
+    proc = tools.run([tools.require("ffmpeg"), *tools.FFMPEG_QUIET, *pre, "-i", str(path),
                       *post, "-map", "0:v:0", "-f", "null", "-"], timeout=300, check=False)
     return proc.returncode, [line.strip() for line in (proc.stderr or "").splitlines() if line.strip()]
 

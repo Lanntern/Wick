@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import ctypes
 import sys
-import uuid
 
 from ..log import log
+from .com import GUID, Com, create_instance
 
 APP_ID = "Lanntern.Wick"   # also the installer's shortcuts (packaging/installer.iss, AppUserModelID)
 
@@ -34,21 +34,9 @@ def set_process_app_id() -> None:
     if not IS_WINDOWS:
         return
     try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)  # type: ignore[attr-defined]
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
     except (AttributeError, OSError) as e:
         log.info("AppUserModelID not set: %s", e)
-
-
-# ---------------------------------------------------------------------------------------------- COM plumbing
-
-class GUID(ctypes.Structure):
-    _fields_ = [("data", ctypes.c_ubyte * 16)]
-
-    @classmethod
-    def of(cls, text: str) -> GUID:
-        g = cls()
-        ctypes.memmove(g.data, uuid.UUID(text).bytes_le, 16)
-        return g
 
 
 class _PROPERTYKEY(ctypes.Structure):
@@ -71,56 +59,8 @@ IID_IShellLinkW = "000214f9-0000-0000-c000-000000000046"
 IID_IPropertyStore = "886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"
 PKEY_Title = ("f29f85e0-4ff9-1068-ab91-08002b27b3d9", 2)
 VT_LPWSTR = 31
-CLSCTX_INPROC_SERVER = 1
 
 
-class Com:
-    """A COM interface pointer: call vtable slot ``i`` with ctypes argument types."""
-
-    def __init__(self, ptr: ctypes.c_void_p):
-        self.ptr = ptr
-
-    def call(self, index: int, argtypes: tuple, *args) -> int:
-        vtable = ctypes.cast(self.ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
-        fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *argtypes)(vtable[index])  # type: ignore[attr-defined]
-        hr = fn(self.ptr, *args)
-        if hr < 0:
-            raise OSError(f"COM call {index} failed (HRESULT 0x{hr & 0xFFFFFFFF:08X})")
-        return hr
-
-    def query(self, iid: str) -> Com:
-        out = ctypes.c_void_p()
-        self.call(0, (ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)), ctypes.byref(GUID.of(iid)),
-                  ctypes.byref(out))
-        return Com(out)
-
-    def release(self) -> None:
-        if self.ptr:
-            vtable = ctypes.cast(self.ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
-            ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])(self.ptr)  # type: ignore[attr-defined]
-            self.ptr = ctypes.c_void_p()
-
-
-CO_E_NOTINITIALIZED = -0x7FFBFE10        # 0x800401F0: COM hasn't been started on this thread
-
-
-def create_instance(clsid: str, iid: str) -> Com:
-    ole32 = ctypes.windll.ole32  # type: ignore[attr-defined]
-    out = ctypes.c_void_p()
-
-    def attempt() -> int:
-        return ole32.CoCreateInstance(ctypes.byref(GUID.of(clsid)), None, CLSCTX_INPROC_SERVER,
-                                      ctypes.byref(GUID.of(iid)), ctypes.byref(out))
-
-    hr = attempt()
-    if hr == CO_E_NOTINITIALIZED:
-        # (Qt starts COM on the window's thread only once something needs it, e.g. drag and drop: start it here,
-        # in the same single-threaded mode Qt uses, and leave it running for the app's lifetime.)
-        ole32.CoInitializeEx(None, 2)
-        hr = attempt()
-    if hr < 0:
-        raise OSError(f"CoCreateInstance {clsid} failed (HRESULT 0x{hr & 0xFFFFFFFF:08X})")
-    return Com(out)
 
 
 def _task_link(exe: str, args: str, title: str, description: str) -> Com:
@@ -152,7 +92,7 @@ def update(exe: str | None = None, args_prefix: str = "") -> bool:
         if not getattr(sys, "frozen", False):
             return False
         exe = sys.executable
-    ole32 = ctypes.windll.ole32  # type: ignore[attr-defined]
+    ole32 = ctypes.windll.ole32
     hr_init = ole32.CoInitializeEx(None, 2)    # apartment-threaded; S_FALSE / changed mode: already initialized
     dest = tasks = None
     links: list[Com] = []
@@ -197,7 +137,7 @@ def clear() -> bool:
     """Remove the jump list Windows keeps for this app (the uninstaller's clean-up)."""
     if not IS_WINDOWS:
         return False
-    ole32 = ctypes.windll.ole32  # type: ignore[attr-defined]
+    ole32 = ctypes.windll.ole32
     hr_init = ole32.CoInitializeEx(None, 2)
     dest = None
     try:

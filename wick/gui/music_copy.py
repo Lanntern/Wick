@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QGridLayout, QH
 from .. import mirror
 from ..formats import human
 from ..log import log
+from .prefs import stored
 from .style import Space, Type
 from .widgets import Card, ElidedLabel, FlowLayout, button, hbox, text
 
@@ -77,13 +78,13 @@ class MusicCopyCard(Card):
         for label, value in (("High", "high"), ("Balanced", "balanced"), ("Smallest", "small")):
             self.quality.addItem(label, value)
         self.quality.setAccessibleName("Quality of the copy")
-        self.fmt.setCurrentIndex(max(0, self.fmt.findData(qs.value("mirror/format", "opus", str))))
-        self.quality.setCurrentIndex(max(0, self.quality.findData(qs.value("mirror/quality", "balanced", str))))
+        self.fmt.setCurrentIndex(max(0, self.fmt.findData(stored(qs, "mirror/format", "opus"))))
+        self.quality.setCurrentIndex(max(0, self.quality.findData(stored(qs, "mirror/quality", "balanced"))))
         self.fmt.currentIndexChanged.connect(lambda: qs.setValue("mirror/format", self.fmt.currentData()))
         self.quality.currentIndexChanged.connect(lambda: qs.setValue("mirror/quality", self.quality.currentData()))
         self.auto = QCheckBox("Keep in sync automatically")
         self.auto.setToolTip("Syncs a few minutes after Wick starts and then every hour while it runs.")
-        self.auto.setChecked(qs.value("mirror/auto", False, bool))
+        self.auto.setChecked(stored(qs, "mirror/auto", False))
         self.auto.toggled.connect(lambda on: qs.setValue("mirror/auto", on))
         self.sync_btn = button("Sync Now", "primary", "refresh", "Bring the copy up to date")
         self.sync_btn.clicked.connect(self.toggle)
@@ -109,7 +110,7 @@ class MusicCopyCard(Card):
         self.status.setVisible(bool(line))     # (no empty line at the bottom of the card)
 
     def _folder(self, key: str) -> Path | None:
-        v = self.qs.value(f"mirror/{key}", "", str)
+        v = stored(self.qs, f"mirror/{key}", "")
         return Path(v) if v else None
 
     def _pick(self, key: str, title: str) -> None:
@@ -124,7 +125,7 @@ class MusicCopyCard(Card):
         self.library_label.setText(str(lib) if lib else "No folder chosen")
         self.dest_label.setText(str(dest) if dest else "No folder chosen")
         self.sync_btn.setEnabled(bool(lib and dest) or self.busy())
-        last = self.qs.value("mirror/last", "", str)
+        last = stored(self.qs, "mirror/last", "")
         if not self.busy():
             self._say(last)
 

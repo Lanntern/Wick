@@ -10,6 +10,7 @@ from __future__ import annotations
 import struct
 import zlib
 from pathlib import Path
+from typing import cast
 
 KEY = b"Wick"
 
@@ -41,7 +42,7 @@ def _jpeg_has(f) -> bool:
             return False
         size = struct.unpack(">H", f.read(2))[0]
         if marker[1] == 0xFE:
-            return f.read(size - 2).startswith(KEY + b" ")
+            return cast(bool, f.read(size - 2).startswith(KEY + b" "))
         f.seek(size - 2, 1)
     return False
 

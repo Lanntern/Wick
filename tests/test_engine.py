@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from wick import journal
+from wick import journal, video_encoders
 from wick.engine import DONE, SKIPPED, run_job, undo_run
 from wick.plan import plan_entry
 from wick.scanner import scan
@@ -131,10 +131,9 @@ def test_video_roundtrip(media_dir, codec):
 @needs_ffmpeg
 def test_mac_media_engine_encodes_hevc(media_dir):
     """A real encode on Apple's media engine (VideoToolbox), where there is one: the macOS CI job."""
-    from wick import video
     from wick.probe import probe_video
 
-    if not video.encoder_works("hevc_videotoolbox"):
+    if not video_encoders.encoder_works("hevc_videotoolbox"):
         pytest.skip("no VideoToolbox HEVC encoder here")
     ffmpeg("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=3", "-c:v", "libx264", "-crf", "10", "clip.mp4",
            cwd=media_dir)
@@ -324,7 +323,6 @@ def test_same_named_results_finishing_together_get_their_own_names(tmp_path, mon
     """photo.png and photo.gif both become photo.webp: when they finish at the same moment, each gets its own
     free name (choosing it and putting the file there is one step), and nothing is overwritten."""
     import threading
-    import time
     from types import SimpleNamespace
 
     from wick import engine
@@ -334,12 +332,13 @@ def test_same_named_results_finishing_together_get_their_own_names(tmp_path, mon
     s.validate()
     real = engine.output_path
 
-    def slow(entry, plan, settings):
-        dest = real(entry, plan, settings)
-        time.sleep(0.3)                     # the other file finishes meanwhile
-        return dest
+    held = []
 
-    monkeypatch.setattr(engine, "output_path", slow)
+    def choose(entry, plan, settings):
+        held.append(engine._PLACE_LOCK.locked())     # the name is chosen while no other file can be placed
+        return real(entry, plan, settings)
+
+    monkeypatch.setattr(engine, "output_path", choose)
     results = []
 
     def finish(name: str, data: bytes) -> None:
@@ -357,5 +356,6 @@ def test_same_named_results_finishing_together_get_their_own_names(tmp_path, mon
         t.start()
     for t in threads:
         t.join()
+    assert held == [True, True]
     assert sorted(p.name for p in results) == ["photo (1).webp", "photo.webp"]
     assert {p.read_bytes() for p in results} == {b"photo.png", b"photo.gif"}

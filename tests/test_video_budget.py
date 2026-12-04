@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from wick import chunked, convert, detected, engine, index, probe, quality, tools, video
+from wick import chunked, convert, detected, engine, index, probe, quality, tools, video, video_encoders
 from wick.images import NotWorthIt
 from wick.plan import Plan
 from wick.settings import Settings
@@ -35,8 +35,8 @@ class VideoBudgetTests(unittest.TestCase):
 
     def test_caps_use_each_encoders_supported_rate_control(self):
         with patch.object(tools, "require", return_value="ffmpeg"), \
-                patch.object(video, "_nvenc_args", return_value=["-preset", "p7"]), \
-                patch.object(video, "svt_tuning", return_value="tune=0"):
+                patch.object(video_encoders, "_nvenc_args", return_value=["-preset", "p7"]), \
+                patch.object(video_encoders, "svt_tuning", return_value="tune=0"):
             for encoder in ("av1_nvenc", "hevc_nvenc", "libx265", "libsvtav1"):
                 with self.subTest(encoder=encoder):
                     args = video.build_args(Path("in.mp4"), Path("out.mp4"), clip(), Settings(), encoder)
@@ -81,7 +81,7 @@ class VideoBudgetTests(unittest.TestCase):
             for target, codec in (("mkv_av1", "av1"), ("mp4_hevc", "hevc")):
                 for s in (Settings(smart_quality=True), Settings(video_quality="identical")):
                     with self.subTest(target=target, quality=s.video_quality), \
-                            patch.object(video, "choose_encoder", return_value="libx265"), \
+                            patch.object(video_encoders, "choose_encoder", return_value="libx265"), \
                             patch.object(video, "smart_quality", return_value=(34, "CRF 34")) as choose, \
                             patch.object(video, "build_args", return_value=["ffmpeg"]) as build, \
                             patch.object(video, "verify_video"), patch.object(video, "measure", return_value=None), \
@@ -93,7 +93,7 @@ class VideoBudgetTests(unittest.TestCase):
 
     def test_convert_custom_quality_skips_smart_search(self):
         with tempfile.TemporaryDirectory() as d, \
-                patch.object(video, "choose_encoder", return_value="libx265"), \
+                patch.object(video_encoders, "choose_encoder", return_value="libx265"), \
                 patch.object(video, "smart_quality") as choose, \
                 patch.object(video, "build_args", return_value=["ffmpeg"]), \
                 patch.object(video, "verify_video"), patch.object(tools, "run_ffmpeg_progress"):
@@ -107,7 +107,7 @@ class VideoBudgetTests(unittest.TestCase):
             src.write_bytes(b"original")
             out.write_bytes(b"partial")
             with patch.object(convert, "temp_name", return_value=out), \
-                    patch.object(video, "choose_encoder", return_value="libx265"), \
+                    patch.object(video_encoders, "choose_encoder", return_value="libx265"), \
                     patch.object(video, "smart_quality", side_effect=tools.Cancelled):
                 with self.assertRaises(tools.Cancelled):
                     convert.convert_video(src, clip(), "mp4_hevc", Settings(smart_quality=True))
@@ -194,7 +194,7 @@ class VideoBudgetTests(unittest.TestCase):
             src.write_bytes(b"original")
             error = tools.ToolError(["ffmpeg"], 1, "GPU unavailable")
             s = Settings(video_codec="hevc", video_grain="off", video_chunked=False, smart_quality=True)
-            with patch.object(video, "choose_encoder", return_value="hevc_nvenc"), \
+            with patch.object(video_encoders, "choose_encoder", return_value="hevc_nvenc"), \
                     patch.object(video, "smart_quality", side_effect=[(32, "CQ 32"), (34, "CRF 34")]) as choose, \
                     patch.object(video, "build_args", return_value=["ffmpeg"]) as build, \
                     patch.object(video, "verify_video"), patch.object(video, "measure", return_value=None), \
@@ -260,9 +260,9 @@ class GpuTuningTests(unittest.TestCase):
     def test_nvenc_keeps_only_what_the_driver_accepts(self):
         refused = "-temporal-aq"
         with patch.object(tools, "find_tool", return_value="ffmpeg"), \
-                patch.object(video, "nvenc_tuning", return_value=("-preset", "p7")), \
-                patch.object(video, "_test_encode", side_effect=lambda f, e, opts=None, **k: refused not in opts):
-            extras = video.gpu_extras("hevc_nvenc")
+                patch.object(video_encoders, "nvenc_tuning", return_value=("-preset", "p7")), \
+                patch.object(video_encoders, "_test_encode", side_effect=lambda f, e, opts=None, **k: refused not in opts):
+            extras = video_encoders.gpu_extras("hevc_nvenc")
         self.assertIn("-multipass", extras)
         self.assertIn("-b_ref_mode", extras)
         self.assertNotIn(refused, extras)
@@ -272,9 +272,10 @@ class GpuTuningTests(unittest.TestCase):
             if "cqp" in args:
                 return 25_500                                    # the QP's size
             return int(args[args.index("-qvbr_quality_level") + 1]) * 1000    # higher level: bigger
-        with patch.object(tools, "find_tool", return_value="ffmpeg"), patch.object(video, "_clip_size", side_effect=size):
-            self.assertEqual(video.amf_qvbr_level("hevc_amf", 26), 25)
-            args = video._gpu_quality_args("hevc_amf", 26)
+        with (patch.object(tools, "find_tool", return_value="ffmpeg"),
+              patch.object(video_encoders, "_clip_size", side_effect=size)):
+            self.assertEqual(video_encoders.amf_qvbr_level("hevc_amf", 26), 25)
+            args = video_encoders.gpu_quality_args("hevc_amf", 26)
         self.assertIn("qvbr", args)
         self.assertIn("-preanalysis", args)
 
@@ -283,10 +284,11 @@ class GpuTuningTests(unittest.TestCase):
             if "cqp" in args:
                 return 25_500
             return 60_000 - int(args[args.index("-qvbr_quality_level") + 1]) * 1000      # (inverted)
-        with patch.object(tools, "find_tool", return_value="ffmpeg"), patch.object(video, "_clip_size", side_effect=size):
-            self.assertIsNone(video.amf_qvbr_level("hevc_amf", 26))
-            self.assertIn("cqp", video._gpu_quality_args("hevc_amf", 26))
+        with (patch.object(tools, "find_tool", return_value="ffmpeg"),
+              patch.object(video_encoders, "_clip_size", side_effect=size)):
+            self.assertIsNone(video_encoders.amf_qvbr_level("hevc_amf", 26))
+            self.assertIn("cqp", video_encoders.gpu_quality_args("hevc_amf", 26))
 
     def test_slower_processor_encodes_when_chosen(self):
-        self.assertEqual(video.svt_preset(Settings()), 6)
-        self.assertEqual(video.svt_preset(Settings(video_effort="slow")), 5)
+        self.assertEqual(video_encoders.svt_preset(Settings()), 6)
+        self.assertEqual(video_encoders.svt_preset(Settings(video_effort="slow")), 5)

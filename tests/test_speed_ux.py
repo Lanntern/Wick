@@ -4,7 +4,7 @@ once on slow drives and while a game is in front."""
 import threading
 import time
 
-from wick import drives, engine
+from wick import drives, engine, video_encoders
 from wick.settings import Settings
 
 
@@ -35,10 +35,10 @@ def test_slow_drives_and_graphics_cards_change_the_schedule(tmp_path, monkeypatc
     monkeypatch.setattr(Settings, "image_workers", lambda self: self.workers or 8)
     monkeypatch.setattr(video, "parallel_videos", lambda s: 1)
     monkeypatch.setattr(drives, "slow", lambda paths: "")
-    monkeypatch.setattr(video, "choose_encoder", lambda codec, pref: "libsvtav1")
+    monkeypatch.setattr(video_encoders, "choose_encoder", lambda codec, pref: "libsvtav1")
     plan = engine.schedule(Settings(), [tmp_path], True, True)
     assert (plan.image_workers, plan.overlap) == (8, False)
-    monkeypatch.setattr(video, "choose_encoder", lambda codec, pref: "av1_nvenc")
+    monkeypatch.setattr(video_encoders, "choose_encoder", lambda codec, pref: "av1_nvenc")
     plan = engine.schedule(Settings(), [tmp_path], True, True)
     assert (plan.image_workers, plan.overlap) == (7, True)
     assert not engine.schedule(Settings(), [tmp_path], True, False).overlap
@@ -84,14 +84,12 @@ def test_photos_and_videos_overlap_when_the_card_encodes(tmp_path, monkeypatch):
     from wick.scanner import FileEntry
 
     monkeypatch.setattr(engine, "schedule", lambda s, paths, i, v: engine.Schedule(1, 1, True))
-    running, overlapped = set(), []
+    both = threading.Barrier(2, timeout=20)
+    overlapped = []
 
     def processor(entry, plan, s, writer, cancel, progress):
-        running.add(entry.kind)
-        time.sleep(0.2)
-        if len(running) > 1:
-            overlapped.append(True)
-        running.discard(entry.kind)
+        both.wait()                         # passes only while the photo and the video run at the same time
+        overlapped.append(entry.kind)
         return engine.FileResult(entry, engine.SKIPPED, "test")
 
     items = []
@@ -100,7 +98,7 @@ def test_photos_and_videos_overlap_when_the_card_encodes(tmp_path, monkeypatch):
         p.write_bytes(b"x")
         items.append((FileEntry(p, 1, kind, 0), Plan(True, "x", "", ".x")))
     results, _ = engine.run_job(items, Settings(), tmp_path, processor=processor)
-    assert len(results) == 2 and overlapped
+    assert len(results) == 2 and sorted(overlapped) == sorted((JPEG, VIDEO))
 
 
 def test_a_file_that_wouldnt_shrink_is_skipped_next_time(tmp_path, monkeypatch):
@@ -333,7 +331,7 @@ def test_the_dock_badge_says_how_far_paused_or_failed():
     from wick.gui.taskbar import Taskbar
 
     tb = Taskbar.__new__(Taskbar)
-    tb.qs = SimpleNamespace(value=lambda key, default, kind: True)
+    tb.qs = SimpleNamespace(value=lambda key, *_: True)
     tb._jobs = {}
     assert tb.badge() == ""
     tb._jobs = {1: (None, "normal", 0.42)}

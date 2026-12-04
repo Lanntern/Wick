@@ -19,6 +19,7 @@ import re
 import tempfile
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 from .log import ignored
 from .subfonts import BASE
@@ -108,7 +109,7 @@ def mark_subsetted(font_table: bytes, keys: list[bytes]) -> bytes:
         text = f"{hexed[:8]}-{hexed[8:12]}-{hexed[12:16]}-{hexed[16:20]}-{hexed[20:]}"
         pattern = re.compile(rb'(<w:embed\w+\b[^>]*w:fontKey="\{' + text.encode() + rb'\}"[^>]*?)(\s*/?>)', re.I)
 
-        def fix(m: re.Match) -> bytes:
+        def fix(m: re.Match[bytes]) -> bytes:
             tag = re.sub(rb'\sw:subsetted="[^"]*"', b"", m.group(1))
             return tag + b' w:subsetted="1"' + m.group(2)
 
@@ -159,7 +160,7 @@ def _walk(pdf):
     """(font dict, bytes it shows) for every text-showing operator in pages, forms and annotation appearances."""
     import pikepdf
 
-    seen: set = set()
+    seen: set[Any] = set()
 
     def resources_fonts(res):
         fonts = res.get("/Font") if isinstance(res, pikepdf.Dictionary) else None
@@ -259,7 +260,7 @@ def cut_pdf_fonts(pdf) -> int:
     quiet_fonttools()
     if pdf.Root.get("/AcroForm") is not None:
         return 0                   # (form fields draw their text when they're filled in: any character)
-    used: dict = {}
+    used: dict[str, Any] = {}
     for font, data in _walk(pdf):
         if font.is_indirect:
             used.setdefault(font.objgen, (font, set()))[1].add(data)     # (whole strings: CID codes are pairs)
@@ -317,7 +318,7 @@ def _tag(font, holder, data: bytes) -> None:
     """The subset tag the PDF standard asks for ("ABCDEF+Name"), on every name of the font."""
     import pikepdf
 
-    tag = "".join(chr(65 + b % 26) for b in hashlib.sha1(data).digest()[:6]) + "+"
+    tag = "".join(chr(65 + b % 26) for b in hashlib.sha1(data, usedforsecurity=False).digest()[:6]) + "+"
     name = str(holder.BaseFont)[1:]
     holder.BaseFont = pikepdf.Name("/" + tag + name)
     holder.FontDescriptor.FontName = pikepdf.Name("/" + tag + name)

@@ -9,10 +9,11 @@ from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any, cast
 
 from ..formats import plural
 from .common import Candidate, ProgressFn, ScanResult, cancelled, walk_files
-from .similar import format_pair, live_companion
+from .similar import add_live_companion, format_pair
 
 PARTIAL = 64 * 1024
 HASH_READERS = 4               # files read and hashed at once on SSDs (one on hard drives: see drives.readers)
@@ -51,7 +52,7 @@ def _full(path: Path, cancel: threading.Event | None, on_bytes) -> bytes | None:
                     return None
                 h.update(chunk)
                 on_bytes(len(chunk))
-        return h.digest()
+        return cast("bytes | None", h.digest())
     except OSError:
         return None
 
@@ -150,7 +151,7 @@ def _distinct_data(groups: list[_Files]) -> list[_Files]:
     return out
 
 
-def _split_by(groups: list[_Files], digest: Callable, workers: int) -> list[_Files]:
+def _split_by(groups: list[_Files], digest: Callable[..., Any], workers: int) -> list[_Files]:
     """Each group split by ``digest`` of its files (worked out in parallel); only splits of two or more stay.
     A file whose digest is None (unreadable, or stopped) is left out."""
     files = [c for g in groups for c in g]
@@ -205,14 +206,7 @@ def switch_keeper(items: list[Candidate], new_keeper: Path) -> list[Candidate]:
             detail = "Similar to the copy that stays"
             if format_pair(path, new_keeper):
                 detail = f"The same photo saved as {path.suffix[1:].upper()} and {new_keeper.suffix[1:].upper()}"
-            mov = live_companion(path, new_keeper)
-            if mov is not None:
-                try:
-                    size += mov.stat().st_size
-                    extra["companions"] = [str(mov)]
-                    detail += f". Live Photo: its video ({mov.name}) goes with it"
-                except OSError:
-                    pass
+            size, detail = add_live_companion(path, new_keeper, size, extra, detail)
         out.append(Candidate(path=path, size=size, keeper=new_keeper, group=c.group, detail=detail,
                              selected=c.selected, extra=extra))
     return out

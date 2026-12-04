@@ -18,6 +18,13 @@ Then get the encoders:
 
 Start the app with `wick`.
 
+Optional, for fast whole-drive scans on Windows: the native NTFS file table reader (`native/mft`, Rust).
+Without it the same reader runs in Python, about ten times slower. With [Rust](https://rustup.rs) installed:
+
+```bash
+pip install ./native/mft
+```
+
 ## Reporting problems
 
 - **Bugs:** open an issue with what you did, what happened, and what you expected. Settings → About → About
@@ -82,6 +89,7 @@ wick/
   cli.py           command line
   gui/             PySide6 desktop app (compress, preview, watch folders, history, settings, tray)
 scripts/fetch_tools.py   download Windows encoders
+native/mft/              NTFS file table records in Rust (optional: wick/ntfs.py does the same in Python)
 ```
 
 ### Code conventions
@@ -105,6 +113,13 @@ The lint job checks most of these; the rest are here so a change doesn't have to
     called, they pick up the replacement.
 - **Private names stay private:** `_name` is for its own module. If another module needs it, give it a
   public name (`tests/test_code_rules.py` checks).
+- **Settings:** `Settings` stays one flat class (saved settings, presets and the MCP server use that form). The
+  picture, video and audio code takes the view of it for its area (`ImageSettings`, `VideoSettings`,
+  `AudioSettings` in `wick/settings.py`); a new setting it reads goes in that view too, and mypy points out the
+  rest.
+- **PowerShell** runs through `wick/powershell.py`. Work as administrator is a fixed script (`run_elevated`), with
+  what varies (items, file paths) passed as data the script checks: never a script file written for the moment,
+  which something else could change before Windows runs it as administrator. `tests/test_code_rules.py` checks.
 - **Errors:** catch the error you expect (`OSError`, `sqlite3.Error`, `tools.ToolError`...). A catch-all
   (`except Exception`) is for code that reads untrusted files or third-party libraries that can raise anything;
   it carries `# noqa: BLE001 - why`, and writes the error to the log (`log.ignored("where")`), re-raises, or
@@ -119,6 +134,9 @@ The lint job checks most of these; the rest are here so a change doesn't have to
 - **Tests never open a real dialog.** Anything that waits for an answer (`exec()`, `QFileDialog.get...`,
   `QMessageBox`, Windows' message box) is answered "cancel" and fails the test that opened it; replace the dialog
   in the test first (`monkeypatch.setattr(SomeDialog, "exec", ...)`).
+- **Tests wait for a condition, not a fixed time:** an event, a barrier, or a loop with a deadline
+  (`_wait` in `tests/gui/conftest.py`). A sleep that hopes something has happened is slow on a fast machine and
+  flaky on a busy CI runner. Sleeps that stand in for work, or keep a child process alive, are fine.
 - **Folder walks** go through `wick/walk.py`, so links, junctions and unreadable folders are handled the same way
   everywhere.
 

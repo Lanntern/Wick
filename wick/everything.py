@@ -18,6 +18,7 @@ import sys
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Any
 
 ENABLED = True          # Settings › "Use Everything when it's running"
 
@@ -43,17 +44,19 @@ def _hwnd() -> int:
         return 0
     import ctypes
 
-    return int(ctypes.windll.user32.FindWindowW(_WNDCLASS, None) or 0)   # type: ignore[attr-defined]
+    return int(ctypes.windll.user32.FindWindowW(_WNDCLASS, None) or 0)
 
 
 def available() -> bool:
     """Everything is running and has its index loaded."""
+    if sys.platform != "win32":
+        return False
     hwnd = _hwnd()
     if not hwnd:
         return False
     import ctypes
 
-    return bool(ctypes.windll.user32.SendMessageW(hwnd, _WM_USER, _IS_DB_LOADED, 0))   # type: ignore[attr-defined]
+    return bool(ctypes.windll.user32.SendMessageW(hwnd, _WM_USER, _IS_DB_LOADED, 0))
 
 
 def build_query(reply_hwnd: int, search: str) -> bytes:
@@ -101,8 +104,8 @@ def query(search: str, timeout: float = 30.0) -> list[tuple[str, bool, int, floa
     from ctypes import wintypes
 
     # Our own handles to the DLLs, so the declarations below don't change anyone else's calls.
-    user32 = ctypes.WinDLL("user32")       # type: ignore[attr-defined]
-    kernel32 = ctypes.WinDLL("kernel32")   # type: ignore[attr-defined]
+    user32 = ctypes.WinDLL("user32")
+    kernel32 = ctypes.WinDLL("kernel32")
     LRESULT = ctypes.c_ssize_t
     WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
@@ -246,13 +249,13 @@ def long_path(p: Path) -> Path:
         import ctypes
 
         buf = ctypes.create_unicode_buffer(32768)
-        n = ctypes.windll.kernel32.GetLongPathNameW(str(p), buf, len(buf))   # type: ignore[attr-defined]
+        n = ctypes.windll.kernel32.GetLongPathNameW(str(p), buf, len(buf))
         return Path(buf.value) if 0 < n < len(buf) else p
     except (OSError, ValueError):
         return p
 
 
-def listing_for(root: Path, extensions: Iterable[str], progress: Callable | None = None):
+def listing_for(root: Path, extensions: Iterable[str], progress: Callable[..., Any] | None = None):
     """The listing for ``root`` from Everything, or None (not running, no answer, or nothing indexed there)."""
     if not available():
         return None

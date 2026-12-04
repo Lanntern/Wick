@@ -7,6 +7,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import os
+from typing import cast
 
 _objc = None
 
@@ -49,8 +50,9 @@ def nsstring(text: str):
 
 
 def nsstring_path(path) -> int:
-    return send(ctypes.c_void_p, ctypes.c_char_p)(cls("NSString"), sel("stringWithUTF8String:"),
-                                                  os.fsencode(os.path.abspath(path)))
+    string = send(ctypes.c_void_p, ctypes.c_char_p)(cls("NSString"), sel("stringWithUTF8String:"),
+                                                    os.fsencode(os.path.abspath(path)))
+    return cast(int, string)
 
 
 def text_of(nsstring_obj) -> str:

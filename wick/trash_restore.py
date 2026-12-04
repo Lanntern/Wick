@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote
 
 IS_WINDOWS = sys.platform == "win32"
@@ -265,7 +266,7 @@ def index(originals, bins=None) -> dict[str, list[TrashedItem]]:
             drives = {os.path.splitdrive(str(o))[0].upper(): o for o in originals}
             bins = [b for o in drives.values() for b in _windows_bins(o)]
         else:
-            seen: dict = {}
+            seen: dict[str, Any] = {}
             for o in originals:
                 try:
                     for b in _freedesktop_bins(o):

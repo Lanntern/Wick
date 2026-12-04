@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
+from typing import Any, Protocol
 
 IMAGE_FORMATS = ("keep", "jxl", "webp", "avif", "none")
 IMAGE_MODES = ("lossless", "lossy")
@@ -21,6 +22,10 @@ AUDIO_LOSSLESS_MODES = ("flac", "lossy", "keep")   # WAV/AIFF/FLAC/ALAC/APE/WavP
 AUDIO_LOSSY_MODES = ("keep", "reencode")           # MP3/AAC/Vorbis/WMA/Opus
 AUDIO_FORMATS = ("opus", "aac", "mp3")
 AUDIO_QUALITIES = ("high", "balanced", "small")
+
+
+def _pick(value, allowed, default):
+    return value if value in allowed else default
 
 
 @dataclass
@@ -133,11 +138,15 @@ class Settings:
             return self.encoder_threads
         return max(1, (os.cpu_count() or 2) // self.image_workers())
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+    def with_image_quality(self, quality: int) -> Settings:
+        """A copy with another quality for lossy pictures (to try several)."""
+        return replace(self, image_quality=quality)
+
     @classmethod
-    def from_dict(cls, data: dict | None) -> Settings:
+    def from_dict(cls, data: dict[str, Any] | None) -> Settings:
         s = cls()
         if not data:
             return s
@@ -157,49 +166,62 @@ class Settings:
         return s
 
     def validate(self) -> None:
-        def pick(value, allowed, default):
-            return value if value in allowed else default
+        """Bring every value into range (settings files and presets can hold anything)."""
+        self._validate_images()
+        self._validate_video()
+        self._validate_audio()
+        self._validate_documents_and_output()
+        self._validate_rules()
 
-        self.image_format = pick(self.image_format, IMAGE_FORMATS, "jxl")
-        self.jpeg_mode = pick(self.jpeg_mode, IMAGE_MODES, "lossless")
-        self.png_mode = pick(self.png_mode, IMAGE_MODES, "lossless")
-        self.jpeg_subsampling = pick(self.jpeg_subsampling, JPEG_SUBSAMPLING, "auto")
-        self.resize_mode = pick(self.resize_mode, RESIZE_MODES, "none")
-        self.metadata = pick(self.metadata, METADATA_MODES, "keep")
-        self.output_mode = pick(self.output_mode, OUTPUT_MODES, "replace")
-        self.video_codec = pick(self.video_codec, VIDEO_CODECS, "auto")
-        self.video_encoder = pick(self.video_encoder, VIDEO_ENCODERS, "auto")
-        self.video_quality = pick(self.video_quality, VIDEO_QUALITIES, "balanced")
-        self.video_effort = pick(self.video_effort, ("medium", "slow"), "medium")
-        self.video_tracks = pick(self.video_tracks, VIDEO_TRACKS, "all")
-        self.video_grain = pick(self.video_grain, ("auto", "banding", "off"), "auto")
-        self.video_metric = pick(self.video_metric, ("auto", "vmaf", "ssimulacra2", "xpsnr", "butteraugli"), "auto")
-        self.documents = pick(self.documents, DOCUMENT_MODES, "lossless")
-        self.languages = ",".join(x for x in (p.strip() for p in str(self.languages or "").split(",")) if x)
+    def _validate_images(self) -> None:
+        self.image_format = _pick(self.image_format, IMAGE_FORMATS, "jxl")
+        self.jpeg_mode = _pick(self.jpeg_mode, IMAGE_MODES, "lossless")
+        self.png_mode = _pick(self.png_mode, IMAGE_MODES, "lossless")
+        self.jpeg_subsampling = _pick(self.jpeg_subsampling, JPEG_SUBSAMPLING, "auto")
+        self.resize_mode = _pick(self.resize_mode, RESIZE_MODES, "none")
+        self.metadata = _pick(self.metadata, METADATA_MODES, "keep")
         self.image_quality = max(1, min(100, int(self.image_quality)))
-        self.video_crf = max(1, min(63, int(self.video_crf)))
         self.image_effort = max(1, min(9, int(self.image_effort)))
         self.resize_long_edge = max(16, int(self.resize_long_edge))
         self.resize_width = max(16, int(self.resize_width))
         self.resize_height = max(16, int(self.resize_height))
         self.resize_percent = max(1, min(99, int(self.resize_percent)))
-        self.min_savings_pct = max(0.0, min(90.0, float(self.min_savings_pct)))
-        self.min_savings_kb = max(0, int(self.min_savings_kb))
-        self.min_image_kb = max(0, int(self.min_image_kb))
-        self.min_video_mb = max(0, int(self.min_video_mb))
-        self.workers = max(0, min(64, int(self.workers)))
+        self.smart_target = _pick(self.smart_target, SMART_TARGETS, "identical")
+
+    def _validate_video(self) -> None:
+        self.video_codec = _pick(self.video_codec, VIDEO_CODECS, "auto")
+        self.video_encoder = _pick(self.video_encoder, VIDEO_ENCODERS, "auto")
+        self.video_quality = _pick(self.video_quality, VIDEO_QUALITIES, "balanced")
+        self.video_effort = _pick(self.video_effort, ("medium", "slow"), "medium")
+        self.video_tracks = _pick(self.video_tracks, VIDEO_TRACKS, "all")
+        self.video_grain = _pick(self.video_grain, ("auto", "banding", "off"), "auto")
+        self.video_metric = _pick(self.video_metric, ("auto", "vmaf", "ssimulacra2", "xpsnr", "butteraugli"), "auto")
+        self.languages = ",".join(x for x in (p.strip() for p in str(self.languages or "").split(",")) if x)
+        self.video_crf = max(1, min(63, int(self.video_crf)))
         self.video_jobs = max(0, min(4, int(self.video_jobs)))
         self.video_max_height = max(0, int(self.video_max_height))
         self.video_max_fps = max(0, int(self.video_max_fps))
         self.audio_bitrate = max(0, min(512, int(self.audio_bitrate)))
-        self.smart_target = pick(self.smart_target, SMART_TARGETS, "identical")
-        self.audio_lossless = pick(self.audio_lossless, AUDIO_LOSSLESS_MODES, "flac")
-        self.audio_lossy = pick(self.audio_lossy, AUDIO_LOSSY_MODES, "keep")
-        self.audio_format = pick(self.audio_format, AUDIO_FORMATS, "opus")
-        self.audio_quality = pick(self.audio_quality, AUDIO_QUALITIES, "balanced")
-        self.min_audio_kb = max(0, int(self.min_audio_kb))
+
+    def _validate_audio(self) -> None:
+        self.audio_lossless = _pick(self.audio_lossless, AUDIO_LOSSLESS_MODES, "flac")
+        self.audio_lossy = _pick(self.audio_lossy, AUDIO_LOSSY_MODES, "keep")
+        self.audio_format = _pick(self.audio_format, AUDIO_FORMATS, "opus")
+        self.audio_quality = _pick(self.audio_quality, AUDIO_QUALITIES, "balanced")
+
+    def _validate_documents_and_output(self) -> None:
+        self.documents = _pick(self.documents, DOCUMENT_MODES, "lossless")
+        self.output_mode = _pick(self.output_mode, OUTPUT_MODES, "replace")
         if not self.output_suffix.strip():
             self.output_suffix = "_compressed"
+
+    def _validate_rules(self) -> None:
+        self.min_savings_pct = max(0.0, min(90.0, float(self.min_savings_pct)))
+        self.min_savings_kb = max(0, int(self.min_savings_kb))
+        self.min_image_kb = max(0, int(self.min_image_kb))
+        self.min_video_mb = max(0, int(self.min_video_mb))
+        self.min_audio_kb = max(0, int(self.min_audio_kb))
+        self.workers = max(0, min(64, int(self.workers)))
 
     def video_target_size(self, w: int, h: int) -> tuple[int, int]:
         """Output size for a w x h video under the resolution limit (even numbers, never upscaled).
@@ -228,7 +250,73 @@ class Settings:
         return max(1, round(w * scale)), max(1, round(h * scale))
 
 
-def my_languages(s: Settings) -> list[str]:
+
+# ---------------------------------------------------------------- views
+# Each kind of compression gets only the settings it uses: its code takes one of these instead of Settings, so
+# mypy says when it reaches outside them. A Settings is each of them (they're structural); nothing is copied.
+
+
+class AudioSettings(Protocol):
+    """The settings audio encoding reads (audio.py)."""
+
+    audio_cd_quality: bool
+    audio_mono: bool
+    audio_quality: str
+
+
+class ImageSettings(Protocol):
+    """The settings picture compression reads (images.py)."""
+
+    fit_under_kb: int
+    image_effort: int
+    image_extras: bool
+    image_quality: int
+    jpeg_progressive: bool
+    jpeg_subsampling: str
+    metadata: str
+    smart_quality: bool
+    smart_target: str
+
+    def threads_per_job(self) -> int: ...
+    def with_image_quality(self, quality: int) -> ImageSettings: ...
+
+
+class VideoSettings(AudioSettings, Protocol):
+    """The settings video encoding reads (video.py, chunked.py); its soundtracks use audio's too."""
+
+    audio_bitrate: int
+    audio_speech: bool
+    fit_under_kb: int
+    languages: str
+    metadata: str
+    min_savings_pct: float
+    require_savings: bool
+    smart_quality: bool
+    smart_target: str
+    video_chunked: bool
+    video_codec: str
+    video_crf: int
+    video_crop_bars: bool
+    video_drop_silent: bool
+    video_dup_audio: bool
+    video_effort: str
+    video_encoder: str
+    video_fix_cadence: bool
+    video_fonts: bool
+    video_grain: str
+    video_jobs: int
+    video_max_fps: int
+    video_max_height: int
+    video_metric: str
+    video_quality: str
+    video_stereo: bool
+    video_tracks: str
+
+    def to_dict(self) -> dict[str, Any]: ...
+    def video_target_size(self, w: int, h: int) -> tuple[int, int]: ...
+
+
+def my_languages(s: VideoSettings) -> list[str]:
     """The languages whose tracks are kept: the saved choice, else this computer's languages."""
     from . import languages
 

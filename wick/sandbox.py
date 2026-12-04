@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from typing import Any
 
 from .log import log
 
@@ -85,7 +86,7 @@ class _Worker:
             self.kill()
             raise DecoderFailed(f"the decoder worker couldn't restrict itself ({self.applied['error']})")
 
-    def ask(self, fn: str, args: list, timeout: float, max_bytes: int) -> tuple[dict, bytes]:
+    def ask(self, fn: str, args: list[Any], timeout: float, max_bytes: int) -> tuple[dict[str, Any], bytes]:
         self.conn.send_bytes(json.dumps({"fn": fn, "args": args}).encode())
         if not self.conn.poll(timeout):
             raise DecoderCrashed(f"took longer than {timeout:.0f} s")
@@ -160,7 +161,7 @@ def available() -> bool:
     return _unavailable is None and not os.environ.get("WICK_NO_SANDBOX")
 
 
-def call(fn: str, *args, timeout: float = 120.0, max_bytes: int = 0) -> tuple[dict, bytes]:
+def call(fn: str, *args, timeout: float = 120.0, max_bytes: int = 0) -> tuple[dict[str, Any], bytes]:
     """Run ``_decoders.<fn>(*args)`` in a worker: (header, raw bytes). Raises DecoderFailed if the worker crashed,
     timed out, replied with something malformed, or the function failed. Where workers aren't available it runs
     here instead (same reply)."""
@@ -193,7 +194,7 @@ def call(fn: str, *args, timeout: float = 120.0, max_bytes: int = 0) -> tuple[di
     return header, payload
 
 
-def _log_failure(fn: str, args: tuple, failure: DecoderFailed, exitcode: int | None) -> None:
+def _log_failure(fn: str, args: tuple[Any, ...], failure: DecoderFailed, exitcode: int | None) -> None:
     """A worker that crashed, hung or misbehaved: which file, doing what, and how it ended (an exit code like
     0xC0000005, an access violation, points at a decoder bug; repeated ones at a crafted file)."""
 
@@ -218,7 +219,7 @@ def prewarm() -> None:
     threading.Thread(target=start, name="decoder-prewarm", daemon=True).start()
 
 
-def _size(header: dict, channels: int, payload: bytes) -> tuple[int, int] | None:
+def _size(header: dict[str, Any], channels: int, payload: bytes) -> tuple[int, int] | None:
     w, h = header.get("w"), header.get("h")
     if not (isinstance(w, int) and isinstance(h, int)) or w <= 0 or h <= 0 or w * h > MAX_PIXELS:
         return None

@@ -16,6 +16,7 @@ import subprocess
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from .common import Candidate
 
@@ -39,7 +40,7 @@ def _docker() -> str | None:
     return shutil.which("docker")
 
 
-def _run(args: list[str], timeout: float = 60) -> subprocess.CompletedProcess | None:
+def _run(args: list[str], timeout: float = 60) -> subprocess.CompletedProcess[str] | None:
     exe = _docker()
     if not exe:
         return None
@@ -50,7 +51,7 @@ def _run(args: list[str], timeout: float = 60) -> subprocess.CompletedProcess | 
         return None
 
 
-def _lines(proc) -> list[dict]:
+def _lines(proc) -> list[dict[str, Any]]:
 
     out = []
     for line in (proc.stdout if proc is not None else "").splitlines():
@@ -105,7 +106,7 @@ def _created(text: str) -> float:
             return 0.0
 
 
-def _item(title: str, size: int, detail: str, ref: dict, warning: str = "") -> Candidate:
+def _item(title: str, size: int, detail: str, ref: dict[str, Any], warning: str = "") -> Candidate:
     return Candidate(Path("docker") / ref["kind"] / ref.get("id", "all"), size, title=title, detail=detail,
                      group=GROUP, warning=warning, extra={"docker": ref, "location": "Docker"})
 
@@ -149,7 +150,7 @@ def _project_of(name: str, active: dict[str, str]) -> str | None:
     return next((p for p in active if low == p or low.startswith(p + "-") or low.startswith(p + "_")), None)
 
 
-def _unused_images(df: dict, active: dict[str, str], idle_days: int) -> list[Candidate]:
+def _unused_images(df: dict[str, Any], active: dict[str, str], idle_days: int) -> list[Candidate]:
     """Images no container uses (and untagged leftovers, as one item)."""
     items = []
     now = time.time()
@@ -181,7 +182,7 @@ def _unused_images(df: dict, active: dict[str, str], idle_days: int) -> list[Can
     return items
 
 
-def _stopped_containers(df: dict, active: dict[str, str]) -> list[Candidate]:
+def _stopped_containers(df: dict[str, Any], active: dict[str, str]) -> list[Candidate]:
     items = []
     for c in df.get("Containers") or []:
         if str(c.get("State", "")).lower() not in ("exited", "created", "dead"):
@@ -196,7 +197,7 @@ def _stopped_containers(df: dict, active: dict[str, str]) -> list[Candidate]:
     return items
 
 
-def remove(ref: dict) -> tuple[bool, str]:
+def remove(ref: dict[str, Any]) -> tuple[bool, str]:
     kind, ident = ref.get("kind"), ref.get("id", "")
     args = {"builder": ["builder", "prune", "-f"], "dangling": ["image", "prune", "-f"],
             "image": ["image", "rm", ident], "container": ["rm", ident]}.get(kind or "")

@@ -153,8 +153,9 @@ def test_plan_then_approval_then_undo(tmp_path):
     assert err and "No such plan" in r
     # Approved, with one file changed after planning: that one is left alone.
     plan, _ = _call(s, "plan_compression", paths=[str(allowed)], preset="Screenshots")
-    time.sleep(0.01)
+    planned = files[0].stat().st_mtime_ns
     Image.new("RGB", (900, 600), (1, 2, 3)).save(files[0], compress_level=0)
+    os.utime(files[0], ns=(planned + 10**9, planned + 10**9))        # changed later, whatever the clock's resolution
     changed = files[0].read_bytes()
     r, err = _call(s, "compress_planned_files", plan_id=plan["plan_id"])
     assert not err and r["done"] and r["compressed"] == 2 and r["skipped_changed_since_planning"] == 1

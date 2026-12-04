@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .. import cfa, journal, trash_restore
 from ..fileops import (
@@ -126,7 +127,7 @@ def trash_paths(item: Candidate, writer: journal.RunWriter, label: str) -> Outco
                    freed, at)
 
 
-def uninstall_item(item: Candidate, writer: journal.RunWriter, others: list, cancel=None) -> Outcome:
+def uninstall_item(item: Candidate, writer: journal.RunWriter, others: list[Any], cancel=None) -> Outcome:
     """Run an app's own uninstaller; once it's gone, folders it left behind go to the Recycle Bin (recorded, so
     History can bring them back). The uninstall itself can't be undone from Wick."""
     from . import apps as apps_mod

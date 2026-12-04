@@ -9,19 +9,16 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QSettings, Qt, QThread, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QFrame,
     QHBoxLayout,
     QPushButton,
     QSpinBox,
-    QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -32,7 +29,8 @@ from ..cleanup import actions, appcompress, duplicates
 from ..cleanup.common import Candidate, ScanResult, known_folder
 from ..formats import classify, human, plural
 from ..log import log, log_file
-from .dialogs import ask, choose, inform
+from .controls import ProgressBar
+from .dialogs import ask, choose, dialog_buttons, dialog_layout, inform
 from .filelist import (
     ListPlaceholder,
     SortItem,
@@ -40,6 +38,7 @@ from .filelist import (
     child_items,
     click_to_check,
     file_menu,
+    file_tree,
     filling,
     keyboard_list,
     make_sortable,
@@ -47,27 +46,17 @@ from .filelist import (
     set_sort_keys,
     top_items,
 )
+from .prefs import stored
 from .settings_panel import BIN_NAME
-from .style import Size, Space, Type, tokens, ui_font
+from .style import Space, Type, tokens, ui_font
 from .thumbs import HoverPreviewer
-from .widgets import (
-    Card,
-    ElidedLabel,
-    FlowLayout,
-    ProgressBar,
-    available_width,
-    button,
-    dialog_buttons,
-    dialog_layout,
-    hbox,
-    text,
-)
+from .widgets import Card, ElidedLabel, FlowLayout, available_width, button, hbox, text
 
 if TYPE_CHECKING:
     from .app_controls import FileTypePicker
     from .cleanup_tab import CleanupTab
+    from .controls import SizeInput
     from .game_results import GameResultsDialog
-    from .widgets import SizeInput
 
 C_NAME, C_WHERE, C_SIZE, C_DETAIL = range(4)
 OPEN_ROWS = 30_000     # groups open by themselves up to this many rows (opening 1,000 groups takes ~0.3 s)
@@ -80,15 +69,15 @@ class Tool:
     tab: str
     description: str
     default_folders: Callable[[], list[Path]] | None      # None: this tool doesn't take folders
-    scan: Callable[[ToolSection, Callable, threading.Event], ScanResult]
+    scan: Callable[[ToolSection, Callable[..., Any], threading.Event], ScanResult]
     actions: list[tuple[str, str, str]]                    # (action id, button label, kind)
     folder_label: str = "Look in"
     options: Callable[[ToolSection], list[tuple[str, QWidget]]] = lambda _s: []
     note: str = ""
     available: Callable[[], str] = lambda: ""              # returns a reason when unavailable
     group_title: Callable[[str, list[Candidate]], str] = lambda g, _items: g
-    menu: Callable[[ToolSection, list[Candidate]], list] = lambda _s, _items: []   # extra right-click entries
-    extra: dict = field(default_factory=dict)
+    menu: Callable[[ToolSection, list[Candidate]], list[Any]] = lambda _s, _items: []   # extra right-click entries
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 def existing_folders(*names: str) -> list[Path]:
@@ -116,8 +105,8 @@ class ScanWorker(SectionWorker):
     def __init__(self, fn, parent=None):
         super().__init__(parent)
         self.fn = fn
-        self._pending: dict[str, list] = {}
-        self._seen: set[tuple] = set()
+        self._pending: dict[str, list[Any]] = {}
+        self._seen: set[tuple[Any, ...]] = set()
         self._sent = 0.0
         self._lock = threading.RLock()
 
@@ -214,9 +203,9 @@ class ToolSection(QWidget):
     app_algorithm: QComboBox
     app_skip: FileTypePicker
     app_old: QCheckBox
-    app_options: Callable[[Path], dict]
-    app_snapshot: Callable[..., dict]
-    app_scan_options: dict
+    app_options: Callable[[Path], dict[str, Any]]
+    app_snapshot: Callable[..., dict[str, Any]]
+    app_scan_options: dict[str, Any]
     takeout_albums: QComboBox
     takeout_edited: QComboBox
     kinds_btn: QPushButton
@@ -307,7 +296,7 @@ class ToolSection(QWidget):
         self.summary.hide()              # (until there are results: the empty list says what to do)
         self.hide_unsuggested = QCheckBox("Hide not suggested")
         self.hide_unsuggested.setToolTip("Hide items that aren't suggested. Each item shows why it isn't.")
-        self.hide_unsuggested.setChecked(self.qs.value("cleanup/hide_not_suggested", True, bool))
+        self.hide_unsuggested.setChecked(stored(self.qs, "cleanup/hide_not_suggested", True))
         self.hide_unsuggested.toggled.connect(self._hide_toggled)
         self.hide_unsuggested.hide()                   # (only when something isn't suggested)
         summary_row = QHBoxLayout()
@@ -315,19 +304,10 @@ class ToolSection(QWidget):
         summary_row.addWidget(self.summary, 1)
         summary_row.addWidget(self.hide_unsuggested, 0, Qt.AlignmentFlag.AlignVCenter)
         results.lay.addLayout(summary_row)
-        self.tree = QTreeWidget()
-        self.tree.setAccessibleName(f"{tool.tab} results")
-        self.tree.setHeaderLabels(["Name", "Location", "Current size", "Before compression", "Est. saving",
-                                   "Estimate", "Algorithm", "Status", "Notes"] if tool.key == "appcompress" else
-                                  ["Name", "Location", "Size", "Details"])
-        self.tree.setFrameShape(QFrame.Shape.NoFrame)
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setUniformRowHeights(True)
-        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setStyleSheet(f"QTreeView::item {{ height: {Size.ROW}px; }}")
-        h = self.tree.header()
-        h.setStretchLastSection(True)
-        h.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.tree = file_tree(f"{tool.tab} results",
+                              ["Name", "Location", "Current size", "Before compression", "Est. saving", "Estimate",
+                               "Algorithm", "Status", "Notes"] if tool.key == "appcompress" else
+                              ["Name", "Location", "Size", "Details"], flat=False)
         self.tree.setColumnWidth(C_NAME, 280)
         self.tree.setColumnWidth(C_WHERE, 240)
         self.tree.setColumnWidth(C_SIZE, 120 if tool.key == "appcompress" else 96)
@@ -354,7 +334,7 @@ class ToolSection(QWidget):
                                       "Nothing listed yet. Press Scan to look for things to clean up.")
         results.lay.addWidget(self.tree, 1)
         self.hover = HoverPreviewer(self.tree, self._hover_info, self)
-        self.hover.enabled = self.qs.value("hover_preview", True, bool)
+        self.hover.enabled = stored(self.qs, "hover_preview", True)
 
         bar = QHBoxLayout()
         bar.setContentsMargins(Space.M, Space.S, Space.M, Space.M)
@@ -723,7 +703,7 @@ class ToolSection(QWidget):
             return
         paths = [it.data(C_NAME, ROLE_ITEM).path for it in items if not it.data(C_NAME, ROLE_ITEM).extra.get("docker")]
         checkable = [it for it in items if it.flags() & Qt.ItemFlag.ItemIsUserCheckable]
-        extra: list = []
+        extra: list[Any] = []
         if checkable and not self.busy():
             def check(state):
                 for it in checkable:
@@ -897,7 +877,7 @@ class ToolSection(QWidget):
         if action_id == actions.TAKEOUT:
             from PySide6.QtWidgets import QFileDialog
 
-            start = str(self.qs.value("cleanup/takeout/output", str(Path.home() / "Pictures"), str))
+            start = stored(self.qs, "cleanup/takeout/output", str(Path.home() / "Pictures"))
             out = QFileDialog.getExistingDirectory(self, "Merge the photos into", start)
             if not out:
                 return
@@ -911,16 +891,7 @@ class ToolSection(QWidget):
             for c in items:
                 c.extra.update(takeout_out=out, albums=self.takeout_albums.currentData(),
                                edited=self.takeout_edited.currentData())
-            root = Path(out)
-            self.worker = _Apply(items, action_id, self.tool.key, root, self)
-            self.worker.step.connect(self._applied_one)
-            self.worker.line.connect(lambda line: self.status.setText(line[-100:]) if line.strip() else None)
-            self.worker.done.connect(self._applied)
-            self.worker.failed.connect(self._stopped)
-            self.worker.finished.connect(self._finished)
-            self._set_busy(True, "Merging…")
-            self.bar.setRange(0, 0)
-            self.worker.start()
+            self._start_apply(items, action_id, Path(out), "Merging…", 0)    # (0: no count, a moving bar)
             return
         if action_id == actions.RENAME:
             q = (f"Rename {plural(n, 'file')} to match what {'they are' if n != 1 else 'it is'}?",
@@ -1005,15 +976,17 @@ class ToolSection(QWidget):
                  "Move to " + BIN_NAME)
         if q is not None and not ask(self, *q):
             return
-        root = self.folders[0] if self.folders else Path.home()
+        self._start_apply(items, action_id, self.folders[0] if self.folders else Path.home(), "Working…", n)
+
+    def _start_apply(self, items, action_id: str, root: Path, busy_text: str, steps: int) -> None:
         self.worker = _Apply(items, action_id, self.tool.key, root, self)
         self.worker.step.connect(self._applied_one)
         self.worker.line.connect(lambda line: self.status.setText(line[-100:]) if line.strip() else None)
         self.worker.done.connect(self._applied)
         self.worker.failed.connect(self._stopped)
         self.worker.finished.connect(self._finished)
-        self._set_busy(True, "Working…")
-        self.bar.setRange(0, n)
+        self._set_busy(True, busy_text)
+        self.bar.setRange(0, steps)
         self.worker.start()
 
     def _applied_one(self, outcome, done: int, _total: int) -> None:

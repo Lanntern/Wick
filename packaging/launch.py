@@ -18,7 +18,7 @@ def _run() -> int:
             from wick.journal import data_dir
 
             (data_dir() / "last-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110 - crashing already: the exit code says it failed
             pass
         return 1
 
@@ -49,7 +49,7 @@ if __name__ == "__main__":
         from wick import procpool
 
         procpool.shutdown()   # helper processes: os._exit below skips the atexit hook that would stop them
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110 - exiting: the helpers end with the job object anyway
         pass
     # Exit immediately: native libraries' worker threads can deadlock while they are
     # unloaded on Windows. All files and the history journal
@@ -57,7 +57,7 @@ if __name__ == "__main__":
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110 - a closed console: nothing left to say there
             pass
     if os.name == "nt":
         # Even os._exit runs DLL detach routines on Windows; one of the native

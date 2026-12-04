@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from . import tools
+from . import powershell, tools
 
 # Extension -> the Microsoft Office app that opens it.
 OFFICE_EXTS = {
@@ -98,9 +97,7 @@ def to_pdf(src: Path, dest: Path, timeout: float = 600) -> str:
     app = OFFICE_EXTS.get(src.suffix.lower(), "word")
     if _ms_office(app):
         env = {**os.environ, "CMP_SRC": str(src.resolve()), "CMP_OUT": str(dest.resolve())}
-        proc = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _SCRIPTS[app]], env=env,
-                              capture_output=True, text=True, timeout=timeout,
-                              stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        proc = powershell.run(_SCRIPTS[app], timeout=timeout, env=env)
         if proc.returncode != 0 or not dest.exists():
             raise RuntimeError(f"{converter_for(src.suffix)} couldn't make the PDF: "
                                f"{(proc.stderr or proc.stdout).strip().splitlines()[-1:] or ['no details']}")

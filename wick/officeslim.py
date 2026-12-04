@@ -254,7 +254,7 @@ def crop_pictures(pkg: Package, lossy_ok: bool) -> int:
     return done
 
 
-def _picture_fills(pkg: Package, by_part: dict[str, dict]) -> list[tuple[str, int, str, str]]:
+def _picture_fills(pkg: Package, by_part: dict[str, dict[str | None, str]]) -> list[tuple[str, int, str, str]]:
     """Every picture fill in the document's parts: (part, where it starts, its XML, the picture it shows)."""
     out = []
     for part in pkg.names:
@@ -382,7 +382,7 @@ def epub_fonts(pkg: Package) -> int:
                 raise Protected("Copy-protected e-book")
             scrambled[unquote(uri.group(1))] = method.group(1)
     ident = _epub_identifier(pkg)
-    keys = {IDPF: hashlib.sha1(re.sub(r"[\x20\x09\x0d\x0a]", "", ident).encode()).digest()}
+    keys = {IDPF: hashlib.sha1(re.sub(r"[\x20\x09\x0d\x0a]", "", ident).encode(), usedforsecurity=False).digest()}
     try:
         keys[ADOBE] = uuid.UUID(ident.split(":")[-1]).bytes
     except ValueError:

@@ -13,6 +13,10 @@ updates:
       python-libraries:
         patterns: ["*"]
     open-pull-requests-limit: 5
+  - package-ecosystem: cargo          # the native file table reader (native/mft): PyO3
+    directory: "/native/mft"
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

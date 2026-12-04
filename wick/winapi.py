@@ -5,9 +5,11 @@ handle passed to ctypes as a plain int overflows its default C int on 64-bit Win
 from __future__ import annotations
 
 import ctypes
+import sys
 import threading
 import time
 from ctypes import wintypes  # (importable everywhere; the calls themselves are Windows-only)
+from typing import cast
 
 WAIT_TIMEOUT = 0x102
 ERROR_CANCELLED = 1223          # the person said no to Windows' permission prompt
@@ -22,7 +24,9 @@ class _ShellExecuteInfo(ctypes.Structure):
 
 
 def _kernel32():
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    if sys.platform != "win32":
+        raise OSError("Windows only")
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     k32.WaitForSingleObject.restype = wintypes.DWORD
     k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
@@ -41,7 +45,9 @@ def run_and_wait(program: str, params: str = "", *, admin: bool = False, hidden:
     wait for it. Returns its exit code, or None if it was stopped first (``cancel`` set, or ``timeout`` seconds
     passed; with ``kill_on_cancel`` it is ended, otherwise left to finish by itself).
     Raises OSError if it couldn't start (``winerror`` ERROR_CANCELLED: the person said no)."""
-    shell = ctypes.WinDLL("shell32", use_last_error=True)  # type: ignore[attr-defined]
+    if sys.platform != "win32":
+        raise OSError("Windows only")
+    shell = ctypes.WinDLL("shell32", use_last_error=True)
     shell.ShellExecuteExW.argtypes = [ctypes.POINTER(_ShellExecuteInfo)]
     shell.ShellExecuteExW.restype = wintypes.BOOL
     k32 = _kernel32()
@@ -50,7 +56,7 @@ def run_and_wait(program: str, params: str = "", *, admin: bool = False, hidden:
                              lpVerb="runas" if admin else "open", lpFile=program, lpParameters=params or None,
                              nShow=0 if hidden else 1)
     if not shell.ShellExecuteExW(ctypes.byref(info)):
-        err = ctypes.get_last_error()  # type: ignore[attr-defined]
+        err = ctypes.get_last_error()
         raise OSError(err, f"{program} didn't start" + (" (permission was refused)" if err == ERROR_CANCELLED
                                                          else ""))
     if not info.hProcess:            # (handed over to a program that was already running: nothing to wait for)
@@ -95,7 +101,9 @@ PROCESS_MEMORY = 0x100
 
 def job_kernel32():
     """kernel32 with the job-object calls typed."""
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    if sys.platform != "win32":
+        raise OSError("Windows only")
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateJobObjectW.restype = wintypes.HANDLE
     k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
     k32.GetCurrentProcess.restype = wintypes.HANDLE
@@ -110,10 +118,12 @@ def job_kernel32():
 def job_object(flags: int, memory_limit: int = 0, active_processes: int = 0) -> int:
     """A new job object with these limit flags (plus a per-process memory limit in bytes, and a cap on how many
     processes it may hold, when given). Raises OSError if Windows refuses."""
+    if sys.platform != "win32":
+        raise OSError("Windows only")
     k32 = job_kernel32()
     job = k32.CreateJobObjectW(None, None)
     if not job:
-        raise OSError(ctypes.get_last_error(), "CreateJobObject failed")  # type: ignore[attr-defined]
+        raise OSError(ctypes.get_last_error(), "CreateJobObject failed")
     info = _ExtendedLimits()
     info.BasicLimitInformation.LimitFlags = flags
     if active_processes:
@@ -123,8 +133,8 @@ def job_object(flags: int, memory_limit: int = 0, active_processes: int = 0) -> 
         info.BasicLimitInformation.LimitFlags |= PROCESS_MEMORY
         info.ProcessMemoryLimit = memory_limit
     if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):   # extended limits
-        raise OSError(ctypes.get_last_error(), "SetInformationJobObject (limits) failed")  # type: ignore[attr-defined]
-    return job
+        raise OSError(ctypes.get_last_error(), "SetInformationJobObject (limits) failed")
+    return cast(int, job)
 
 
 __all__ = ["run_and_wait", "job_object", "job_kernel32", "ERROR_CANCELLED", "KILL_ON_JOB_CLOSE", "BREAKAWAY_OK",

@@ -18,12 +18,11 @@ import os
 import re
 import threading
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from .. import index, tools
+from .. import tools
 from ..formats import AUDIO_EXTS, plural
 from ..probe import probe_audio
 from .extensions import TYPE_NAMES
@@ -31,8 +30,7 @@ from .extensions import TYPE_NAMES
 if TYPE_CHECKING:
     import numpy as np
 
-from .common import Candidate, Groups, ProgressFn, ScanResult, cancelled, walk_files
-from .similar import Ticker
+from .common import Candidate, Groups, ProgressFn, ScanResult, cancelled, read_each, walk_files
 
 RATE = 5512
 SECONDS = 120
@@ -54,7 +52,7 @@ def decode(path: Path, seconds: int = SECONDS) -> np.ndarray | None:
     if not ffmpeg:
         return None
     try:
-        p = tools.run([ffmpeg, "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a:0", "-t", str(seconds),
+        p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(path), "-map", "0:a:0", "-t", str(seconds),
                        "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"], timeout=120, check=False, text=False)
     except Exception:  # noqa: BLE001 - timeouts, missing ffmpeg
         from wick.log import ignored
@@ -154,7 +152,7 @@ def _norm(s: str) -> str:
     return re.sub(r"[^\w]+", " ", s).strip()
 
 
-def describe(path: Path) -> dict | None:
+def describe(path: Path) -> dict[str, Any] | None:
 
     info = probe_audio(path)
     if info is None or info.duration <= 0:
@@ -166,7 +164,7 @@ def describe(path: Path) -> dict | None:
             "album": t.get("album", ""), "tags": len(t)}
 
 
-def quality_label(d: dict, path: Path) -> str:
+def quality_label(d: dict[str, Any], path: Path) -> str:
 
     ext = path.suffix.lower()
     fmt = TYPE_NAMES.get(ext, ext.lstrip(".").upper())
@@ -177,7 +175,7 @@ def quality_label(d: dict, path: Path) -> str:
     return f"{fmt}, {round(d['bit_rate'] / 1000)} kbps" if d.get("bit_rate") else fmt
 
 
-def _rank(d: dict, size: int) -> tuple:
+def _rank(d: dict[str, Any], size: int) -> tuple[Any, ...]:
     """Which copy is best: lossless, then higher bitrate, then better tagged, then larger."""
     lossless = d["codec"] in LOSSLESS or d["codec"].startswith("pcm_")
     return (lossless, d.get("rate", 0) * d.get("bits", 0) if lossless else d.get("bit_rate", 0),
@@ -232,55 +230,45 @@ def _music_files(roots: list[Path], min_size: int, exclude: list[Path] | None, p
 
 
 def _listen(files: list[tuple[Path, os.stat_result]], by: str, progress: ProgressFn | None,
-            cancel: threading.Event | None) -> tuple[dict[int, dict], dict]:
+            cancel: threading.Event | None) -> tuple[dict[int, dict[str, Any]], dict[int, Any]]:
     """Each song's tags and length (and, by sound, its fingerprint): from the index when the file hasn't changed,
     else read now (several at a time) and remembered."""
     import numpy as np
 
-    infos: dict[int, dict] = {}
-    prints: dict[int, tuple] = {}
-    todo = []
-    for i, (p, st) in enumerate(files):
-        cached = index.lookup_value("music", p, st.st_size, st.st_mtime)
-        if cached and cached.get("v") == _VERSION and cached.get("info"):
-            infos[i] = cached["info"]
-            if cached.get("codes"):
-                prints[i] = (np.frombuffer(bytes.fromhex(cached["codes"]), dtype="<u4"),
-                             np.frombuffer(bytes.fromhex(cached["env"]), dtype="<f4"))
-            if by != "sound" or i in prints:
-                continue
-        elif cached is not None and cached.get("v") == _VERSION and not cached.get("info"):
-            continue                                   # (unreadable last time, unchanged since)
-        todo.append(i)
+    def read(p: Path) -> tuple[dict[str, Any] | None, Any] | None:
+        info = describe(p)
+        if info is None:
+            return None
+        samples = decode(p) if by == "sound" else None
+        return info, fingerprint(samples) if samples is not None else None
 
-    ticker = Ticker(progress)
-    done: list[int] = []
+    def fresh(kept: dict[str, Any]) -> bool:
+        # (unreadable last time and unchanged since; or read, with a fingerprint if one is needed now)
+        return kept.get("v") == _VERSION and (not kept.get("info") or by != "sound" or bool(kept.get("codes")))
 
-    def work(i: int) -> None:
-        if cancelled(cancel):
-            return
-        p = files[i][0]
-        if i not in infos:
-            d = describe(p)
-            if d is not None:
-                infos[i] = d
-        if by == "sound" and i in infos:
-            samples = decode(p)
-            if samples is not None:
-                prints[i] = fingerprint(samples)
-        done.append(i)
-        ticker.step("Listening" if by == "sound" else "Reading tags", len(todo))
+    def store(song: tuple[dict[str, Any] | None, Any] | None) -> dict[str, Any]:
+        info, fp = song or (None, None)
+        return {"v": _VERSION, "info": info, "codes": fp[0].tobytes().hex() if fp is not None else "",
+                "env": fp[1].tobytes().hex() if fp is not None else ""}
 
-    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as pool:
-        list(pool.map(work, todo))
-    index.store_values("music", [(files[i][0], files[i][1].st_size, files[i][1].st_mtime, {
-        "v": _VERSION, "info": infos.get(i),
-        "codes": prints[i][0].tobytes().hex() if i in prints else "",
-        "env": prints[i][1].tobytes().hex() if i in prints else ""}) for i in done])
+    def load(kept: dict[str, Any]) -> tuple[dict[str, Any] | None, Any] | None:
+        if not kept.get("info"):
+            return None
+        fp = None
+        if kept.get("codes"):
+            fp = (np.frombuffer(bytes.fromhex(kept["codes"]), dtype="<u4"),
+                  np.frombuffer(bytes.fromhex(kept["env"]), dtype="<f4"))
+        return kept["info"], fp
+
+    songs = read_each(files, "music", read, what="Listening" if by == "sound" else "Reading tags",
+                      workers=min(8, os.cpu_count() or 2), progress=progress, cancel=cancel, fresh=fresh,
+                      store=store, load=load)
+    infos = {i: info for i, (info, _) in songs.items() if info is not None}
+    prints = {i: fp for i, (_, fp) in songs.items() if fp is not None}
     return infos, prints
 
 
-def _join_by_sound(groups: Groups, ids: list[int], infos: dict[int, dict], prints: dict,
+def _join_by_sound(groups: Groups, ids: list[int], infos: dict[int, dict[str, Any]], prints: dict[int, Any],
                    cancel: threading.Event | None) -> bool:
     """Songs of about the same length that sound the same. False if stopped."""
     import numpy as np
@@ -303,7 +291,7 @@ def _join_by_sound(groups: Groups, ids: list[int], infos: dict[int, dict], print
     return True
 
 
-def _join_by_tags(groups: Groups, ids: list[int], infos: dict[int, dict]) -> None:
+def _join_by_tags(groups: Groups, ids: list[int], infos: dict[int, dict[str, Any]]) -> None:
     """Songs of about the same length with the same title and artist."""
     by_tag: dict[tuple[str, str], list[int]] = defaultdict(list)
     for i in ids:
@@ -316,7 +304,7 @@ def _join_by_tags(groups: Groups, ids: list[int], infos: dict[int, dict]) -> Non
                 groups.join(x, y)
 
 
-def _copies(files: list[tuple[Path, os.stat_result]], infos: dict[int, dict], members: list[int], group: str,
+def _copies(files: list[tuple[Path, os.stat_result]], infos: dict[int, dict[str, Any]], members: list[int], group: str,
             by: str) -> list[Candidate]:
     """One song's extra copies: everything but the best one."""
     best = max(members, key=lambda i: _rank(infos[i], files[i][1].st_size))

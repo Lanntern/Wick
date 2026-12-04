@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from ..formats import AUDIO_EXTS, DOCUMENT_EXTS, EXT_KIND, VIDEO_EXTS, wrong_extension
 from .common import Candidate, ScanResult, publish, walk_files
@@ -30,7 +31,7 @@ def corrected(path: Path, ext: str) -> Path:
     return target
 
 
-def find_wrong_extensions(roots: list[Path], progress: Callable | None = None,
+def find_wrong_extensions(roots: list[Path], progress: Callable[..., Any] | None = None,
                           cancel: threading.Event | None = None) -> ScanResult:
     stopped = lambda: cancel is not None and cancel.is_set()  # noqa: E731
     # Check bounded batches as folders are discovered, rather than waiting for the entire drive listing.

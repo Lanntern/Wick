@@ -15,6 +15,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Any
 
 from .protected import dataless
 
@@ -80,7 +81,7 @@ def items_for(root: Path, found: list[str]) -> list[tuple[str, bool, int, float,
     return out
 
 
-def listing_for(root: Path, extensions: Iterable[str], progress: Callable | None = None):
+def listing_for(root: Path, extensions: Iterable[str], progress: Callable[..., Any] | None = None):
     """The scanner's listing of ``root`` from Spotlight, or None to read the disk instead."""
     if not available(root):
         return None

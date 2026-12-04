@@ -6,6 +6,9 @@ import re
 import tempfile
 import urllib.request
 from pathlib import Path
+from typing import Any
+
+from .. import tools
 
 URL = "https://raw.githubusercontent.com/IridiumIO/CompactGUI/database/database.json"
 PAGE = "https://github.com/IridiumIO/CompactGUI/wiki/Community-Compression-Results"
@@ -19,7 +22,7 @@ def cache_path() -> Path:
     return data_dir() / "game-estimates.json"
 
 
-def parse(data) -> dict:
+def parse(data) -> dict[int, dict[str, Any]]:
     if not isinstance(data, list):
         raise ValueError("Community results must be a list")
     out = {}
@@ -47,7 +50,7 @@ def parse(data) -> dict:
     return out
 
 
-def load() -> dict:
+def load() -> dict[int, dict[str, Any]]:
     path = cache_path()
     if not path.exists():
         return {}
@@ -62,18 +65,18 @@ def load() -> dict:
         return {}
 
 
-def download() -> dict:
+def download() -> dict[int, dict[str, Any]]:
     if os.environ.get("WICK_NO_NETWORK"):
         raise RuntimeError("Network access is disabled")
-    request = urllib.request.Request(URL, headers={"User-Agent": "Wick game estimates"})
-    with urllib.request.urlopen(request, timeout=15) as response:
+    request = urllib.request.Request(tools.https_url(URL), headers={"User-Agent": "Wick game estimates"})  # noqa: S310 - https only (https_url)
+    with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310 - https only
         content = response.read(LIMIT + 1)
     if len(content) > LIMIT:
         raise ValueError("Community results exceed the download limit")
     return save(content)
 
 
-def save(content: bytes) -> dict:
+def save(content: bytes) -> dict[int, dict[str, Any]]:
     if len(content) > LIMIT:
         raise ValueError("Community results exceed the download limit")
     parsed = parse(json.loads(content.decode("utf-8-sig")))

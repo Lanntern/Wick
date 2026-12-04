@@ -446,7 +446,6 @@ def test_tasks_can_be_stopped_from_the_tasks_panel(win):
 
 def test_background_errors_are_shown_and_quitting_never_destroys_a_running_task(win, monkeypatch):
     import threading
-    import time
 
     from PySide6.QtCore import QObject, QThread
 
@@ -454,10 +453,10 @@ def test_background_errors_are_shown_and_quitting_never_destroys_a_running_task(
 
     shown = []
     monkeypatch.setattr("wick.gui.dialogs.warn", lambda _p, title, info="": shown.append((title, info)))
-    if resilience._bridge is None:
-        resilience._bridge = resilience._Bridge()
-        resilience._bridge.error.connect(resilience._show_background_error)
-    resilience._bridge.error.emit("ValueError", "bad file")
+    if resilience._state.bridge is None:
+        resilience._state.bridge = resilience._Bridge()
+        resilience._state.bridge.error.connect(resilience._show_background_error)
+    resilience._state.bridge.error.emit("ValueError", "bad file")
     assert _wait(lambda: shown, 5) and shown[0][0] == "A background task stopped with an error"
 
     holder = QObject()
@@ -470,9 +469,11 @@ def test_background_errors_are_shown_and_quitting_never_destroys_a_running_task(
         def run(self):
             self.cancel.wait(20)
 
-    class Stubborn(QThread):
+    release = threading.Event()
+
+    class Stubborn(QThread):                                          # ignores being asked to stop
         def run(self):
-            time.sleep(1.5)
+            release.wait(20)
 
     polite, stubborn = Polite(holder), Stubborn(holder)
     polite.start()
@@ -481,6 +482,7 @@ def test_background_errors_are_shown_and_quitting_never_destroys_a_running_task(
     assert not polite.isRunning() and polite.cancel.is_set()          # asked, and stopped in time
     assert left == [stubborn] and stubborn.parent() is None           # kept alive, not destroyed with its owner
     del holder
+    release.set()
     stubborn.wait(5000)
     resilience._stuck.remove(stubborn)
 
@@ -490,8 +492,9 @@ def test_dialogs_share_one_frame_and_button_row(win):
     Cancel (Esc), in Windows' order; extra actions on the left."""
     from PySide6.QtWidgets import QDialog, QPushButton
 
+    from wick.gui.dialogs import dialog_buttons, dialog_layout, primary_button
     from wick.gui.style import Space
-    from wick.gui.widgets import button, dialog_buttons, dialog_layout, primary_button
+    from wick.gui.widgets import button
 
     d = QDialog(win)
     lay = dialog_layout(d, "Folders to Scan", "These folders are included.")

@@ -7,13 +7,13 @@ import html
 import os
 from collections import Counter
 from pathlib import Path
+from typing import Any, cast
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
-    QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -32,6 +32,7 @@ from ..formats import AUDIO, DOCUMENT, KIND_LABEL, VIDEO, human, plural, type_la
 from ..mediainfo import describe
 from ..plan import plan_entry
 from ..settings import Settings
+from .controls import DropZone, StatusDelegate
 from .dialogs import ask, inform, warn
 from .file_model import (
     C_CHECK,
@@ -59,10 +60,8 @@ from .thumbs import HoverPreviewer
 from .widgets import (
     CARD_INSET,
     Card,
-    DropZone,
     Page,
     StatTile,
-    StatusDelegate,
     available_width,
     button,
     clear_layout,
@@ -416,31 +415,19 @@ class CompressTab(QWidget):
                 self.start_scan()
 
     def browse_folder(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Add a folder", self._last_dir())
-        if d:
-            self._remember_dir(d)
-            self.add_paths([d])
+        from .folders import pick_folder
 
-    def _last_dir(self) -> str:
-        from .folders import last_browse_dir
-
-        return last_browse_dir(self.win.qsettings if hasattr(self, "win") else None)
-
-    def _remember_dir(self, picked: str) -> None:
-        from .folders import remember_browse_dir
-
-        remember_browse_dir(self.win.qsettings if hasattr(self, "win") else None, picked)
+        if folder := pick_folder(self):
+            self.add_paths([folder])
 
     def browse_files(self) -> None:
+        from .folders import pick_files
+
         exts = (
             "*.jpg *.jpeg *.jfif *.png *.apng *.gif *.webp *.tif *.tiff *.bmp *.heic *.heif *.avif "
             "*.mp4 *.m4v *.mov *.mkv *.webm *.avi *.wmv *.flv *.mpg *.mpeg *.ts *.m2ts *.mts *.3gp"
         )
-        files, _ = QFileDialog.getOpenFileNames(
-            self, "Add files", self._last_dir(), f"Images and videos ({exts});;All files (*)"
-        )
-        if files:
-            self._remember_dir(files[0])
+        if files := pick_files(self, f"Images and videos ({exts});;All files (*)"):
             self.add_paths(files)
 
     def type_path(self) -> None:
@@ -612,7 +599,7 @@ class CompressTab(QWidget):
         started = self.win.history.undo_run(run_id)
         if started:
             self.clear()  # (the list described results that are being removed)
-        return started
+        return cast(bool, started)
 
     def _update_off_banner(self) -> None:
         """Files skipped because their kind's compression is off: say so, with a button that turns it on."""
@@ -668,7 +655,7 @@ class CompressTab(QWidget):
             self.page.subtitle.setText(f"Scanning {names}…")
         else:
             convertible = sum(1 for r in self.model.rows if r.plan.convert)
-            extra: list = []
+            extra: list[Any] = []
             if self.skipped_dirs:
                 extra.append(f"{plural(len(self.skipped_dirs), 'program/game folder')} skipped")
             libraries = getattr(self, "skipped_libraries", [])
@@ -1012,7 +999,7 @@ class CompressTab(QWidget):
             self.table.selectRow(idx.row())
         rows = [self._row_at(i) for i in sel.selectedRows()] or [self._row_at(idx)]
         r = self._row_at(idx)
-        extra: list = []
+        extra: list[Any] = []
         if len(rows) == 1 and r.entry.kind == AUDIO:
             extra.append(("Play\tSpace", lambda: self.preview_row(idx)))
         elif len(rows) == 1 and not (r.result and r.result.status == DONE):

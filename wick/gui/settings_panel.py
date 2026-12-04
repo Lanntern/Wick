@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from typing import Any
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -26,11 +27,12 @@ from .. import presets
 from ..compat import jxl_note
 from ..fileops import BIN_NAME  # noqa: F401  (others import it from here too)
 from ..settings import Settings
-from ..video import GPU_ENCODERS
+from ..video_encoders import GPU_ENCODERS
+from .controls import SizeInput
 from .dialogs import ask, inform
 from .language_dialog import LanguageDialog
 from .style import Size, Space, Type, text_scale
-from .widgets import Section, SizeInput, button, text
+from .widgets import Section, button, text
 
 METADATA_CHOICES = [("Keep all", "keep"), ("Remove location", "strip_gps"),
                     ("Remove location & personal info", "strip_private"),
@@ -888,7 +890,7 @@ class SettingsPanel(QWidget):
             self.refresh_presets()
             self.presets_changed.emit()
 
-    def show_encoders(self, enc: dict) -> None:
+    def show_encoders(self, enc: dict[str, Any]) -> None:
 
         def maker(encoder: str) -> str:
             return {"nvenc": "NVIDIA", "qsv": "Intel", "amf": "AMD", "videotoolbox": "Apple"}[encoder.rsplit("_", 1)[1]]

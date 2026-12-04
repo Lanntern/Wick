@@ -5,17 +5,13 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
-    QFileDialog,
-    QFrame,
     QStackedWidget,
-    QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -26,14 +22,17 @@ from ..formats import KIND_LABEL, human, plural
 from ..plan import Plan
 from ..scanner import FileEntry
 from ..settings import Settings
+from .controls import PROGRESS_ROLE, STATUS_ROLE, DropZone, StatusDelegate
 from .dialogs import ask
 from .filelist import (
     ListPlaceholder,
+    MenuEntry,
     SortItem,
     add_header_checkbox,
     click_to_check,
     created_time,
     file_menu,
+    file_tree,
     filling,
     format_date,
     keyboard_list,
@@ -44,10 +43,11 @@ from .filelist import (
     top_items,
 )
 from .jobstatus import JobStatus, PauseControl
+from .prefs import stored
 from .settings_panel import BIN_NAME
-from .style import Size, Space, Type, tokens
+from .style import Space, Type, tokens
 from .thumbs import HoverPreviewer
-from .widgets import PROGRESS_ROLE, STATUS_ROLE, Card, DropZone, FlowLayout, Page, StatusDelegate, button, hbox, set_compact, text
+from .widgets import Card, FlowLayout, Page, button, hbox, set_compact, text
 from .workers import JobThread, ScanThread
 
 if TYPE_CHECKING:
@@ -129,17 +129,8 @@ class FileJobPage(Page):
         self.summary.setTextFormat(Qt.TextFormat.RichText)
         self.summary.setContentsMargins(Space.L, Space.M, Space.L, Space.S)
         card.lay.addWidget(self.summary)
-        self.tree = QTreeWidget()
-        self.tree.setAccessibleName(f"{title} files")
-        self.tree.setHeaderLabels(self.COLUMNS)
-        self.tree.setRootIsDecorated(False)
-        self.tree.setFrameShape(QFrame.Shape.NoFrame)
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setUniformRowHeights(True)
-        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setStyleSheet(f"QTreeView::item {{ height: {Size.ROW}px; }}")
+        self.tree = file_tree(f"{title} files", self.COLUMNS)
         self.tree.setItemDelegateForColumn(self.STATUS_COL, StatusDelegate(self.tree))
-        self.tree.header().setStretchLastSection(True)
         self.tree.setColumnWidth(0, 260)
         for i in range(1, len(self.COLUMNS) - 1):
             self.tree.setColumnWidth(i, 150)
@@ -162,7 +153,7 @@ class FileJobPage(Page):
         self.stack.addWidget(results)
         self.body.addWidget(self.stack, 1)
         self.hover = HoverPreviewer(self.tree, self._hover_info, self)
-        self.hover.enabled = window.qsettings.value("hover_preview", True, bool)
+        self.hover.enabled = stored(window.qsettings, "hover_preview", True)
         self._update()
 
     def shortcuts(self) -> list[tuple[str, Callable[[], object]]]:
@@ -213,27 +204,17 @@ class FileJobPage(Page):
                 self.paths.append(Path(p))
         self.scan()
 
-    def _last_dir(self) -> str:
-        from .folders import last_browse_dir
-
-        return last_browse_dir(self.win.qsettings if hasattr(self, "win") else None)
-
-    def _remember_dir(self, picked: str) -> None:
-        from .folders import remember_browse_dir
-
-        remember_browse_dir(self.win.qsettings if hasattr(self, "win") else None, picked)
-
     def browse_files(self) -> None:
-        files, _ = QFileDialog.getOpenFileNames(self, "Add files", self._last_dir())
-        if files:
-            self._remember_dir(files[0])
+        from .folders import pick_files
+
+        if files := pick_files(self):
             self.add_paths(files)
 
     def browse_folder(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Add a folder", self._last_dir())
-        if d:
-            self._remember_dir(d)
-            self.add_paths([d])
+        from .folders import pick_folder
+
+        if folder := pick_folder(self):
+            self.add_paths([folder])
 
     def clear(self) -> None:
         if self.busy():
@@ -320,7 +301,7 @@ class FileJobPage(Page):
         paths = [it.data(0, ROLE_ROW)[0].path for it in items]
         outputs = [Path(o) for it in items if (o := it.data(0, ROLE_OUT))]
         checkable = [it for it in items if it.flags() & Qt.ItemFlag.ItemIsUserCheckable]
-        extra: list = []
+        extra: list[Any] = []
         if outputs:
             from .file_model import open_in_file_manager_many
 
@@ -355,7 +336,7 @@ class FileJobPage(Page):
             self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(it))
         self._update()
 
-    def menu_entries(self, _entries: list[FileEntry]) -> list:
+    def menu_entries(self, _entries: list[FileEntry]) -> list[MenuEntry]:
         """The page's own context menu entries for these rows."""
         return []
 

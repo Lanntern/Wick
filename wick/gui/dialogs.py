@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QLabel, QMessageBox, QWidget
+from typing import Any
+
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from .. import APP_NAME
 from ..log import diagnostics
-from .style import Size, Space
+from .style import Size, Space, Type
+from .widgets import button, text
 
 DIALOG_TEXT_WIDTH = Space.XXL * 12   # 384 px: comfortable line length
 
@@ -84,3 +87,51 @@ def report_problem(parent: QWidget | None) -> None:
     inform(parent, "The bug report form is opening in your browser",
            "The diagnostics are copied. Paste them into the form's Diagnostics box, but check them first, as they "
            "can include file names.")
+
+# ---------------------------------------------------------------- dialogs
+
+
+def dialog_layout(dialog: QWidget, heading: str, intro: str = "") -> QVBoxLayout:
+    """Every dialog's frame: the standard margins and spacing, a heading, and an optional line saying what the
+    dialog is for. Returns the layout to add the dialog's content to."""
+    lay = QVBoxLayout(dialog)
+    lay.setContentsMargins(Space.XL, Space.XL, Space.XL, Space.XL)
+    lay.setSpacing(Space.L)
+    lay.addWidget(text(heading, Type.TITLE3, bold=True, wrap=True))
+    if intro:
+        lay.addWidget(text(intro, Type.BODY, secondary=True, wrap=True))
+    return lay
+
+
+def primary_button(dialog: QWidget) -> QPushButton:
+    """The main action dialog_buttons put in ``dialog``'s button row."""
+    for b in dialog.findChildren(QPushButton):
+        if b.property("dialogPrimary"):
+            return b
+    raise LookupError("this dialog has no main action")
+
+
+def dialog_buttons(
+    dialog, primary: tuple[str, object] | None = None, cancel: str | None = "Cancel", left: tuple[Any, ...] = ()
+) -> QHBoxLayout:
+    """Every dialog's button row: extra actions on the left; then, on the right, the main action (styled as the
+    primary button, Enter) and Cancel (Esc), in Windows' order. ``primary``: (label, slot); a label naming the
+    action ("Save Folders"), not "OK"."""
+    row = QHBoxLayout()
+    row.setSpacing(Space.S)
+    for w in left:
+        row.addWidget(w)
+    row.addStretch(1)
+    if primary is not None:
+        label, slot = primary
+        go = button(label, "primary")
+        go.setDefault(True)
+        go.clicked.connect(slot)
+        row.addWidget(go)
+        go.setProperty("dialogPrimary", True)        # (found again by primary_button)
+    if cancel:
+        stop = button(cancel)
+        stop.setAutoDefault(False)
+        stop.clicked.connect(dialog.reject)
+        row.addWidget(stop)
+    return row

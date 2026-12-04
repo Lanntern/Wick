@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut
@@ -38,7 +38,7 @@ class SortItem(QTreeWidgetItem):
         b = other.sort_keys.get(col) if isinstance(other, SortItem) else None
         if a is not None and b is not None:
             try:
-                return a < b
+                return cast(bool, a < b)
             except TypeError:
                 pass
         return self.text(col).casefold() < other.text(col).casefold()
@@ -135,7 +135,7 @@ class ColumnFitter(QObject):
             self.fit_soon()
         return False
 
-    def _share(self, want: dict, available: int) -> dict:
+    def _share(self, want: dict[int, int], available: int) -> dict[int, int]:
         """Water-fill: narrow columns keep their size; wide ones share what's left equally."""
         if sum(want.values()) <= available:
             return dict(want)
@@ -182,7 +182,7 @@ class ColumnFitter(QObject):
         finally:
             self._fitting = False
 
-    def _fitted(self, cols: list[int]) -> tuple[dict, bool]:
+    def _fitted(self, cols: list[int]) -> tuple[dict[int, int], bool]:
         """The widths ``cols`` get in the view's width, and whether they still don't fit (at their minimums)."""
         tree, header = self.tree, header_of(self.tree)
         want = {}
@@ -382,7 +382,7 @@ class _KeyboardList(QObject):
     """Keyboard use of a list: the context menu opens for the current row (Menu key, Shift+F10), and tabbing
     into the list highlights a row so it's clear where the focus is."""
 
-    def __init__(self, view, open_menu: Callable):
+    def __init__(self, view, open_menu: Callable[..., Any]):
         super().__init__(view)
         self.view, self.open_menu = view, open_menu
         view.viewport().installEventFilter(self)
@@ -474,7 +474,7 @@ class _ClickToCheck(QObject):
     def __init__(self, view, column: int):
         super().__init__(view)
         self.view, self.column = view, column
-        self._before: tuple | None = None
+        self._before: tuple[Any, ...] | None = None
         self._anchor = None  # the last row clicked without Shift (item, or row number)
         if isinstance(view, QTreeWidget):
             view.itemPressed.connect(self._tree_pressed)
@@ -561,24 +561,64 @@ def click_to_check(view, column: int = 0) -> None:
     view._click_to_check = _ClickToCheck(view, column)
 
 
-def keyboard_list(view, open_menu: Callable) -> None:
+def keyboard_list(view, open_menu: Callable[..., Any]) -> None:
     view._keyboard = _KeyboardList(view, open_menu)
 
 
 # ---------------------------------------------------------------- context menu
 
 
+def file_tree(name: str, columns: list[str], *, flat: bool = True, fixed_rows: bool = True) -> QTreeWidget:
+    """A list as the pages show one: no frame, alternating rows of one height, several rows selectable, the last
+    column stretched, headings on the left. ``flat``: no expand arrows. ``fixed_rows``: every row Size.ROW high."""
+    from PySide6.QtWidgets import QAbstractItemView, QFrame
+
+    from .style import Size
+
+    tree = QTreeWidget()
+    tree.setAccessibleName(name)
+    tree.setHeaderLabels(columns)
+    if flat:
+        tree.setRootIsDecorated(False)
+    tree.setFrameShape(QFrame.Shape.NoFrame)
+    tree.setAlternatingRowColors(True)
+    tree.setUniformRowHeights(True)
+    tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+    if fixed_rows:
+        tree.setStyleSheet(f"QTreeView::item {{ height: {Size.ROW}px; }}")
+    tree.header().setStretchLastSection(True)
+    tree.header().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    return tree
+
+
 def open_file(path: Path) -> None:
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+
+def open_bin() -> None:
+    """The Recycle Bin (Windows) or the Trash, in the file manager."""
+    if sys.platform == "win32":
+        import subprocess
+
+        from ..tools import windows_program
+
+        subprocess.Popen([windows_program("explorer.exe"), "shell:RecycleBinFolder"])
+    elif sys.platform == "darwin":
+        open_file(Path.home() / ".Trash")
+    else:
+        open_file(Path(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")) / "Trash" / "files")
 
 
 def copy_paths(paths: Iterable[Path]) -> None:
     QGuiApplication.clipboard().setText("\n".join(str(p) for p in paths))
 
 
-def file_menu(
-    parent: QWidget, paths: list[Path], extra: Iterable[tuple[str, Callable[[], None] | list] | None] = ()
-) -> QMenu:
+# A context menu entry: (label, action), or (title, [(label, action) or None...]) for a submenu; None: a separator.
+MenuAction = tuple[str, Callable[[], object]]
+MenuEntry = tuple[str, Callable[[], object] | list[MenuAction | None]] | None
+
+
+def file_menu(parent: QWidget, paths: list[Path], extra: Iterable[MenuEntry] = ()) -> QMenu:
     """Open · Show in Explorer · Copy Path, then page-specific actions (None = separator)."""
     from .file_model import open_in_file_manager_many
 

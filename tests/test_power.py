@@ -2,7 +2,6 @@
 
 import os
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -59,7 +58,19 @@ def test_a_paused_job_starts_nothing_new(tmp_path):
         Image.effect_noise((64, 48), 40).convert("RGB").save(tmp_path / f"{i}.png")
     s = Settings(image_format="webp", png_mode="lossy", min_image_kb=0, require_savings=False, output_mode="suffix")
     items = [(e, plan_entry(e, s)) for e in scan([tmp_path], s).entries]
-    pause, started, results = threading.Event(), [], {}
+    class Pause(threading.Event):
+        """Notes when the job has checked it twice (so it has waited at least once)."""
+        def __init__(self):
+            super().__init__()
+            self.checks, self.waited = 0, threading.Event()
+
+        def is_set(self):
+            self.checks += 1
+            if self.checks >= 2:
+                self.waited.set()
+            return super().is_set()
+
+    pause, started, results = Pause(), [], {}
     pause.set()
 
     class Events:
@@ -72,7 +83,7 @@ def test_a_paused_job_starts_nothing_new(tmp_path):
 
     t = threading.Thread(target=lambda: results.update(r=run_job(items, s, tmp_path, Events(), pause=pause)))
     t.start()
-    time.sleep(1.0)
+    assert pause.waited.wait(30)
     assert started == []                     # paused before anything began
     pause.clear()
     t.join(60)

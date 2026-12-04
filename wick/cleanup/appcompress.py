@@ -8,7 +8,6 @@ Undo runs ``compact /u`` (Windows) or decompresses each file (Mac).
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import shutil
 import subprocess
@@ -18,8 +17,10 @@ import threading
 import time as _time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
-from .. import tools, walk
+from .. import powershell, tools, walk
+from ..fileops import temp_name
 from .caches import steam_libraries
 from .common import Candidate, ProgressFn, ScanResult, cancelled
 
@@ -61,7 +62,7 @@ def idle_seconds() -> float:
     info.cbSize = ctypes.sizeof(info)
     if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
         return 0
-    return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
+    return cast(float, ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000)
 
 
 def algorithm(value: str) -> str:
@@ -76,11 +77,11 @@ def exclusions(value) -> set[str]:
     return {"." + str(v).strip().lower().lstrip(".*") for v in values if str(v).strip().lstrip(".*")}
 
 
-def compression_records(include_undone: bool = False) -> dict:
+def compression_records(include_undone: bool = False) -> dict[str, Any]:
     """Oldest measured pre-compression size and latest active settings, from local History."""
     from .. import journal
 
-    records: dict[str, dict] = {}
+    records: dict[str, dict[str, Any]] = {}
     for run in sorted(journal.list_runs(), key=lambda r: r.started):
         for rec in sorted(run.files, key=lambda r: r.trashed_at):
             if rec.mode != "compact":
@@ -132,7 +133,7 @@ def size_on_disk(path: Path) -> int:
             return path.stat().st_size
         except OSError:
             return 0
-    return (high.value << 32) + low
+    return cast(int, (high.value << 32) + low)
 
 
 # A game that streams its files with DirectStorage reads them straight from the drive (and decompresses on
@@ -141,7 +142,7 @@ _DIRECTSTORAGE = {"dstorage.dll", "dstoragecore.dll"}
 
 
 def measure(folder: Path, cancel: threading.Event | None = None, seen: set[str] | None = None,
-            by_extension: dict | None = None) -> tuple[int, int, int]:
+            by_extension: dict[str, Any] | None = None) -> tuple[int, int, int]:
     """(logical bytes, bytes on disk, file count). ``seen`` collects lower-case file names (to look for
     tell-tale files such as DirectStorage's)."""
     from .common import cloud_only
@@ -285,7 +286,7 @@ def default_folders() -> list[Path]:
 
 def find_compressible(folders: list[Path], progress: ProgressFn | None = None,
                       cancel: threading.Event | None = None, algorithm_name: str = DEFAULT_ALGORITHM,
-                      skip_extensions=DEFAULT_SKIP, per_folder: dict | None = None, sample: bool = False) -> ScanResult:
+                      skip_extensions=DEFAULT_SKIP, per_folder: dict[str, Any] | None = None, sample: bool = False) -> ScanResult:
     result = ScanResult("appcompress")
     if not supported():
         result.notes.append("App compression uses NTFS and is only available on Windows.")
@@ -308,7 +309,7 @@ def find_compressible(folders: list[Path], progress: ProgressFn | None = None,
             result.notes.append(f"{folder}: choose individual game/app folders, not an entire drive.")
             continue
         names: set[str] = set()
-        extensions: dict = {}
+        extensions: dict[str, Any] = {}
         logical, disk, count = measure(folder, cancel, names, extensions)
         if cancelled(cancel):
             result.cancelled = True
@@ -321,7 +322,8 @@ def find_compressible(folders: list[Path], progress: ProgressFn | None = None,
         skipped = sorted(exclusions(settings.get("skip_extensions", skip_extensions)))
         skipped_logical = sum(extensions.get(ext, (0, 0))[0] for ext in skipped)
         skipped_disk = sum(extensions.get(ext, (0, 0))[1] for ext in skipped)
-        public = community.get(game_results.steam_id(folder), {})
+        steam_id = game_results.steam_id(folder)
+        public = community.get(steam_id, {}) if steam_id is not None else {}
         public_mode = public.get("modes", {}).get(selected_algorithm)
         ratio = public_mode["ratio"] if public_mode else ALGORITHMS[selected_algorithm][2]
         estimate_source = (f"community estimate ({public_mode['samples']} samples)"
@@ -455,10 +457,6 @@ def _commands(folder, undo, algorithm_name, skip, cancel, changed_since):
         yield base + batch
 
 
-def _ps(value):
-    return "'" + str(value).replace("'", "''") + "'"
-
-
 def run_compact(folder: Path, undo: bool = False, on_line: Callable[[str], None] | None = None,
                 cancel: threading.Event | None = None, elevate: bool = False,
                 algorithm_name: str = DEFAULT_ALGORITHM, skip_extensions=(), changed_since: float = 0) -> int:
@@ -478,7 +476,7 @@ def run_compact(folder: Path, undo: bool = False, on_line: Callable[[str], None]
     _check_windows_folder(folder)
     commands = _commands(folder, undo, selected, exclusions(skip_extensions), cancel, changed_since)
     if elevate:
-        return _compact_as_administrator(folder, undo, selected, commands, on_line, cancel)
+        return _compact_as_administrator(commands, on_line, cancel)
     code = 0
     for command in commands:
         if cancelled(cancel):
@@ -515,52 +513,44 @@ def _check_windows_folder(folder: Path) -> None:
         raise ValueError('App/game compression requires an NTFS volume')
 
 
-def _compact_as_administrator(folder: Path, undo: bool, selected: str, commands, on_line, cancel) -> int:
-    """The same commands, run as administrator (Windows asks once). Only argument data is stored on disk, never
-    executable PowerShell; the fixed command runs bounded batches and checks for Stop between them."""
-    fd, script_name = tempfile.mkstemp(prefix='wick-compact-', suffix='.json')
-    script, marker = Path(script_name), Path(script_name + '.cancel')
+def _compact_as_administrator(commands, on_line, cancel) -> int:
+    """The same commands, run as administrator (Windows asks once): a fixed script runs them in bounded batches
+    and checks for Stop between them. The batches are data it reads (powershell.run_elevated)."""
+    batches = [command[1:] for command in commands]
+    if not batches or cancelled(cancel):
+        return 1223 if cancelled(cancel) else 0
+    marker = temp_name(Path(tempfile.gettempdir()), ".cancel", "-wick-compact")
     finished = threading.Event()
-    watcher = None
+
+    def watch():
+        while not finished.wait(0.2):
+            if cancelled(cancel):
+                marker.touch()
+                return
+
+    watcher = threading.Thread(target=watch, daemon=True, name='compact-cancel')
+    watcher.start()
     try:
-        count = 0
-        with os.fdopen(fd, 'w', encoding='utf-8-sig') as handle:
-            handle.write('{"batches":[')
-            for command in commands:
-                if count:
-                    handle.write(',')
-                json.dump(command[1:], handle)
-                count += 1
-            handle.write(']}')
-        if not count or cancelled(cancel):
-            return 1223 if cancelled(cancel) else 0
-
-        def watch():
-            while not finished.wait(0.2):
-                if cancelled(cancel):
-                    marker.touch()
-                    return
-
-        watcher = threading.Thread(target=watch, daemon=True, name='compact-cancel')
-        watcher.start()
         if on_line:
             on_line('Waiting for Windows administrator compression; Stop takes effect after the current batch')
-        executable = _compact_args(folder, undo, selected)[0]
-        child = (f"$ErrorActionPreference='Stop'; $failed=0; "
-                 f"$data=Get-Content -Raw -LiteralPath {_ps(script)} | ConvertFrom-Json; "
-                 f"foreach($batch in $data.batches) {{ if(Test-Path -LiteralPath {_ps(marker)}) {{exit 1223}}; "
-                 f"$arguments=@($batch); & {_ps(executable)} @arguments; "
-                 "if($LASTEXITCODE -ne 0){$failed=$LASTEXITCODE} }; exit $failed")
-        arguments = subprocess.list2cmdline(['-NoProfile', '-Command', child])
-        command = (f"$p=Start-Process -FilePath powershell.exe -ArgumentList {_ps(arguments)} "
-                   '-Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode')
-        return tools.run(['powershell', '-NoProfile', '-Command', command], check=False).returncode
+        return powershell.run_elevated(_ELEVATED_COMPACT, {"batches": batches, "marker": str(marker)}).returncode
     finally:
         finished.set()
-        if watcher is not None:
-            watcher.join(timeout=1)
-        script.unlink(missing_ok=True)
+        watcher.join(timeout=1)
         marker.unlink(missing_ok=True)
+
+
+# Runs as administrator: Windows' compact.exe on each batch of arguments in $data, stopping when $data.marker
+# appears (Stop pressed).
+_ELEVATED_COMPACT = "\n".join([
+    "$exe = Join-Path $env:SystemRoot 'System32\\compact.exe'",
+    "$failed = 0",
+    "foreach ($batch in @($data.batches)) {",
+    "  if ($data.marker -and (Test-Path -LiteralPath $data.marker)) { exit 1223 }",
+    "  $arguments = @($batch | ForEach-Object { [string]$_ }); & $exe @arguments",
+    "  if ($LASTEXITCODE -ne 0) { $failed = $LASTEXITCODE } }",
+    "exit $failed",
+])
 
 
 # ---------------------------------------------------------------- keeping games compressed after updates
@@ -606,7 +596,7 @@ def uncompressed_snapshot(folder: Path, skip_extensions=(), cancel=None) -> tupl
 
 
 def recompress_updated(min_bytes: int = 200 * 1024 * 1024, progress: Callable[[str], None] | None = None,
-                       cancel: threading.Event | None = None, preferences: dict | None = None
+                       cancel: threading.Event | None = None, preferences: dict[str, Any] | None = None
                        ) -> tuple[list[tuple[Path, int]], list[str]]:
     """Compress again the games this app compressed that an update has since added files to. Skips games
     that are running, use DirectStorage, or need administrator rights (no prompts in the background).

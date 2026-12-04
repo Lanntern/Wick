@@ -15,7 +15,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import winapi
+from . import powershell, winapi
 from .cleanup.common import folder_size
 
 IS_WINDOWS = sys.platform == "win32"
@@ -58,10 +58,7 @@ def _root_files(drive: Path) -> dict[str, int]:
 def _restore_points_size() -> int:
     """Space restore points use on all drives (0 when Windows won't say without administrator rights)."""
     try:
-        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                              "(Get-CimInstance Win32_ShadowStorage -ErrorAction Stop | "
-                              "Measure-Object UsedSpace -Sum).Sum"],
-                             capture_output=True, text=True, timeout=30, creationflags=_NOWINDOW)
+        out = powershell.run("(Get-CimInstance Win32_ShadowStorage | Measure-Object UsedSpace -Sum).Sum", timeout=30)
         return int(out.stdout.strip() or 0) if out.returncode == 0 else 0
     except (OSError, subprocess.SubprocessError, ValueError):
         return 0
@@ -117,7 +114,8 @@ def _snap_old_versions() -> int:
     if not shutil.which("snap"):
         return 0
     try:
-        out = subprocess.run(["snap", "list", "--all"], capture_output=True, text=True, timeout=30).stdout
+        out = subprocess.run(["snap", "list", "--all"],  # noqa: S607 - its place differs by distribution
+                             capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return 0
     total = 0

@@ -5,6 +5,7 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from typing import Any
 
 from PySide6.QtCore import QThread
 
@@ -21,12 +22,12 @@ class MetadataScan(QThread):
         super().__init__(parent)
         self.paths, self.settings = list(paths), settings
         self.cancel = threading.Event()
-        self.batches: queue.Queue = queue.Queue(maxsize=4)
+        self.batches: queue.Queue[Any] = queue.Queue(maxsize=4)
         self.stage = "Looking for photos and videos…"
         self.checked = 0
         self.error = ""
         self.result = None
-        self._pending: list = []
+        self._pending: list[Any] = []
         self._last_send = time.monotonic()
 
     def _flush(self):

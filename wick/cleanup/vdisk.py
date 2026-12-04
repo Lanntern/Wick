@@ -27,7 +27,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ..fileops import remove_quietly, temp_name
+from .. import powershell, tools
 from .common import Candidate, cancelled
 
 IS_WINDOWS = sys.platform == "win32"
@@ -36,9 +36,10 @@ MIN_FILE = 2 * 1024 ** 3          # smaller disks aren't worth a WSL shutdown
 _NOWINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def _wsl(*args: str, timeout: float = 60) -> subprocess.CompletedProcess | None:
+def _wsl(*args: str, timeout: float = 60) -> subprocess.CompletedProcess[bytes] | None:
     try:
-        return subprocess.run(["wsl.exe", *args], capture_output=True, timeout=timeout, creationflags=_NOWINDOW)
+        return subprocess.run([tools.windows_program("wsl.exe"), *args], capture_output=True, timeout=timeout,
+                              creationflags=_NOWINDOW)
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -269,11 +270,19 @@ def _compact_vm(c: Candidate) -> tuple[bool, str]:
     return True, "Compacted"
 
 
-def diskpart_script(paths: list[Path]) -> str:
-    lines = []
-    for p in paths:
-        lines += [f'select vdisk file="{p}"', "attach vdisk readonly", "compact vdisk", "detach vdisk"]
-    return "\n".join(lines) + "\nexit\n"
+def diskpart_script() -> str:
+    """The PowerShell that compacts the disks in ``$data.disks`` with diskpart, run with administrator rights.
+    It's fixed code, and each path is checked again: an existing .vhd or .vhdx file, with no quote in its name.
+    The commands go to diskpart on its standard input (no script file to swap)."""
+    return "\n".join([
+        "$commands = foreach ($d in @($data.disks)) {",
+        "  if ($d -is [string] -and $d -match '\\.vhdx?$' -and -not $d.Contains('\"') -and "
+        "(Test-Path -LiteralPath $d -PathType Leaf)) {",
+        "    'select vdisk file=\"' + $d + '\"'; 'attach vdisk readonly'; 'compact vdisk'; 'detach vdisk' } }",
+        "if (-not $commands) { exit 2 }",
+        "($commands + 'exit') | diskpart.exe | Out-Null",
+        "exit $LASTEXITCODE",
+    ])
 
 
 def compact(items: list[Candidate], on_line: Callable[[str], None] | None = None,
@@ -319,22 +328,14 @@ def _wsl_and_docker(items: list[Candidate], say, cancel) -> list[tuple[Candidate
 
 
 def _diskpart(items: list[Candidate], say) -> list[tuple[Candidate, bool, str, int]]:
-
     before = {c.path: c.path.stat().st_size for c in items if c.path.is_file()}
-    script = temp_name(Path(os.environ.get("TEMP") or "."), ".txt", "-diskpart")
-    script.write_text(diskpart_script([c.path for c in items]), encoding="ascii", errors="replace")
     say("Compacting (Windows asks for administrator permission)…")
     try:
-        cmd = ["powershell", "-NoProfile", "-Command",
-               f"$p = Start-Process -FilePath diskpart.exe -ArgumentList '/s','{script}' -Verb RunAs "
-               "-WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode"]
-        proc = subprocess.run(cmd, capture_output=True, text=True, creationflags=_NOWINDOW)
+        proc = powershell.run_elevated(diskpart_script(), {"disks": [str(c.path) for c in items]})
     except OSError as e:
         return [(c, False, str(e), 0) for c in items]
-    finally:
-        remove_quietly(script)
     if proc.returncode != 0:
-        msg = "The administrator prompt was declined" if "cancel" in (proc.stderr or "").lower() else \
+        msg = powershell.DECLINED if powershell.declined(proc) else \
             f"diskpart couldn't compact the disks (code {proc.returncode}); is something still using them?"
         return [(c, False, msg, 0) for c in items]
     out = []

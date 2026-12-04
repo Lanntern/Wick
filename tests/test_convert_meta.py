@@ -349,9 +349,23 @@ def test_addons_are_checked_before_use(tmp_path, monkeypatch):
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("tool-1.0/tool.exe", b"MZ fake program")
         z.writestr("tool-1.0/COPYRIGHT.txt", b"license")
-    good = addons.Addon("tool", "1.0", archive.as_uri(), hashlib.sha256(archive.read_bytes()).hexdigest(),
-                        archive.stat().st_size, "tool-1.0/tool.exe", "tool-1.0/COPYRIGHT.txt", "")
+    import io
+    import urllib.request
+
+    served = []
+
+    def urlopen(req, timeout=None):
+        served.append(req.full_url)
+        return io.BytesIO(archive.read_bytes())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    good = addons.Addon("tool", "1.0", "https://example.invalid/tool.zip",
+                        hashlib.sha256(archive.read_bytes()).hexdigest(), archive.stat().st_size,
+                        "tool-1.0/tool.exe", "tool-1.0/COPYRIGHT.txt", "")
+    with pytest.raises(ValueError, match="https"):        # never a local file or another scheme
+        addons.download(addons.Addon(**{**good.__dict__, "url": archive.as_uri()}))
     exe = addons.download(good)
+    assert served == ["https://example.invalid/tool.zip"]
     assert exe.read_bytes() == b"MZ fake program" and (exe.parent / "LICENSE-tool.txt").exists()
     exe.unlink()
     bad = addons.Addon(**{**good.__dict__, "sha256": "0" * 64})

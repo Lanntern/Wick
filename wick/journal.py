@@ -13,6 +13,7 @@ import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 from . import APP_NAME, FORMER_NAMES
 
@@ -73,7 +74,7 @@ class FileRecord:
     mode: str = "replace"         # replace (original in bin) | copy (original untouched) | deleted
     #                               | moved (original moved to ``moved_to``, the result at ``output``)
     moved_to: str = ""
-    compression: dict = field(default_factory=dict)   # app/game algorithm and exclusions, for later updates
+    compression: dict[str, Any] = field(default_factory=dict)   # app/game algorithm and exclusions, for later updates
 
 
 @dataclass
@@ -81,7 +82,7 @@ class Run:
     run_id: str
     started: float
     root: str
-    settings: dict
+    settings: dict[str, Any]
     files: list[FileRecord] = field(default_factory=list)
 
     @property
@@ -116,7 +117,7 @@ def _new_run_id(claim: bool = True) -> str:
 class RunWriter:
     """Appends records of an in-progress run (thread-safe)."""
 
-    def __init__(self, root: Path, settings: dict):
+    def __init__(self, root: Path, settings: dict[str, Any]):
         self.recording = ENABLED          # (decided once, so a run is never half written)
         self.run = Run(_new_run_id(self.recording), time.time(), str(root), settings)
         self.path = runs_dir() / f"{self.run.run_id}.jsonl"
@@ -126,7 +127,7 @@ class RunWriter:
 
     SYNC_EVERY = 0.5   # seconds between forced disk syncs (each record is still written immediately)
 
-    def _append(self, obj: dict, sync: bool = False) -> None:
+    def _append(self, obj: dict[str, Any], sync: bool = False) -> None:
         if not self.recording:
             return
         with self._lock:
@@ -212,7 +213,7 @@ def _load_cached(p: Path) -> Run | None:
     return run
 
 
-def signature() -> tuple:
+def signature() -> tuple[Any, ...]:
     """Changes whenever any run is added, changed or removed (cheap: one directory listing)."""
     out = []
     for p in runs_dir().glob("*.jsonl"):

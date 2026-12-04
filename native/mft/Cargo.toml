@@ -1,0 +1,19 @@
+[package]
+name = "wick-mft"
+version = "1.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Wick's NTFS file table (MFT) record parser, the per-record part of wick/ntfs.py in native code"
+publish = false
+
+[lib]
+name = "wick_mft"
+crate-type = ["cdylib"]
+
+[dependencies]
+# abi3: one build serves every Python from 3.11 on (the app's minimum)
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from wick import detected, index, journal, presets
+from wick import detected, index, journal, presets, video_encoders
 from wick.settings import Settings
 
 from .conftest import ffmpeg, needs_ffmpeg
@@ -177,7 +177,8 @@ def test_smart_quality_unreached_target_keeps_the_best_quality_attempt(tmp_path,
 
 
 def test_custom_video_quality_value():
-    from wick.video import encoder_quality, measures_quality
+    from wick.video import measures_quality
+    from wick.video_encoders import encoder_quality
 
     s = Settings(video_quality="custom", video_crf=30, smart_quality=True)
     assert encoder_quality(s, "libx265") == 30 and not measures_quality(s)
@@ -295,9 +296,9 @@ def test_parallelism_rules(monkeypatch):
     monkeypatch.setattr(tools, "total_memory_gb", lambda: 6.0)        # little memory: fewer at once
     assert Settings().image_workers() == 6
     assert Settings(workers=3).image_workers() == 3
-    monkeypatch.setattr(video, "choose_encoder", lambda codec, pref: "hevc_nvenc")
+    monkeypatch.setattr(video_encoders, "choose_encoder", lambda codec, pref: "hevc_nvenc")
     assert video.parallel_videos(Settings()) == 2
-    monkeypatch.setattr(video, "choose_encoder", lambda codec, pref: "libx265")
+    monkeypatch.setattr(video_encoders, "choose_encoder", lambda codec, pref: "libx265")
     assert video.parallel_videos(Settings()) == 1
     assert video.parallel_videos(Settings(video_jobs=2)) == 2
 

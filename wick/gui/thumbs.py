@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import (
     QEvent,
@@ -220,7 +221,7 @@ class HoverPreviewer(QObject):
         self.timer.timeout.connect(self._show)
         self.row: tuple[int, int, int] | int = -1
         self.index: QPersistentModelIndex | None = None
-        self.current: tuple | None = None
+        self.current: tuple[Any, ...] | None = None
         view.setMouseTracking(True)
         view.viewport().installEventFilter(self)
         view.installEventFilter(self)

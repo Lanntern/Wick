@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+from typing import Any
 
 from .log import ignored
 
@@ -52,8 +53,8 @@ def dedupe_streams(pdf) -> int:
     Returns how many copies were let go (saving them drops them)."""
     import pikepdf
 
-    first: dict = {}
-    replace: dict = {}
+    first: dict[tuple[str, str], Any] = {}
+    replace: dict[tuple[int, int], Any] = {}
     for obj in pdf.objects:
         if not isinstance(obj, pikepdf.Stream) or not obj.is_indirect:
             continue
@@ -77,7 +78,7 @@ def dedupe_streams(pdf) -> int:
     return len(replace)
 
 
-def _point_at_copies(container, replace: dict, depth: int = 0) -> None:
+def _point_at_copies(container, replace: dict[tuple[int, int], Any], depth: int = 0) -> None:
     """References in ``container`` (and the direct dictionaries and arrays inside it) to a replaced stream point
     at the copy that stays."""
     import pikepdf

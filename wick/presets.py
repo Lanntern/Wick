@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from .fileops import atomic_write_text
 from .settings import Settings
@@ -23,7 +24,7 @@ PRESET_KEYS = (
     "fit_under_kb", "video_crop_bars",
 )
 
-BUILTIN: dict[str, tuple[str, dict]] = {
+BUILTIN: dict[str, tuple[str, dict[str, Any]]] = {
     "Photo archive": ("Lossless and reversible: JPEG XL, every bit kept, metadata kept; FLAC for music.", {
         "image_format": "jxl", "jpeg_mode": "lossless", "png_mode": "lossless", "metadata": "keep",
         "resize_mode": "none", "video_codec": "av1", "video_quality": "high", "video_max_height": 0,
@@ -60,7 +61,7 @@ def _file() -> Path:
     return data_dir() / "presets.json"
 
 
-def user_presets() -> dict[str, dict]:
+def user_presets() -> dict[str, dict[str, Any]]:
     try:
         text = _file().read_text("utf-8")
     except OSError:
@@ -81,7 +82,7 @@ def names() -> list[str]:
     return list(BUILTIN) + [n for n in user_presets() if n not in BUILTIN]
 
 
-def get(name: str) -> dict | None:
+def get(name: str) -> dict[str, Any] | None:
     if name in BUILTIN:
         return dict(BUILTIN[name][1])
     return user_presets().get(name)

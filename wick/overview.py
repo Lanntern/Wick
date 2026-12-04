@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .formats import AUDIO, AVIF, BMP, DOCUMENT, GIF, HEIC, JPEG, PNG, TIFF, VIDEO, WEBP
 from .plan import EFFICIENT_VIDEO_CODECS, Plan, plan_entry
@@ -50,7 +50,7 @@ class Overview:
     total_size: int = 0
     skipped_dirs: int = 0
     cancelled: bool = False
-    by_kind: dict = field(default_factory=dict)        # space.PHOTOS... -> (files, bytes), for "where space goes"
+    by_kind: dict[str, Any] = field(default_factory=dict)        # space.PHOTOS... -> (files, bytes), for "where space goes"
     space: Breakdown | None = None                     # filled in by Home
 
     @property

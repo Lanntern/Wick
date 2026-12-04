@@ -8,6 +8,10 @@ can work on. If that isn't possible (declined, not NTFS, not Windows), the app s
 
 The parser reads only the volume itself (boot sector, then the MFT's own runs), so it's tested on Linux
 against real NTFS images (tests/data/ntfs.img.gz) as well as on a real C: drive on Windows CI.
+
+The records themselves are parsed by native code when it's installed (native/mft: the wick_mft module, built
+into the app), about 12 µs a record faster: seconds on a drive with a million files. ``_parse`` below does the
+same in Python, and is what the tests hold the native parser to.
 """
 
 from __future__ import annotations
@@ -20,10 +24,16 @@ import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, cast
 
 from . import winapi
 from .formats import classify
 from .scanner import PROGRAM_MARKER_EXTS
+
+try:                                      # (optional: see native/mft)
+    import wick_mft as _native
+except ImportError:
+    _native = None
 
 ROOT = 5                    # the MFT record of the root folder
 _FILETIME_EPOCH = 116444736000000000
@@ -37,7 +47,7 @@ class NotNTFS(Exception):
     pass
 
 
-@dataclass
+@dataclass(slots=True)
 class Node:
     name: str = ""
     parent: int = -1
@@ -45,7 +55,7 @@ class Node:
     size: int = 0
     mtime: float = 0.0
     attrs: int = 0
-    _name_rank: int = 9      # Win32 names beat POSIX names beat DOS 8.3 names
+    _name_rank: int = field(default=9, compare=False)     # Win32 names beat POSIX names beat DOS 8.3 names
 
 
 @dataclass
@@ -100,7 +110,7 @@ class Volume:
         end = -(-(offset + size) // sec) * sec
         self.f.seek(start)
         data = self.f.read(end - start)
-        return data[offset - start: offset - start + size]
+        return cast(bytes, data[offset - start: offset - start + size])
 
     def read(self, offset: int, size: int) -> bytes:
         return self._raw(offset, size)
@@ -153,7 +163,7 @@ class _Attr:
     value: bytes = b""            # resident content
     start_vcn: int = 0
     real_size: int = 0
-    run_list: list = field(default_factory=list)
+    run_list: list[Any] = field(default_factory=list)
 
 
 def _attributes(rec: bytes) -> Iterator[_Attr]:
@@ -192,7 +202,7 @@ def _mft_runs(vol: Volume) -> tuple[list[tuple[int | None, int]], int]:
     rec = _record(vol, vol.read(vol.mft_lcn * vol.cluster, vol.record_size))
     if rec is None:
         raise NotNTFS("The MFT's first record can't be read")
-    pieces: list[tuple[int, list]] = []
+    pieces: list[tuple[int, list[Any]]] = []
     size = 0
     extension_refs: list[int] = []
     for a in _attributes(rec):
@@ -242,6 +252,7 @@ def read_tree(f, progress: Callable[[int, int], None] | None = None, chunk_recor
     tree = Tree()
     nodes = tree.nodes
     pending_sizes: dict[int, int] = {}      # sizes found in extension records, for their base record
+    native = _native.Parser(vol.record_size, vol.sector) if _native is not None and vol.sector >= 2 else None
     index = 0
     for lcn, count in run_list:
         span_records = count * vol.cluster // vol.record_size
@@ -252,12 +263,18 @@ def read_tree(f, progress: Callable[[int, int], None] | None = None, chunk_recor
         while done_here < span_records and (not total or index < total):
             n = min(chunk_records, span_records - done_here)
             data = vol.read(lcn * vol.cluster + done_here * vol.record_size, n * vol.record_size)
-            for k in range(n):
-                _parse(vol, data[k * vol.record_size:(k + 1) * vol.record_size], index + k, nodes, pending_sizes)
+            if native is not None:
+                native.feed(data, index)
+            else:
+                for k in range(n):
+                    _parse(vol, data[k * vol.record_size:(k + 1) * vol.record_size], index + k, nodes, pending_sizes)
             index += n
             done_here += n
             if progress:
                 progress(index, total)
+    if native is not None:
+        for i, name, parent, is_dir, size, mtime, attrs in native.finish():
+            nodes[i] = Node(name, parent, is_dir, size, mtime, attrs)
     for base, size in pending_sizes.items():
         if base in nodes and not nodes[base].is_dir and not nodes[base].size:
             nodes[base].size = size
@@ -457,7 +474,9 @@ def listing_for(roots: list[Path], keep: Callable[[str], bool], tmp_dir: Path, c
 def main(argv: list[str]) -> int:
     """``--ntfs-dump C: out.tsv.gz root\\parts ...`` (run as administrator by listing_for)."""
     if len(argv) < 3 or argv[0] != "--ntfs-dump":
-        print("usage: python -m wick.ntfs --ntfs-dump C: OUT [ROOT ...]", file=sys.stderr)
+        from .log import log
+
+        log.error("The drive scan helper needs: --ntfs-dump C: OUT [ROOT ...]")
         return 2
 
     drive, out = argv[1], Path(argv[2])
@@ -465,8 +484,10 @@ def main(argv: list[str]) -> int:
     try:
         with open_volume(drive) as f:
             dump(f, roots, lambda n: classify(Path(n)) is not None or n.lower().endswith(".jxl"), out)
-    except Exception as e:  # noqa: BLE001
-        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+    except Exception:  # noqa: BLE001 - reported to Wick by the exit code; the details go to the log
+        from .log import log
+
+        log.exception("The drive scan helper couldn't read %s", drive)
         return 1
     return 0
 

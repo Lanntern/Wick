@@ -59,7 +59,7 @@ def _newest_on_page(url: str, pattern: str) -> str | None:
     import urllib.request
 
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; wick-update-check)"})
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; wick-update-check)"})  # noqa: S310
         with urllib.request.urlopen(req, timeout=60) as r:      # noqa: S310 - a fixed https URL
             page = r.read().decode("utf-8", "replace")
     except (OSError, ValueError):

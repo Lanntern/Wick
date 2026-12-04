@@ -608,7 +608,7 @@ def test_community_results_fit_columns_and_sort_numerically(win, monkeypatch):
     try:
         dialog.show()
         dialog.resize(820, 440)
-        QTest.qWait(100)
+        assert QTest.qWaitForWindowExposed(dialog)
         assert dialog.table.verticalHeader().isHidden()
         dialog.table.sortItems(1, Qt.AscendingOrder)
         assert [dialog.table.item(i, 1).text() for i in range(3)] == ["3", "20", "100"]

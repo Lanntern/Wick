@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import struct
+from typing import cast
 
 from .log import ignored
 
@@ -198,7 +199,7 @@ def exif_without_thumbnail(tiff: bytes) -> bytes:
                     ends.append(value + size)
                 if tag in (0x8769, 0x8825, 0xA005) and depth < 3:     # EXIF, GPS, interoperability
                     walk(value, depth + 1)
-            return struct.unpack(e + "I", tiff[at + 2 + 12 * n:at + 6 + 12 * n])[0]
+            return cast(int, struct.unpack(e + "I", tiff[at + 2 + 12 * n:at + 6 + 12 * n])[0])
 
         ifd1 = walk(ifd0)
         if not ifd1 or ifd1 < max(ends):

@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QAbstractItemView, QFrame, QMenu, QTreeWidget
+from PySide6.QtWidgets import QMenu, QTreeWidget
 
 from .. import journal, pending, report, trash_restore
 from .. import log as applog
@@ -24,9 +24,11 @@ from .filelist import (
     SortItem,
     child_items,
     file_menu,
+    file_tree,
     filling,
     keyboard_list,
     make_sortable,
+    open_bin,
     selected_or_clicked,
     set_sort_keys,
     top_items,
@@ -86,7 +88,7 @@ class HistoryTab(Page):
         super().__init__("History")
         self.win = window
         self.undo_thread: UndoThread | None = None
-        self.blocked: dict = {}              # (run_id, original) -> why it can't be undone any more
+        self.blocked: dict[tuple[str, str], str] = {}              # (run_id, original) -> why it can't be undone any more
         self._bin_check: _BinCheck | None = None
         self._bin_checked = 0.0
 
@@ -124,17 +126,9 @@ class HistoryTab(Page):
         self.body.addLayout(hbox(self.tile_total, self.tile_runs, self.tile_files, spacing=Space.L))
 
         card = Card(padding=0, spacing=0, inset=True)
-        self.tree = QTreeWidget()
-        self.tree.setAccessibleName("Past runs")
-        self.tree.setHeaderLabels(["Run / file", "Folder", "Files", "Saved", "Details"])
-        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setFrameShape(QFrame.Shape.NoFrame)
-        self.tree.setUniformRowHeights(True)
+        self.tree = file_tree("Past runs", ["Run / file", "Folder", "Files", "Saved", "Details"], flat=False,
+                              fixed_rows=False)
         self.tree.setIndentation(Space.L + Space.XS)
-        h = self.tree.header()
-        h.setStretchLastSection(True)
-        h.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.tree.setColumnWidth(0, 240)
         self.tree.setColumnWidth(1, 220)
         self.tree.setColumnWidth(2, 64)
@@ -161,7 +155,7 @@ class HistoryTab(Page):
         )
         if sys.platform == "win32":  # beside the note about it, not among the page's actions
             self.bin_btn = button("Open Recycle Bin", "link", None, "")
-            self.bin_btn.clicked.connect(lambda: subprocess.Popen(["explorer", "shell:RecycleBinFolder"]))
+            self.bin_btn.clicked.connect(open_bin)
             hint_row = hbox(self.hint, self.bin_btn, spacing=Space.L)
             hint_row.setStretchFactor(self.hint, 1)
             hint_row.setAlignment(self.bin_btn, Qt.AlignmentFlag.AlignTop)
@@ -209,7 +203,7 @@ class HistoryTab(Page):
         self._bin_check.done.connect(self._bin_checked_result)
         self._bin_check.start()
 
-    def _bin_checked_result(self, blocked: dict) -> None:
+    def _bin_checked_result(self, blocked: dict[tuple[str, str], str]) -> None:
         self.blocked = blocked
         self._mark_blocked()
 
@@ -343,7 +337,7 @@ class HistoryTab(Page):
         extra.append(("Delete from History", self.delete_selected))
         file_menu(self, paths, extra).exec(self.tree.viewport().mapToGlobal(pos))
 
-    def _selected_runs(self) -> list:
+    def _selected_runs(self) -> list[Any]:
         runs, seen = [], set()
         for item in self.tree.selectedItems():
             data = item.data(0, Qt.ItemDataRole.UserRole)
@@ -436,7 +430,7 @@ class HistoryTab(Page):
     def undo_selected(self) -> None:
         if self.undo_thread is not None and self.undo_thread.isRunning():
             return
-        by_run: dict[str, tuple[object, list]] = {}
+        by_run: dict[str, tuple[object, list[Any]]] = {}
         for item in self.tree.selectedItems():
             data = item.data(0, Qt.ItemDataRole.UserRole)
             if not data:

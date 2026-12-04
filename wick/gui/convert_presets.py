@@ -9,34 +9,36 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from typing import Any
 
 from .. import convert
+from .prefs import stored
 
 KEY = "convert/presets"
 # Kind of file (as in Explorer's menus) -> the option that says what it becomes.
 KIND_FIELDS = {"image": "image_target", "video": "video_target", "audio": "audio_target"}
 
 
-def load(qs) -> dict[str, dict]:
+def load(qs) -> dict[str, dict[str, Any]]:
     try:
-        data = json.loads(str(qs.value(KEY, "{}", str)) or "{}")
+        data = json.loads(stored(qs, KEY, "{}") or "{}")
     except ValueError:
         return {}
     return {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
 
 
-def save(qs, presets: dict[str, dict]) -> None:
+def save(qs, presets: dict[str, dict[str, Any]]) -> None:
     qs.setValue(KEY, json.dumps(presets, ensure_ascii=False, sort_keys=True))
 
 
-def make(opts: convert.ConvertOptions, output: dict) -> dict:
+def make(opts: convert.ConvertOptions, output: dict[str, Any]) -> dict[str, Any]:
     o = dataclasses.asdict(opts)
     o.pop("pdf_password", None)
     o["ico_sizes"] = list(opts.ico_sizes)
     return {"opts": o, "output": dict(output)}
 
 
-def options(preset: dict) -> convert.ConvertOptions:
+def options(preset: dict[str, Any]) -> convert.ConvertOptions:
     fields = {f.name for f in dataclasses.fields(convert.ConvertOptions)}
     o = {k: v for k, v in (preset.get("opts") or {}).items() if k in fields and k != "pdf_password"}
     if "ico_sizes" in o:
@@ -44,18 +46,18 @@ def options(preset: dict) -> convert.ConvertOptions:
     return convert.ConvertOptions(**o)
 
 
-def kinds(preset: dict) -> list[str]:
+def kinds(preset: dict[str, Any]) -> list[str]:
     """The kinds of file (image, video, audio) this preset converts."""
     o = options(preset)
     return [k for k, field in KIND_FIELDS.items() if getattr(o, field) not in ("none", "")]
 
 
-def describe(preset: dict) -> str:
+def describe(preset: dict[str, Any]) -> str:
     o, out = options(preset), preset.get("output") or {}
     parts = []
     for kind, field in KIND_FIELDS.items():
         target = getattr(o, field)
-        tables: dict[str, dict] = {"image": convert.IMAGE_TARGETS, "video": convert.VIDEO_TARGETS,
+        tables: dict[str, dict[str, Any]] = {"image": convert.IMAGE_TARGETS, "video": convert.VIDEO_TARGETS,
                                    "audio": convert.AUDIO_TARGETS}
         table = tables[kind]
         if target in table:

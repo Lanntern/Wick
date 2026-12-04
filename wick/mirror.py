@@ -19,6 +19,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from . import tools, walk
 from .audio import FORMATS as AF
@@ -50,7 +51,7 @@ def _ext(fmt: str) -> str:
     return AF[fmt][0]
 
 
-def _load(dest: Path) -> dict:
+def _load(dest: Path) -> dict[str, Any]:
     try:
         data = json.loads((dest / MANIFEST).read_text("utf-8"))
         return data if isinstance(data, dict) else {}
@@ -58,7 +59,7 @@ def _load(dest: Path) -> dict:
         return {}
 
 
-def _save(dest: Path, manifest: dict) -> None:
+def _save(dest: Path, manifest: dict[str, Any]) -> None:
     tmp = dest / (MANIFEST + ".tmp")
     tmp.write_text(json.dumps(manifest, indent=0, sort_keys=True), "utf-8")
     os.replace(tmp, dest / MANIFEST)
@@ -84,9 +85,9 @@ def sync(library: Path, dest: Path, fmt: str = "opus", quality: str = "balanced"
         raise ValueError("The copy must be in a different folder than the library, not inside it")
     dest.mkdir(parents=True, exist_ok=True)
     old = _load(dest)
-    entries: dict[str, dict] = old.get("files", {}) if old.get("format") == fmt and old.get("quality") == quality \
+    entries: dict[str, dict[str, Any]] = old.get("files", {}) if old.get("format") == fmt and old.get("quality") == quality \
         else {}
-    previous: dict[str, dict] = old.get("files", {})          # everything we made before, to tidy up
+    previous: dict[str, dict[str, Any]] = old.get("files", {})          # everything we made before, to tidy up
     res = SyncResult()
     songs, covers = _library_files(library, res)
     job = _Sync(dest, fmt, Settings(audio_quality=quality), entries, res, progress, cancel, len(songs) + len(covers))
@@ -136,11 +137,11 @@ def _library_files(library: Path, res: SyncResult) -> tuple[list[_Item], list[_I
 class _Sync:
     """Songs and covers brought up to date, several at a time."""
 
-    def __init__(self, dest: Path, fmt: str, s: Settings, entries: dict[str, dict], res: SyncResult,
+    def __init__(self, dest: Path, fmt: str, s: Settings, entries: dict[str, dict[str, Any]], res: SyncResult,
                  progress: Callable[[str, int, int], None] | None, cancel: threading.Event | None, total: int):
         self.dest, self.fmt, self.s, self.entries, self.res = dest, fmt, s, entries, res
         self.progress, self.cancel, self.total = progress, cancel, total
-        self.new_entries: dict[str, dict] = {}
+        self.new_entries: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.done = 0
 
@@ -210,7 +211,7 @@ class _Sync:
         self.tick(src.name)
 
 
-def _tidy(dest: Path, previous: dict[str, dict], keep: set[str], res: SyncResult) -> None:
+def _tidy(dest: Path, previous: dict[str, dict[str, Any]], keep: set[str], res: SyncResult) -> None:
     """Copies we made whose song is gone (or that a new format replaced), and the folders they leave empty.
     Never anything else."""
     emptied: set[Path] = set()

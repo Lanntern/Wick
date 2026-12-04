@@ -28,9 +28,9 @@ def thumbnail(path: Path, max_px: int, cache_only: bool = True):
         return None
     from ctypes import wintypes
 
-    from .jumplist import GUID, Com
+    from .com import GUID, Com
 
-    ole32, shell32, gdi32 = ctypes.windll.ole32, ctypes.windll.shell32, ctypes.windll.gdi32  # type: ignore[attr-defined]
+    ole32, shell32, gdi32 = ctypes.windll.ole32, ctypes.windll.shell32, ctypes.windll.gdi32
     hr_init = ole32.CoInitializeEx(None, 2)          # (a worker thread: its own apartment)
     factory = None
     hbitmap = wintypes.HBITMAP()
@@ -64,30 +64,28 @@ def thumbnail(path: Path, max_px: int, cache_only: bool = True):
 
 def _to_qimage(hbitmap, max_px: int, gdi32):
     """The bitmap's pixels as a QImage (32-bit, top-down), scaled to fit ``max_px``."""
+    if sys.platform != "win32":
+        return None
     from ctypes import wintypes
 
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QImage
+
+    from .com import bitmap_header
 
     class Bitmap(ctypes.Structure):
         _fields_ = [("bmType", ctypes.c_long), ("bmWidth", ctypes.c_long), ("bmHeight", ctypes.c_long),
                     ("bmWidthBytes", ctypes.c_long), ("bmPlanes", wintypes.WORD), ("bmBitsPixel", wintypes.WORD),
                     ("bmBits", ctypes.c_void_p)]
 
-    class BitmapInfoHeader(ctypes.Structure):
-        _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
-                    ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
-                    ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long),
-                    ("biYPelsPerMeter", ctypes.c_long), ("biClrUsed", wintypes.DWORD),
-                    ("biClrImportant", wintypes.DWORD)]
 
     bm = Bitmap()
     if not gdi32.GetObjectW(hbitmap, ctypes.sizeof(bm), ctypes.byref(bm)) or bm.bmWidth <= 0 or bm.bmHeight <= 0:
         return None
     w, h = bm.bmWidth, abs(bm.bmHeight)
-    header = BitmapInfoHeader(ctypes.sizeof(BitmapInfoHeader), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+    header = bitmap_header(w, h)
     buf = ctypes.create_string_buffer(w * h * 4)
-    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    user32 = ctypes.windll.user32
     get_dc = user32.GetDC
     get_dc.restype = wintypes.HDC                      # (64-bit handle: the default int would cut it short)
     dc = wintypes.HDC(get_dc(None))

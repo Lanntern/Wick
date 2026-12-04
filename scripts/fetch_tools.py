@@ -103,8 +103,10 @@ class ChecksumMismatch(Exception):
 
 def download(url: str) -> bytes:
     print(f"Downloading {url}")
-    req = urllib.request.Request(url, headers={"User-Agent": "wick-fetch-tools"})
-    with urllib.request.urlopen(req, timeout=300) as r:
+    if not url.startswith("https://"):
+        raise SystemExit(f"Not an https address: {url}")
+    req = urllib.request.Request(url, headers={"User-Agent": "wick-fetch-tools"})  # noqa: S310 - https, checksummed
+    with urllib.request.urlopen(req, timeout=300) as r:  # noqa: S310 - https, checksummed
         total = int(r.headers.get("Content-Length") or 0)
         buf = io.BytesIO()
         while chunk := r.read(1 << 20):
@@ -177,7 +179,8 @@ def fetch(d: Download, dest: Path, force: bool, allow_unpinned: bool = False) ->
         with opener() as src, open(dest / out_name, "wb") as dst:
             shutil.copyfileobj(src, dst)
         if os.name != "nt":
-            os.chmod(dest / out_name, os.stat(dest / out_name).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            mode = os.stat(dest / out_name).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
+            os.chmod(dest / out_name, mode)  # noqa: S103 - adds only the execute bits (it is a program)
         found.add(base)
     for m, out in wanted.items():
         # A license the archive doesn't carry (gifsicle's Windows zip): ship the copy kept in packaging/licenses.

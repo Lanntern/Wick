@@ -5,17 +5,21 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, TypeVar
 
-from .. import walk
+from .. import index, walk
 from ..protected import cloud_only, inside_library, is_hidden, is_library
 from ..scanner import EXCLUDED_DIR_NAMES, PROGRAM_MARKER_EXTS
 
 ProgressFn = Callable[[str, int, int], None]  # message, done, total
+T = TypeVar("T")
 _scan_context = threading.local()
 
 
@@ -29,7 +33,7 @@ def stream_results(callback):
         _scan_context.publish = previous
 
 
-def publish(tool: str, items: list) -> None:
+def publish(tool: str, items: list[Any]) -> None:
     callback = getattr(_scan_context, "publish", None)
     if callback is not None and items:
         callback(tool, list(items))
@@ -40,7 +44,7 @@ def publisher():
     return getattr(_scan_context, "publish", None) or (lambda _tool, _items: None)
 
 
-class _LiveItems(list):
+class _LiveItems(list[Any]):
     def __init__(self, values=(), *, tool=""):
         super().__init__(values)
         self.tool = tool
@@ -78,7 +82,7 @@ class Candidate:
     keeper: Path | None = None     # duplicates: the copy that stays
     warning: str = ""              # shown prominently; such items are never pre-selected
     group: str = ""                # items with the same group are shown together
-    extra: dict = field(default_factory=dict)
+    extra: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.title:
@@ -149,7 +153,7 @@ def _walk_files(roots: list[Path], *, skip_program_folders: bool = True, include
                into_packages: bool = False) -> Iterator[tuple[Path, os.stat_result]]:
     """All regular files under ``roots`` (no symlinks, no system/program folders, no cloud-only files)."""
 
-    def enter(c: os.DirEntry) -> bool:
+    def enter(c: os.DirEntry[str]) -> bool:
         if c.name.lower() in EXCLUDED_DIR_NAMES or (not include_hidden and is_hidden(c)):
             return False
         return into_packages or not is_library(c.name)   # (deleting inside an app's library breaks it)
@@ -200,12 +204,16 @@ def folder_size(path: Path, cancel: threading.Event | None = None) -> tuple[int,
     return total, count
 
 
-def newest_mtime(path: Path, skip_names: set[str] | frozenset[str] = frozenset(), limit: int = 20000) -> float:
-    """Most recent modification time inside ``path`` (bounded walk; skips heavy dependency folders)."""
+def newest_mtime(path: Path, skip_names: set[str] | frozenset[str] = frozenset(), limit: int = 20000,
+                 skip_hidden: bool = True) -> float:
+    """Most recent modification time inside ``path``, looking at up to about ``limit`` entries (enough to tell a
+    folder in use). Leaves out folders named in ``skip_names`` (heavy dependency folders) and, with
+    ``skip_hidden``, dot folders."""
 
     newest = 0.0
     seen = 0
-    for folder in walk.folders([path], enter=lambda e: e.name not in skip_names and not e.name.startswith(".")):
+    for folder in walk.folders([path], enter=lambda e: e.name not in skip_names
+                               and not (skip_hidden and e.name.startswith("."))):
         for e in folder.entries:
             seen += 1
             try:
@@ -285,3 +293,58 @@ class Groups:
         return list(linked.values())
 
 
+
+
+class Ticker:
+    """Thread-safe progress, at most ten updates a second and always the last one."""
+
+    def __init__(self, progress: ProgressFn | None):
+        self.progress, self.done, self.last = progress, 0, 0.0
+        self.lock = threading.Lock()
+
+    def step(self, what: str, total: int) -> None:
+        with self.lock:
+            self.done += 1
+            now = time.monotonic()
+            if self.progress and (now - self.last >= 0.1 or self.done == total):
+                self.last = now
+                self.progress(f"{what}… {self.done:,} of {total:,}", self.done, total)
+
+
+def read_each(files: list[tuple[Path, os.stat_result]], kind: str, read: Callable[[Path], T | None], *,
+              what: str, workers: int, progress: ProgressFn | None, cancel: threading.Event | None,
+              fresh: Callable[[Any], bool] | None = None,
+              store: Callable[[T | None], Any] = lambda value: value,
+              load: Callable[[Any], T | None] = lambda stored: stored) -> dict[int, T]:
+    """``read(path)`` for each file, by its position in ``files``: from the index (under ``kind``) when the file
+    hasn't changed and ``fresh`` accepts what was kept, else read now, ``workers`` at a time, and kept. A file
+    that couldn't be read (None) is kept as such too, so it isn't tried again until it changes. ``store`` and
+    ``load`` turn a result into what the index keeps (JSON) and back. Only what was read is kept: a stopped scan
+    doesn't record the files it never got to."""
+    results: dict[int, T] = {}
+    todo = []
+    for i, (path, st) in enumerate(files):
+        kept = index.lookup_value(kind, path, st.st_size, st.st_mtime)
+        if kept is not None and (fresh is None or fresh(kept)):
+            value = load(kept)
+            if value is not None:
+                results[i] = value
+        else:
+            todo.append(i)
+    ticker = Ticker(progress)
+    finished: list[int] = []
+
+    def one(i: int) -> None:
+        if cancelled(cancel):
+            return
+        value = read(files[i][0])
+        if value is not None:
+            results[i] = value
+        finished.append(i)
+        ticker.step(what, len(todo))
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(one, todo))
+    index.store_values(kind, [(files[i][0], files[i][1].st_size, files[i][1].st_mtime, store(results.get(i)))
+                              for i in finished])
+    return results

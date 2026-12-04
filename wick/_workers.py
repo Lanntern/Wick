@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import Any, cast
 
 
 def set_low_priority(low: bool) -> None:
@@ -16,7 +17,7 @@ def set_low_priority(low: bool) -> None:
         if sys.platform == "win32":
             import ctypes
 
-            k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            k32 = ctypes.windll.kernel32
             k32.SetPriorityClass(k32.GetCurrentProcess(), 0x00004000)  # BELOW_NORMAL_PRIORITY_CLASS
         else:
             os.nice(10)
@@ -36,8 +37,9 @@ def oxipng_file(src: str, dst: str, deep: bool) -> None:
         oxipng.optimize(src, dst, level=4)
 
 
-def quantize(rgba: bytes, width: int, height: int, min_quality: int, max_quality: int) -> tuple[bytes, list]:
+def quantize(rgba: bytes, width: int, height: int, min_quality: int, max_quality: int) -> tuple[bytes, list[Any]]:
     import imagequant
 
-    return imagequant.quantize_raw_rgba_bytes(rgba, width, height, dithering_level=1.0, max_colors=256,
-                                              min_quality=min_quality, max_quality=max_quality)
+    palette_image = imagequant.quantize_raw_rgba_bytes(rgba, width, height, dithering_level=1.0, max_colors=256,
+                                                       min_quality=min_quality, max_quality=max_quality)
+    return cast("tuple[bytes, list[Any]]", palette_image)

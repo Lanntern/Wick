@@ -426,7 +426,7 @@ class _IconEngine(QIconEngine):
     """Draws the icon at exactly the size and display scaling it's shown at (Qt asks per screen: 100%, 150%,
     250%...), instead of stretching one pre-rendered pixmap. Colors per mode: normal, disabled, selected."""
 
-    def __init__(self, name: str, colors: dict, stroke: float = 1.8):
+    def __init__(self, name: str, colors: dict[QIcon.Mode, str], stroke: float = 1.8):
         super().__init__()
         self._name, self._colors, self._stroke = name, colors, stroke
 
@@ -470,7 +470,7 @@ def _asset(name: str, svg: str) -> str:
 
     folder = data_dir() / "ui"            # (in the app's own folder: removed with it, never left in %TEMP%)
     folder.mkdir(exist_ok=True)
-    path = folder / f"{name}-{hashlib.sha1(svg.encode()).hexdigest()[:10]}.svg"
+    path = folder / f"{name}-{hashlib.sha1(svg.encode(), usedforsecurity=False).hexdigest()[:10]}.svg"
     if not path.exists():
         path.write_text(svg, encoding="utf-8")
     return path.as_posix()
@@ -831,11 +831,13 @@ def _app_style():
 
 def _native_round_corners(w: QWidget, small: bool = False) -> None:
     """Windows 11: round a popup window the way system menus are (no-op on older Windows)."""
+    if sys.platform != "win32":
+        return
     try:
         import ctypes
 
         hwnd = ctypes.c_void_p(int(w.winId()))
-        dwm = ctypes.windll.dwmapi  # type: ignore[attr-defined]
+        dwm = ctypes.windll.dwmapi
         pref = ctypes.c_int(3 if small else 2)          # DWMWCP_ROUNDSMALL (4 px) / DWMWCP_ROUND (8 px)
         dwm.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))   # CORNER_PREFERENCE
         none = ctypes.c_uint(0xFFFFFFFE)                # DWMWA_COLOR_NONE: our own 1 px border stays
@@ -892,16 +894,18 @@ def _tint_title_bar(w: QWidget) -> None:
     """Windows 11: a dialog's title bar in the dialog's own colors. Windows would otherwise paint it in the
     accent color (when "Show accent color on title bars" is on), unlike the app's own window, which draws its
     own title bar."""
+    if sys.platform != "win32":
+        return
     try:
         import ctypes
 
-        if sys.getwindowsversion().build < 22000:  # type: ignore[attr-defined]
+        if sys.getwindowsversion().build < 22000:
             return
         def colorref(c: QColor) -> ctypes.c_uint:
             return ctypes.c_uint(c.red() | c.green() << 8 | c.blue() << 16)
 
         hwnd = ctypes.c_void_p(int(w.winId()))
-        dwm = ctypes.windll.dwmapi  # type: ignore[attr-defined]
+        dwm = ctypes.windll.dwmapi
         for attribute, color in ((35, w.palette().color(QPalette.ColorRole.Window)),      # DWMWA_CAPTION_COLOR
                                  (36, QColor(tokens().text))):                  # DWMWA_TEXT_COLOR
             value = colorref(color)

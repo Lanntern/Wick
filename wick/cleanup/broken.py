@@ -16,6 +16,7 @@ import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from .. import tools
 from ..formats import AUDIO, AUDIO_EXTS, AVIF, DOCUMENT, EXT_KIND, HEIC, IMAGE_KINDS, VIDEO, VIDEO_EXTS, sniff
@@ -177,7 +178,7 @@ def _check_media(path: Path, thorough: bool) -> tuple[str, str] | None:
         return None
     if p.returncode != 0 or not p.stdout.strip():
         return UNREADABLE, "Can't be played: " + (_ff_reason(p.stderr) or "no sound or picture found")
-    args = [ffmpeg, "-nostdin", "-v", "warning"] + ([] if thorough else ["-sseof", "-3"]) + \
+    args = [ffmpeg, *tools.FFMPEG_BASE, "-v", "warning"] + ([] if thorough else ["-sseof", "-3"]) + \
         ["-i", str(path), "-map", "0:v:0?", "-map", "0:a:0?", "-f", "null", "-"]
     try:
         p = tools.run(args, timeout=3600 if thorough else 60, check=False)
@@ -235,7 +236,7 @@ def check_file(path: Path, size: int, thorough: bool = False) -> tuple[str, str]
     return None
 
 
-def find_broken(roots: list[Path], thorough: bool = False, progress: Callable | None = None,
+def find_broken(roots: list[Path], thorough: bool = False, progress: Callable[..., Any] | None = None,
                 cancel: threading.Event | None = None) -> ScanResult:
     files = []
     for p, st in walk_files(roots, cancel=cancel):
