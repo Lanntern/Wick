@@ -20,7 +20,7 @@ from . import steps, tools
 from .fileops import link_or_copy, remove_quietly, temp_name
 from .formats import BMP, GIF, HEIC, JPEG, PNG, TIFF, WEBP, ImageInfo, human, register_heif
 from .plan import Plan
-from .settings import Settings
+from .settings import ImageSettings
 
 
 class VerificationFailed(RuntimeError):
@@ -41,7 +41,7 @@ class Ctx:
     kind: str
     info: ImageInfo | None         # (None: not read, such as a file converted straight from another format)
     plan: Plan
-    s: Settings
+    s: ImageSettings
     out: Path
     staged: Path = None  # type: ignore[assignment]
     temps: list[Path] = field(default_factory=list)
@@ -80,7 +80,7 @@ SMART_ROUTES = {"jxl", "webp", "avif", "heic", "jpeg", "png_quant"}
 SMART_QUALITIES = [96, 93, 90, 88, 85, 82, 79, 76, 72, 68, 64, 60, 55, 50]  # best quality first
 
 
-def convert_image(src: Path, kind: str, info, plan: Plan, s: Settings) -> Path:
+def convert_image(src: Path, kind: str, info, plan: Plan, s: ImageSettings) -> Path:
     """Encode ``src`` per ``plan`` into a temp file next to it, verify, return its path.
 
     With Smart quality (lossy static images), searches for the most compressed quality
@@ -112,7 +112,7 @@ def convert_image(src: Path, kind: str, info, plan: Plan, s: Settings) -> Path:
 FIT_QUALITIES = [95, 92, 90, 87, 85, 82, 80, 77, 75, 72, 70, 65, 60, 55, 50, 45, 40]   # best first
 
 
-def _convert_to_fit(src: Path, kind: str, info, plan: Plan, s: Settings, limit: int) -> Path:
+def _convert_to_fit(src: Path, kind: str, info, plan: Plan, s: ImageSettings, limit: int) -> Path:
     """The best quality that fits under ``limit`` bytes; if even low quality doesn't, smaller dimensions too."""
 
 
@@ -120,7 +120,7 @@ def _convert_to_fit(src: Path, kind: str, info, plan: Plan, s: Settings, limit: 
     try:
         def attempt(q: int, resize=None) -> Path:
             p = dataclasses.replace(plan, resize=resize) if resize is not None else plan
-            out = _convert_once(src, kind, info, p, dataclasses.replace(s, image_quality=q),
+            out = _convert_once(src, kind, info, p, s.with_image_quality(q),
                                 label=f"Trying quality {q} to fit under {human(limit)}")
             outputs.append(out)
             return out
@@ -161,7 +161,7 @@ def _convert_to_fit(src: Path, kind: str, info, plan: Plan, s: Settings, limit: 
         raise
 
 
-def _convert_smart(src: Path, kind: str, info, plan: Plan, s: Settings) -> Path:
+def _convert_smart(src: Path, kind: str, info, plan: Plan, s: ImageSettings) -> Path:
 
     from . import quality
 
@@ -174,7 +174,7 @@ def _convert_smart(src: Path, kind: str, info, plan: Plan, s: Settings) -> Path:
         reference = _intermediate_png(ref_ctx)
 
         def attempt(q: int) -> tuple[bool, tuple[Path, quality.Score]]:
-            out = _convert_once(src, kind, info, plan, dataclasses.replace(s, image_quality=q),
+            out = _convert_once(src, kind, info, plan, s.with_image_quality(q),
                                 label=f"Trying quality {q} (Smart quality looks for the smallest that looks the same)")
             outputs.append(out)
             by_quality[q] = out
@@ -188,7 +188,7 @@ def _convert_smart(src: Path, kind: str, info, plan: Plan, s: Settings) -> Path:
             q = SMART_QUALITIES[0]
             out = by_quality.get(q)          # the attempt at this quality (not just any attempt)
             if out is None or not out.exists():
-                out = _convert_once(src, kind, info, plan, dataclasses.replace(s, image_quality=q))
+                out = _convert_once(src, kind, info, plan, s.with_image_quality(q))
                 outputs.append(out)
             plan.outcome = f"quality {q} (target not reached)"
         else:
@@ -206,7 +206,7 @@ def _convert_smart(src: Path, kind: str, info, plan: Plan, s: Settings) -> Path:
         remove_quietly(*ref_ctx.temps)
 
 
-def measure_quality(src: Path, kind: str, info, plan: Plan, s: Settings, out: Path):
+def measure_quality(src: Path, kind: str, info, plan: Plan, s: ImageSettings, out: Path):
     """Perceptual score of ``out`` against the (resized) original, as Smart quality measures it."""
     from . import quality
 
@@ -222,7 +222,7 @@ def measure_quality(src: Path, kind: str, info, plan: Plan, s: Settings, out: Pa
         remove_quietly(*ctx.temps)
 
 
-def _convert_once(src: Path, kind: str, info, plan: Plan, s: Settings, label: str = "") -> Path:
+def _convert_once(src: Path, kind: str, info, plan: Plan, s: ImageSettings, label: str = "") -> Path:
     if kind == HEIC or plan.route == "heic":
         register_heif()
     ctx = Ctx(src, kind, info, plan, s, temp_name(src.parent, plan.target_ext))

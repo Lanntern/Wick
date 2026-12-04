@@ -105,6 +105,10 @@ The lint job checks most of these; the rest are here so a change doesn't have to
     called, they pick up the replacement.
 - **Private names stay private:** `_name` is for its own module. If another module needs it, give it a
   public name (`tests/test_code_rules.py` checks).
+- **Settings:** `Settings` stays one flat class (saved settings, presets and the MCP server use that form). The
+  picture, video and audio code takes the view of it for its area (`ImageSettings`, `VideoSettings`,
+  `AudioSettings` in `wick/settings.py`); a new setting it reads goes in that view too, and mypy points out the
+  rest.
 - **Errors:** catch the error you expect (`OSError`, `sqlite3.Error`, `tools.ToolError`...). A catch-all
   (`except Exception`) is for code that reads untrusted files or third-party libraries that can raise anything;
   it carries `# noqa: BLE001 - why`, and writes the error to the log (`log.ignored("where")`), re-raises, or

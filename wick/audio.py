@@ -25,7 +25,7 @@ from .images import VerificationFailed
 from .log import ignored
 from .plan import Plan
 from .probe import AudioInfo, probe_audio
-from .settings import Settings
+from .settings import AudioSettings
 
 LOSSLESS_CODECS = {"flac", "alac", "ape", "wavpack", "tta", "mlp", "truehd", "wmalossless", "shorten"}
 
@@ -82,7 +82,7 @@ def cd_target(info: AudioInfo) -> tuple[int | None, int | None]:
     return rate, bits
 
 
-def flac_problem(info: AudioInfo, s: Settings) -> str:
+def flac_problem(info: AudioInfo, s: AudioSettings) -> str:
     """Why this source can't be stored losslessly as FLAC ("" if it can)."""
     if s.audio_cd_quality and cd_target(info)[1]:
         return ""  # becomes 16-bit anyway
@@ -212,7 +212,7 @@ def settings_tag(fmt: str, kbps: int, speech: bool) -> str:
     return "; ".join(x for x in (__version__, f"{fmt} {kbps}k" if kbps else fmt, "speech" if speech else "") if x)
 
 
-def build_args(src: Path, dst: Path, info: AudioInfo, s: Settings, fmt: str, mono: bool,
+def build_args(src: Path, dst: Path, info: AudioInfo, s: AudioSettings, fmt: str, mono: bool,
                meta: Path | None = None, kbps: int = 0, rate: int = 0, channels: int = 0,
                pictures: list | None = None, speech: bool = False) -> list[str]:
     """``kbps``, ``rate`` and ``channels`` (Convert's per-file settings) override the automatic choices.
@@ -470,7 +470,7 @@ def verify_audio(src: Path, info: AudioInfo, out: Path, fmt: str, mono: bool, ex
         raise VerificationFailed("result doesn't decode cleanly")
 
 
-def convert_audio(src: Path, info: AudioInfo, plan: Plan, s: Settings,
+def convert_audio(src: Path, info: AudioInfo, plan: Plan, s: AudioSettings,
                   on_progress: Callable[[float], None] | None = None,
                   cancel: threading.Event | None = None, kbps: int = 0, rate: int = 0, channels: int = 0) -> Path:
     """Encode to a temp file next to ``src``, verify it, and return its path."""
