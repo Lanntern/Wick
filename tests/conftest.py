@@ -24,7 +24,13 @@ from wick import tools  # noqa: E402
 
 def pytest_collection_modifyitems(items):
     """Tests marked ``runs_long`` first: with parallel workers, a long test that starts last leaves the others
-    idle while it finishes. (Every worker sorts the same way, so they still agree on the order.)"""
+    idle while it finishes. (Every worker sorts the same way, so they still agree on the order.)
+
+    The tests in one GUI file share its window, so with ``--dist loadgroup`` they stay on one worker."""
+    for item in items:
+        path = Path(str(item.fspath))
+        if path.parent.name == "gui" and item.get_closest_marker("xdist_group") is None:
+            item.add_marker(pytest.mark.xdist_group(f"gui-{path.stem}"))
     items.sort(key=lambda item: item.get_closest_marker("runs_long") is None)
 
 

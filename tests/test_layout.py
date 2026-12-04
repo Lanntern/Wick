@@ -12,6 +12,7 @@ pytest.importorskip("PySide6")
 SCRIPT = Path(__file__).with_name("layout_check.py")
 
 
+@pytest.mark.runs_long      # (a window at every size, light and dark, in its own process)
 @pytest.mark.parametrize("scale", [1.0, 1.25, 1.5])
 def test_nothing_squeezed_cut_off_or_overlapping(scale):
     from PySide6.QtWidgets import QApplication

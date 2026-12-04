@@ -1,8 +1,22 @@
 # CI checks
 
-The required job names stay `lint`, `linux` and `windows`. Both platforms run the full test suite.
-New PR pushes cancel superseded runs; packaging runs on main, version tags and manual dispatch only.
-macOS runs as its own check (`macos.yml`), and inside this workflow only for version tags.
+The required job names stay `lint`, `linux` and `windows`; `windows-gui` runs the Windows GUI tests beside
+`windows` (the core tests). Both platforms run the full test suite. New PR pushes cancel superseded runs;
+packaging runs on main, version tags and manual dispatch only. macOS runs as its own check (`macos.yml`), and
+inside this workflow only for version tags.
+
+## Quick CI for small changes
+
+A pull request with the `quick-ci` label runs only `lint` and `linux`: `windows`, `windows-gui` and `macos`
+show as skipped (GitHub counts a skipped required check as passed). Use it for changes that can't behave
+differently on Windows or a Mac: wording, comments, a test-only fix, Linux-only code. The label is read when a
+commit is pushed, so add it before pushing (adding or removing it alone starts nothing). Main runs every check
+again after the merge.
+
+## Thorough checks on main
+
+`WICK_THOROUGH` is set on main, version tags and manual runs. Pull requests read the file table of a small NTFS
+drive CI makes (seconds); with it set, the whole system drive is read too (millions of records, about 90 s).
 
 ## Test coverage
 
@@ -17,8 +31,13 @@ own share is in its job summary. Mac-only code shows as not run.
   pip, several times faster); its download cache is keyed on the requirements files.
 - mypy restores its incremental cache from a compatible earlier run. The key includes its pinned version,
   runtime requirements and configuration; source changes are checked by mypy itself.
-- Windows starts Everything before installing Python dependencies and runs the GUI tests before waiting for its
-  index, so indexing overlaps that work.
+- Windows starts Everything before installing Python dependencies, so indexing overlaps that work.
+- The Windows GUI tests have their own job, beside the core tests. There they run one at a time (the windows
+  share one real desktop, and keyboard focus can't be shared); the three layout checks run side by side.
+- On Linux (offscreen, nothing shared) the GUI tests run in parallel too, each file's tests on one worker
+  (they share that file's window: `tests/conftest.py` groups them).
+- Each GUI file's window is deleted when the file is done. Closed windows used to stay alive, and every later
+  theme change restyled all of them: the last files ran several times slower.
 - Core/integration tests run in parallel, one worker per CPU (pytest-xdist, `--dist loadgroup`).
 - Core/integration tests and the main GUI/style/layout tests run in separate Python processes, without
   repeating dependency installation. This limits state leaking between media workers and the GUI tests.
@@ -49,4 +68,4 @@ per process) and its own Qt application. Recycle Bin tests only look up the file
 original paths. What's still shared across processes is grouped: tests that write the signed-in user's registry
 (Explorer menus, Default apps, notifications, the jump list) carry `xdist_group("windows-shell")`, so one worker
 runs them one after another. A new test that changes shared Windows state needs that marker too (or its own
-group). The GUI, style and layout tests stay in one process.
+group). The GUI, style and layout tests run in their own pytest process.

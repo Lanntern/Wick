@@ -52,7 +52,7 @@ def _widest(widget) -> str:
 def win(tmp_path_factory):
     ini = tmp_path_factory.mktemp("qsettings") / "settings.ini"
     os.environ["WICK_SETTINGS_FILE"] = str(ini)
-    from PySide6.QtCore import QSettings
+    from PySide6.QtCore import QEvent, QSettings
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])
@@ -73,6 +73,8 @@ def win(tmp_path_factory):
     yield w
     w._quitting = True
     w.close()
+    w.deleteLater()           # (closing only hides it: every later theme change would restyle it, and the
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)    # last test files ran several times slower)
     app.processEvents()
     os.environ.pop("WICK_SETTINGS_FILE", None)
 

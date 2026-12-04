@@ -46,4 +46,6 @@ permissions:
 
 jobs:
   macos:
+    # (A pull request labelled "quick-ci" runs only lint and Linux: see build.yml.)
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'quick-ci') }}
     uses: ./.github/workflows/macos-build.yml

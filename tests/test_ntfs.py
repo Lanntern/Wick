@@ -85,11 +85,9 @@ def test_not_ntfs_is_refused(tmp_path):
         ntfs.Volume(fh)
 
 
-@pytest.mark.runs_long       # (about 40 s on CI: started first, so the other workers finish around it)
-@pytest.mark.skipif(os.name != "nt" or not ntfs.is_admin(), reason="needs Windows, as administrator")
-def test_the_real_system_drive():
-    """CI's Windows runner is an administrator: read C:'s real file table and find a file made just now."""
-    with tempfile.NamedTemporaryFile(dir=os.environ.get("TEMP"), suffix=".jpg", delete=False) as t:
+def _read_real_drive(folder: str, at_least: int) -> None:
+    """Read the file table of the drive ``folder`` is on, through Windows, and find a file made just now."""
+    with tempfile.NamedTemporaryFile(dir=folder, suffix=".jpg", delete=False) as t:
         t.write(b"x" * 12345)
     try:
         with ntfs.open_volume(ntfs.drive_of(Path(t.name))) as f:
@@ -97,6 +95,25 @@ def test_the_real_system_drive():
         parts = list(Path(os.path.realpath(t.name)).parts[1:])
         found = tree.find(parts)
         assert found is not None and tree.nodes[found].size == 12345
-        assert len(tree.nodes) > 10000
+        assert len(tree.nodes) > at_least
     finally:
         os.unlink(t.name)
+
+
+@pytest.mark.skipif(os.name != "nt" or not ntfs.is_admin(), reason="needs Windows, as administrator")
+def test_a_real_ntfs_drive():
+    """CI makes a small NTFS drive and sets WICK_NTFS_DIR: the same reading as below, in seconds."""
+    folder = os.environ.get("WICK_NTFS_DIR")
+    if not folder or not os.path.isdir(folder):
+        pytest.skip("needs a small NTFS drive (WICK_NTFS_DIR)")
+    _read_real_drive(folder, at_least=10)
+
+
+@pytest.mark.runs_long       # (about 90 s on CI's runner: started first, so the other workers finish around it)
+@pytest.mark.skipif(os.name != "nt" or not ntfs.is_admin(), reason="needs Windows, as administrator")
+def test_the_real_system_drive():
+    """C:'s whole file table (millions of records on CI's runner). Main and version tags only (WICK_THOROUGH):
+    pull requests read the small drive above."""
+    if not os.environ.get("WICK_THOROUGH"):
+        pytest.skip("the whole system drive is read on main and version tags (WICK_THOROUGH)")
+    _read_real_drive(os.environ.get("TEMP") or tempfile.gettempdir(), at_least=10000)
