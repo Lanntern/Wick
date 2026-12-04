@@ -18,6 +18,13 @@ Then get the encoders:
 
 Start the app with `wick`.
 
+Optional, for fast whole-drive scans on Windows: the native NTFS file table reader (`native/mft`, Rust).
+Without it the same reader runs in Python, about ten times slower. With [Rust](https://rustup.rs) installed:
+
+```bash
+pip install ./native/mft
+```
+
 ## Reporting problems
 
 - **Bugs:** open an issue with what you did, what happened, and what you expected. Settings → About → About
@@ -82,6 +89,7 @@ wick/
   cli.py           command line
   gui/             PySide6 desktop app (compress, preview, watch folders, history, settings, tray)
 scripts/fetch_tools.py   download Windows encoders
+native/mft/              NTFS file table records in Rust (optional: wick/ntfs.py does the same in Python)
 ```
 
 ### Code conventions

@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "wick-mft"
+version = "1.0.0"
+description = "Wick's NTFS file table (MFT) record parser, in native code (optional: wick/ntfs.py does the same in Python)"
+license = "GPL-3.0-only"
+requires-python = ">=3.11"
+
+[tool.maturin]
+module-name = "wick_mft"

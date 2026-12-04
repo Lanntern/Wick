@@ -127,3 +127,97 @@ def test_the_real_system_drive(record_property):
     if not os.environ.get("WICK_THOROUGH"):
         pytest.skip("the whole system drive is read on main and version tags (WICK_THOROUGH)")
     _read_real_drive(os.environ.get("TEMP") or tempfile.gettempdir(), at_least=10000, record_property=record_property)
+
+
+# ---------------------------------------------------------------- the native parser (native/mft)
+
+def _records(image):
+    """Every record slot of the image's file table, as read from the volume."""
+    with open(image, "rb") as f:
+        vol = ntfs.Volume(f)
+        run_list, size = ntfs._mft_runs(vol)
+        return vol, [r for i in range(size // vol.record_size) if (r := ntfs._read_record(vol, run_list, i))]
+
+
+def _python_parse(vol, records, first=0):
+    nodes: dict = {}
+    pending: dict = {}
+    try:
+        for k, raw in enumerate(records):
+            ntfs._parse(vol, raw, first + k, nodes, pending)
+    except Exception:   # noqa: BLE001 - a record that runs past its end: both parsers must refuse it
+        return "error"
+    for base, size in pending.items():
+        if base in nodes and not nodes[base].is_dir and not nodes[base].size:
+            nodes[base].size = size
+    return [(i, n.name, n.parent, n.is_dir, n.size, n.mtime, n.attrs) for i, n in nodes.items()]
+
+
+def _native_parse(vol, records, first=0):
+    p = ntfs._native.Parser(vol.record_size, vol.sector)
+    try:
+        p.feed(b"".join(records), first)
+    except ValueError:
+        return "error"
+    return [tuple(t) for t in p.finish()]
+
+
+native = pytest.mark.skipif(ntfs._native is None and not os.environ.get("WICK_REQUIRE_NATIVE"),
+                            reason="the native parser isn't built (native/mft)")
+
+
+def test_the_native_parser_is_built_where_ci_needs_it():
+    if os.environ.get("WICK_REQUIRE_NATIVE"):
+        assert ntfs._native is not None, "wick_mft isn't installed (build native/mft)"
+
+
+@native
+def test_the_native_parser_reads_the_volume_the_same(image, monkeypatch):
+    with open(image, "rb") as f:
+        fast = ntfs.read_tree(f, chunk_records=7)        # (chunks that split the table unevenly)
+    monkeypatch.setattr(ntfs, "_native", None)
+    with open(image, "rb") as f:
+        slow = ntfs.read_tree(f)
+    assert fast.nodes == slow.nodes
+    assert len(fast.nodes) > 30
+
+
+@native
+def test_the_native_parser_agrees_on_damaged_records(image):
+    """Each record with bytes changed at random (offsets, lengths, names, fixups): the same answer, or both
+    refuse it."""
+    import random
+
+    vol, records = _records(image)
+    assert _native_parse(vol, records) == _python_parse(vol, records)
+    rng = random.Random(1234)
+    used = [r for r in records if r[:4] == b"FILE"]
+    for _ in range(4000):
+        raw = bytearray(rng.choice(used))
+        for _ in range(rng.choice((1, 2, 4, 16))):
+            at = rng.choice((rng.randrange(len(raw)), rng.randrange(0x14, 0x30), rng.randrange(0x38, 0x200)))
+            raw[at] = rng.randrange(256) if rng.random() < 0.7 else rng.choice((0, 0xFF, 0x80, 0x30, 0x10, 0x01))
+        index = rng.choice((ntfs.ROOT, rng.randrange(1000)))
+        want = _python_parse(vol, [bytes(raw)], index)
+        assert _native_parse(vol, [bytes(raw)], index) == want, (index, bytes(raw).hex())
+
+
+
+@native
+def test_both_parsers_refuse_an_attribute_cut_off_by_the_records_end(image):
+    vol, records = _records(image)
+    raw = bytearray(next(r for r in records if r[:4] == b"FILE"))
+    end = vol.record_size - 16
+    raw[0x14:0x16] = end.to_bytes(2, "little")                    # the first attribute: the record's last 16 bytes
+    raw[end:end + 10] = (0x80).to_bytes(4, "little") + (16).to_bytes(4, "little") + bytes([1, 0])   # non-resident
+    assert _python_parse(vol, [bytes(raw)]) == "error"
+    assert _native_parse(vol, [bytes(raw)]) == "error"
+
+
+@native
+def test_the_native_parser_decodes_names_like_python():
+    from wick_mft import _utf16_for_tests as utf16
+
+    for raw in (b"a\x00b\x00", b"\x00\xd8", b"\x00\xd8a", b"\x00\xdca\x00", b"\x00\xd8\x00\xdc", b"\x00\xd8a\x00b",
+                b"a", b"", b"\x3d\xd8\x00\xde", b"\x3d\xd8\x3d\xd8\x00\xde", b"\x00\xdc\x00"):
+        assert utf16(raw) == raw.decode("utf-16-le", "replace"), raw
