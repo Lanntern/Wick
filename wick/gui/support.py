@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout
 from .. import APP_NAME
 from ..about import DONATE_URL
 from ..formats import human
+from .prefs import stored
 from .style import Space, Type
 from .widgets import button, text
 
@@ -34,18 +35,18 @@ def note_start(qs, now: float | None = None) -> None:
 
 def note_saved(qs, total: int) -> int:
     """Record History's current total; returns the most ever saved (history can be pruned or undone later)."""
-    most = max(int(qs.value(SAVED_MOST, 0, int)), int(total))
+    most = max(stored(qs, SAVED_MOST, 0), int(total))
     qs.setValue(SAVED_MOST, most)
     return most
 
 
 def due(qs, now: float | None = None) -> bool:
     """Time to ask: not asked before, around for a day, and 10 GB or more saved."""
-    if qs.value(ASKED, False, bool):
+    if stored(qs, ASKED, False):
         return False
     now = time.time() if now is None else now
-    first = float(qs.value(FIRST_SEEN, now, float))
-    return now - first >= MIN_AGE and int(qs.value(SAVED_MOST, 0, int)) >= MIN_SAVED
+    first = stored(qs, FIRST_SEEN, now)
+    return now - first >= MIN_AGE and stored(qs, SAVED_MOST, 0) >= MIN_SAVED
 
 
 class SupportDialog(QDialog):

@@ -35,6 +35,7 @@ from .filelist import (
     set_sort_keys,
     top_items,
 )
+from .prefs import stored
 from .space_card import SpaceCard
 from .style import Space, Type, safe_filter
 from .thumbs import HoverPreviewer
@@ -201,7 +202,7 @@ class HomeTab(Page):
         self._opps, self._side = card, side
 
         self.hover = HoverPreviewer(self.tree, self._hover_info, self)
-        self.hover.enabled = self.qs.value("hover_preview", True, bool)
+        self.hover.enabled = stored(self.qs, "hover_preview", True)
         self._show_folders()
         self._update_send()
 

@@ -43,6 +43,7 @@ from ..settings import Settings
 from .dialogs import ask, dialog_buttons, dialog_layout, inform, primary_button
 from .filejob_page import ROLE_ROW, FileJobPage, option_row, set_visible
 from .filelist import MenuAction, MenuEntry, top_items
+from .prefs import stored
 from .settings_panel import BIN_NAME, METADATA_CHOICES, NAME_TIP
 from .style import Space, Type
 from .widgets import Card, button, text
@@ -103,26 +104,26 @@ class ConvertTab(FileJobPage):
         qs = self.qs
         images = [(f"{v[0]}", k) for k, v in convert.IMAGE_TARGETS.items()] + [("Don't convert", "none")]
         videos = [(v[0], k) for k, v in convert.VIDEO_TARGETS.items()] + [("Don't convert", "none")]
-        self.image_target = _combo(images, qs.value("convert/image", "png", str), "Format for images")
-        self.video_target = _combo(videos, qs.value("convert/video", "mp4_h264", str), "Format for videos")
+        self.image_target = _combo(images, stored(qs, "convert/image", "png"), "Format for images")
+        self.video_target = _combo(videos, stored(qs, "convert/video", "mp4_h264"), "Format for videos")
         audios = [(v[0], k) for k, v in convert.AUDIO_TARGETS.items()] + [("Don't convert", "none")]
-        self.audio_target = _combo(audios, qs.value("convert/audio", "mp3", str), "Format for music and other audio")
+        self.audio_target = _combo(audios, stored(qs, "convert/audio", "mp3"), "Format for music and other audio")
         docs = [(v[0], k) for k, v in convert.DOCUMENT_TARGETS.items()] + [("Don't convert", "none")]
-        self.document_target = _combo(docs, qs.value("convert/document", "docx", str),
+        self.document_target = _combo(docs, stored(qs, "convert/document", "docx"),
                                       "Format for documents (Word, OpenDocument, Markdown, web pages, EPUB, RTF)")
         fonts = [(v[0], k) for k, v in convert.FONT_TARGETS.items()] + [("Don't convert", "none")]
-        self.font_target = _combo(fonts, qs.value("convert/font", "none", str),
+        self.font_target = _combo(fonts, stored(qs, "convert/font", "none"),
                                   "Font output. WOFF2 is for websites, and More Settings can make smaller "
                                   "Latin-only fonts.")
         pdfs = [(convert.PDF_TARGETS[k][0], k) for k in convert.PDF_PAGE_TARGETS] + [("Don't convert", "none")]
-        self.pdf_target = _combo(pdfs, qs.value("convert/pdf", "none", str),
+        self.pdf_target = _combo(pdfs, stored(qs, "convert/pdf", "none"),
                                  "PDF output. Right-click a PDF to rotate pages, set a password or combine files.")
         self.quality = QSpinBox()
         self.quality.setRange(1, 100)
-        self.quality.setValue(qs.value("convert/quality", 90, int))
+        self.quality.setValue(stored(qs, "convert/quality", 90))
         self.quality.setToolTip("For lossy formats (JPEG, WebP, AVIF, JPEG XL, HEIC)")
         self.lossless = QCheckBox("Lossless")
-        self.lossless.setChecked(qs.value("convert/lossless", False, bool))
+        self.lossless.setChecked(stored(qs, "convert/lossless", False))
         self.lossless.setToolTip("WebP and JPEG XL can store images losslessly")
         more = button("More Settings…", "", None, "Image size, video resolution and frame rate, audio bitrate, "
                                                   "sample rate and channels")
@@ -132,23 +133,23 @@ class ConvertTab(FileJobPage):
                                       ("Audio to", self.audio_target), ("Documents to", self.document_target),
                                       ("PDFs to", self.pdf_target), ("Fonts to", self.font_target),
                                       ("Quality", self.quality), ("", self.lossless)))
-        self.output = _combo(OUTPUT_CHOICES, qs.value("convert/output", "beside", str))
-        self.suffix = QLineEdit(qs.value("convert/suffix", "_converted", str))
+        self.output = _combo(OUTPUT_CHOICES, stored(qs, "convert/output", "beside"))
+        self.suffix = QLineEdit(stored(qs, "convert/suffix", "_converted"))
         self.suffix.setMaximumWidth(Space.XXL * 5)
 
         self.suffix.setToolTip(NAME_TIP)
         self.suffix.setAccessibleName("New name")
-        self.folder = QLineEdit(qs.value("convert/folder", "", str))
+        self.folder = QLineEdit(stored(qs, "convert/folder", ""))
         self.folder.setPlaceholderText("Output folder")
         self.folder.setAccessibleName("Output folder")
         pick = button("…", "", None, "Choose the output folder")
         pick.clicked.connect(self._pick_folder)
-        self.metadata = _combo(METADATA_CHOICES, qs.value("convert/metadata", "keep", str))
+        self.metadata = _combo(METADATA_CHOICES, stored(qs, "convert/metadata", "keep"))
         self.originals = _combo([("Leave them where they are", "keep"), ("Move them to a folder", "move")],
-                                qs.value("convert/originals", "keep", str),
+                                stored(qs, "convert/originals", "keep"),
                                 "After converting, each original can go into a folder of your choosing (History "
                                 "can put it back)")
-        self.originals_dir = QLineEdit(qs.value("convert/originals_dir", "", str))
+        self.originals_dir = QLineEdit(stored(qs, "convert/originals_dir", ""))
         self.originals_dir.setPlaceholderText("Folder for the originals")
         self.originals_dir.setAccessibleName("Folder for the originals")
         pick_orig = button("…", "", None, "Choose the folder the originals go into")
@@ -158,9 +159,9 @@ class ConvertTab(FileJobPage):
                                       ("Originals", self.originals), ("", (self.originals_dir, pick_orig)),
                                       ("Metadata", self.metadata)))
         self.dates = QCheckBox("Keep original file dates")
-        self.dates.setChecked(qs.value("convert/dates", True, bool))
+        self.dates.setChecked(stored(qs, "convert/dates", True))
         self.smaller = QCheckBox("Only keep a result if it's smaller")
-        self.smaller.setChecked(qs.value("convert/smaller", True, bool))
+        self.smaller.setChecked(stored(qs, "convert/smaller", True))
         card.lay.addLayout(option_row(("", self.dates), ("", self.smaller), ("", self.more_btn),
                                       ("", self._presets_button())))
 
@@ -391,21 +392,26 @@ class ConvertTab(FileJobPage):
 
     def opts(self) -> convert.ConvertOptions:
         """The page's settings (files with their own settings use those instead: ``opts_for``)."""
+        def number(key: str) -> int:
+            return stored(self.qs, f"convert/{key}", 0)
+
         return convert.ConvertOptions(self.image_target.currentData(), self.video_target.currentData(),
                                       self.quality.value(), self.lossless.isChecked() and self.lossless.isEnabled(),
                                       self.smaller.isChecked(), self.audio_target.currentData(),
                                       self.document_target.currentData(),
-                                      **{k: self.qs.value(f"convert/{k}", 0, int) for k in self._EXTRA},
+                                      max_side=number("max_side"), video_height=number("video_height"),
+                                      video_fps=number("video_fps"), audio_kbps=number("audio_kbps"),
+                                      sample_rate=number("sample_rate"), channels=number("channels"),
                                       ico_sizes=self._saved_ico_sizes(), pdf_target=self.pdf_target.currentData(),
-                                      pdf_dpi=int(self.qs.value("convert/pdf_dpi", 150, int) or 150),
-                                      pdf_page=str(self.qs.value("convert/pdf_page", "picture", str)),
+                                      pdf_dpi=int(stored(self.qs, "convert/pdf_dpi", 150) or 150),
+                                      pdf_page=stored(self.qs, "convert/pdf_page", "picture"),
                                       font_target=self.font_target.currentData(),
-                                      font_latin=bool(self.qs.value("convert/font_latin", False, bool)),
-                                      comic_target=str(self.qs.value("convert/comic", "none", str)),
+                                      font_latin=stored(self.qs, "convert/font_latin", False),
+                                      comic_target=stored(self.qs, "convert/comic", "none"),
                                       archive_target=self._archive_target)
 
     def _saved_ico_sizes(self) -> tuple[int, ...]:
-        raw = str(self.qs.value("convert/ico_sizes", "16,32,48", str))
+        raw = stored(self.qs, "convert/ico_sizes", "16,32,48")
         sizes = tuple(sorted({int(x) for x in raw.split(",") if x.strip().isdigit() and 0 < int(x) <= 256}))
         return sizes or (16, 32, 48)
 

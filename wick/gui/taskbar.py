@@ -14,6 +14,7 @@ import sys
 
 from ..log import log
 from ..macobjc import Pool, cls, nsstring, sel, send
+from .prefs import stored
 from .style import icon_pixmap
 
 IS_WINDOWS = sys.platform == "win32"
@@ -116,11 +117,11 @@ class Taskbar:
     # ------------------------------------------------------------- settings
     @property
     def show_progress(self) -> bool:
-        return bool(self.qs.value("taskbar/progress", True, bool))
+        return stored(self.qs, "taskbar/progress", True)
 
     @property
     def show_buttons(self) -> bool:
-        return bool(self.qs.value("taskbar/buttons", True, bool))
+        return stored(self.qs, "taskbar/buttons", True)
 
     # ------------------------------------------------------------- COM
     def _taskbar(self):

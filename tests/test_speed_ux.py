@@ -331,7 +331,7 @@ def test_the_dock_badge_says_how_far_paused_or_failed():
     from wick.gui.taskbar import Taskbar
 
     tb = Taskbar.__new__(Taskbar)
-    tb.qs = SimpleNamespace(value=lambda key, default, kind: True)
+    tb.qs = SimpleNamespace(value=lambda key, *_: True)
     tb._jobs = {}
     assert tb.badge() == ""
     tb._jobs = {1: (None, "normal", 0.42)}

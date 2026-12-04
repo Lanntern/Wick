@@ -43,6 +43,7 @@ from .filelist import (
     top_items,
 )
 from .jobstatus import JobStatus, PauseControl
+from .prefs import stored
 from .settings_panel import BIN_NAME
 from .style import Space, Type, tokens
 from .thumbs import HoverPreviewer
@@ -152,7 +153,7 @@ class FileJobPage(Page):
         self.stack.addWidget(results)
         self.body.addWidget(self.stack, 1)
         self.hover = HoverPreviewer(self.tree, self._hover_info, self)
-        self.hover.enabled = window.qsettings.value("hover_preview", True, bool)
+        self.hover.enabled = stored(window.qsettings, "hover_preview", True)
         self._update()
 
     def shortcuts(self) -> list[tuple[str, Callable[[], object]]]:

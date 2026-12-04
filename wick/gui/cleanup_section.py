@@ -46,6 +46,7 @@ from .filelist import (
     set_sort_keys,
     top_items,
 )
+from .prefs import stored
 from .settings_panel import BIN_NAME
 from .style import Space, Type, tokens, ui_font
 from .thumbs import HoverPreviewer
@@ -295,7 +296,7 @@ class ToolSection(QWidget):
         self.summary.hide()              # (until there are results: the empty list says what to do)
         self.hide_unsuggested = QCheckBox("Hide not suggested")
         self.hide_unsuggested.setToolTip("Hide items that aren't suggested. Each item shows why it isn't.")
-        self.hide_unsuggested.setChecked(self.qs.value("cleanup/hide_not_suggested", True, bool))
+        self.hide_unsuggested.setChecked(stored(self.qs, "cleanup/hide_not_suggested", True))
         self.hide_unsuggested.toggled.connect(self._hide_toggled)
         self.hide_unsuggested.hide()                   # (only when something isn't suggested)
         summary_row = QHBoxLayout()
@@ -333,7 +334,7 @@ class ToolSection(QWidget):
                                       "Nothing listed yet. Press Scan to look for things to clean up.")
         results.lay.addWidget(self.tree, 1)
         self.hover = HoverPreviewer(self.tree, self._hover_info, self)
-        self.hover.enabled = self.qs.value("hover_preview", True, bool)
+        self.hover.enabled = stored(self.qs, "hover_preview", True)
 
         bar = QHBoxLayout()
         bar.setContentsMargins(Space.M, Space.S, Space.M, Space.M)
@@ -876,7 +877,7 @@ class ToolSection(QWidget):
         if action_id == actions.TAKEOUT:
             from PySide6.QtWidgets import QFileDialog
 
-            start = str(self.qs.value("cleanup/takeout/output", str(Path.home() / "Pictures"), str))
+            start = stored(self.qs, "cleanup/takeout/output", str(Path.home() / "Pictures"))
             out = QFileDialog.getExistingDirectory(self, "Merge the photos into", start)
             if not out:
                 return

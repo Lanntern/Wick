@@ -17,6 +17,7 @@ from PySide6.QtCore import QThread, QTimer, Signal
 from .. import APP_NAME, __version__, scanner
 from ..formats import human
 from ..log import log
+from .prefs import stored
 from .window_base import Mixin
 
 if TYPE_CHECKING:
@@ -29,9 +30,9 @@ class BackgroundMixin(Mixin):
         """Startup chores: file index on/off, history retention, stale index entries."""
         from .. import index, journal
 
-        index.set_enabled(bool(self.qsettings.value("index_enabled", True, bool)))
+        index.set_enabled(stored(self.qsettings, "index_enabled", True))
         try:
-            removed = journal.prune(float(str(self.qsettings.value("history_days", 0, int))))
+            removed = journal.prune(float(str(stored(self.qsettings, "history_days", 0))))
             if removed:
                 log.info("Removed %d run(s) older than the history limit", removed)
         except OSError:
@@ -48,7 +49,7 @@ class BackgroundMixin(Mixin):
 
         QTimer.singleShot(7000, prune_parts)
         self._recompress: QThread | None = None
-        if self.qsettings.value("appcompress/recompress", True, bool):
+        if stored(self.qsettings, "appcompress/recompress", True):
             QTimer.singleShot(3 * 60 * 1000, self.recompress_updated_games)  # after start-up settles
         self._recompress_timer = QTimer(self, interval=15 * 60 * 1000)
         self._recompress_timer.timeout.connect(self.recompress_updated_games)
@@ -75,9 +76,9 @@ class BackgroundMixin(Mixin):
             self.tray.messageClicked.connect(self._message_clicked)
 
     def _monthly_due(self) -> bool:
-        if not self.qsettings.value("monthly_check", False, bool) or self._monthly_running:
+        if not stored(self.qsettings, "monthly_check", False) or self._monthly_running:
             return False
-        if time.time() - float(str(self.qsettings.value("monthly/last", 0.0, float))) < self.MONTHLY_DAYS * 86400:
+        if time.time() - stored(self.qsettings, "monthly/last", 0.0) < self.MONTHLY_DAYS * 86400:
             return False
         if self.home.busy() or self.compress.busy():
             return False  # busy now: the next hourly look will try again
@@ -142,7 +143,7 @@ class BackgroundMixin(Mixin):
         """Drives that are almost full and haven't been mentioned today; mentions them (and clears caches in
         "clean" mode). Returns them."""
 
-        mode = str(self.qsettings.value("low_space", "notify", str))
+        mode = stored(self.qsettings, "low_space", "notify")
         if mode == "off" or self._low_space_busy:
             return []
         low = []
@@ -154,7 +155,7 @@ class BackgroundMixin(Mixin):
             key = "low_space/last/" + (drive.drive or str(drive)).replace("\\", "").replace("/", "root")
             if (
                 not self.almost_full(usage.total, usage.free)
-                or time.time() - float(str(self.qsettings.value(key, 0.0, float))) < 86400
+                or time.time() - stored(self.qsettings, key, 0.0) < 86400
             ):
                 continue
             self.qsettings.setValue(key, time.time())
@@ -201,12 +202,12 @@ class BackgroundMixin(Mixin):
     def _setup_power(self) -> None:
         from .. import power
 
-        power.ENABLED = bool(self.qsettings.value("keep_awake", True, bool))
+        power.ENABLED = stored(self.qsettings, "keep_awake", True)
 
-        scanner.FAST_DRIVES = bool(self.qsettings.value("fast_drive_scan", True, bool))
+        scanner.FAST_DRIVES = stored(self.qsettings, "fast_drive_scan", True)
         from .. import everything
 
-        everything.ENABLED = bool(self.qsettings.value("use_everything", True, bool))
+        everything.ENABLED = stored(self.qsettings, "use_everything", True)
         self.on_battery = power.on_battery()
         self._power_timer = QTimer(self, interval=15_000)
         self._power_timer.timeout.connect(self._poll_power)
@@ -222,7 +223,7 @@ class BackgroundMixin(Mixin):
 
     def battery_pause(self) -> bool:
         """Should jobs pause now? (On battery, and Settings › Pause on battery power is on.)"""
-        return bool(self.on_battery) and bool(self.qsettings.value("pause_on_battery", False, bool))
+        return bool(self.on_battery) and stored(self.qsettings, "pause_on_battery", False)
 
     def _setup_updates(self) -> None:
         """Show an update found earlier, and check again when Settings' frequency says so (in the background)."""
@@ -231,10 +232,10 @@ class BackgroundMixin(Mixin):
         self.sidebar.update_btn.clicked.connect(self._show_update)
         from .. import updates
 
-        cached = str(self.qsettings.value("updates/available", "", str))
+        cached = stored(self.qsettings, "updates/available", "")
         if cached and updates.newer(cached):  # remembered from an earlier check: no network needed
-            self.sidebar.set_update(cached, bool(self.qsettings.value("updates/security", False, bool)))
-        last = float(str(self.qsettings.value("updates/last_check", 0.0, float)))
+            self.sidebar.set_update(cached, stored(self.qsettings, "updates/security", False))
+        last = stored(self.qsettings, "updates/last_check", 0.0)
         if (
             updates.due(updates.frequency(self.qsettings), last, time.time())
             and os.environ.get("WICK_NO_NETWORK") != "1"
@@ -300,10 +301,10 @@ class BackgroundMixin(Mixin):
         from .. import updates
         from .dialogs import choose
 
-        version = self._release.version if self._release else self.qsettings.value("updates/available", "", str)
+        version = self._release.version if self._release else stored(self.qsettings, "updates/available", "")
         if not version:
             return
-        security = self._release.security if self._release else self.qsettings.value("updates/security", False, bool)
+        security = self._release.security if self._release else stored(self.qsettings, "updates/security", False)
         url = self._release.url if self._release else updates.PAGE
         notes = (self._release.notes.strip() if self._release else "")[:600]
         info = (
@@ -328,7 +329,7 @@ class BackgroundMixin(Mixin):
     def recompress_updated_games(self) -> None:
         """Games this app compressed get uncompressed files when they update: compress those again, in the
         background (games that are running, use DirectStorage or need administrator rights are skipped)."""
-        if not self.qsettings.value("appcompress/recompress", True, bool) or self.battery_pause():
+        if not stored(self.qsettings, "appcompress/recompress", True) or self.battery_pause():
             return
 
         from PySide6.QtCore import QThread
@@ -336,11 +337,11 @@ class BackgroundMixin(Mixin):
         from ..cleanup import appcompress
 
         self._refresh_game_watcher()
-        if self.qsettings.value("appcompress/idle_only", True, bool) and appcompress.idle_seconds() < 300:
+        if stored(self.qsettings, "appcompress/idle_only", True) and appcompress.idle_seconds() < 300:
             return
 
         try:
-            folder_preferences = json.loads(str(self.qsettings.value("appcompress/folder_options", "{}", str)))
+            folder_preferences = json.loads(stored(self.qsettings, "appcompress/folder_options", "{}"))
             if not isinstance(folder_preferences, dict):
                 folder_preferences = {}
             folder_preferences = {key: value for key, value in folder_preferences.items() if isinstance(value, dict)}
@@ -399,7 +400,7 @@ class BackgroundMixin(Mixin):
 
         folders = (
             [p for p, _ in appcompress.compressed_folders()]
-            if self.qsettings.value("appcompress/recompress", True, bool)
+            if stored(self.qsettings, "appcompress/recompress", True)
             else []
         )
         wanted = tuple(sorted({str(p.resolve()) for p in folders}))

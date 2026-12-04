@@ -28,6 +28,7 @@ from .background import BackgroundMixin
 from .compress_tab import CompressTab
 from .dialogs import ask
 from .home_tab import HomeTab
+from .prefs import stored
 from .shortcuts import ShortcutsMixin, native
 from .sidebar import Sidebar
 from .watch_tab import WatchTab
@@ -175,7 +176,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         if hasattr(hints, "colorSchemeChanged"):  # Windows switched light/dark: follow it at once
             hints.colorSchemeChanged.connect(lambda *_: self._system_theme_changed())
         self.sidebar.support_btn.clicked.connect(lambda: self.show_support())
-        self.compress.hover.enabled = bool(self.qsettings.value("hover_preview", True, bool))
+        self.compress.hover.enabled = stored(self.qsettings, "hover_preview", True)
         self.compress.update_summary()
 
         missing = [n for n, p in tools.tool_status().items() if not p and n not in tools.OPTIONAL_TOOLS]
@@ -206,8 +207,8 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         power.set_restart_after_update(self.watch.watching)
         self._update_tray(self.watch.watching)
 
-        self._welcome_pending = not self.qsettings.value("welcome_done", False, bool)
-        if self.qsettings.value("home/auto_analyze", True, bool) and not self._welcome_pending:
+        self._welcome_pending = not stored(self.qsettings, "welcome_done", False)
+        if stored(self.qsettings, "home/auto_analyze", True) and not self._welcome_pending:
             # (low priority: nobody pressed Scan; the first time, the welcome offers it instead)
             QTimer.singleShot(800, lambda: self.home.analyze(background=True))
         # Start with focus on the main action, not the sidebar.
@@ -304,7 +305,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         """The "star on GitHub / donate" window (the sidebar's Support link, or the one-time prompt)."""
         from . import support
 
-        dlg = support.SupportDialog(int(str(self.qsettings.value(support.SAVED_MOST, 0, int))), self, asked=asked)
+        dlg = support.SupportDialog(stored(self.qsettings, support.SAVED_MOST, 0), self, asked=asked)
         dlg.show()
         self._support_dialog = dlg
 
@@ -354,7 +355,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
     def _system_theme_changed(self) -> None:
         """Windows' light/dark setting changed: restyle now if the theme is "System" (and it really differs:
         restyling itself can echo this signal)."""
-        if self.qsettings.value("theme", "system", str) != "system":
+        if stored(self.qsettings, "theme", "system") != "system":
             return
         hints = QApplication.styleHints()
         dark = hints.colorScheme() == Qt.ColorScheme.Dark
@@ -408,7 +409,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
 
     # ------------------------------------------------------------------ settings
     def load_settings(self) -> Settings:
-        raw = str(self.qsettings.value("settings", "", str))
+        raw = stored(self.qsettings, "settings", "")
         try:
             return Settings.from_dict(json.loads(raw) if raw else None)
         except ValueError:
@@ -580,7 +581,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         if getattr(self, "_welcome_pending", False):
             self._welcome_pending = False
             QTimer.singleShot(300, self._welcome)  # once the window is on screen
-        elif not getattr(self, "_tradeoff_checked", False) and self.qsettings.value("welcome_done", False, bool):
+        elif not getattr(self, "_tradeoff_checked", False) and stored(self.qsettings, "welcome_done", False):
             self._tradeoff_checked = True  # (people who used Wick before the question existed)
             QTimer.singleShot(1500, self.ask_tradeoff)
 
@@ -605,7 +606,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
     def ask_tradeoff(self) -> None:
         """Once: smaller files, or faster? The answer sets JPEG XL effort and the processor speed for videos
         (both still in the compression options)."""
-        if self.qsettings.value(self.TRADEOFF_ASKED, False, bool):
+        if stored(self.qsettings, self.TRADEOFF_ASKED, False):
             return
         from .tradeoff_dialog import TradeoffDialog
 
@@ -674,7 +675,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         """A notification: a Windows notification when that's on (Settings › Integration; ``actions``:
         (label, open target) buttons, ``launch``: where clicking it goes), else a tray balloon. ``force``: show
         the tray icon for the balloon if it's hidden (the window is open)."""
-        if self.qsettings.value("notifications/native", True, bool):
+        if stored(self.qsettings, "notifications/native", True):
             from . import toasts
 
             if toasts.show(APP_NAME, message, actions, launch):
@@ -701,13 +702,13 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         game_watch = (
             watcher is not None
             and bool(watcher.folders)
-            and self.qsettings.value("appcompress/recompress", True, bool)
-            and self.qsettings.value("appcompress/tray", False, bool)
+            and stored(self.qsettings, "appcompress/recompress", True)
+            and stored(self.qsettings, "appcompress/tray", False)
         )
         keep_running = (
             not self._quitting
             and self.tray is not None
-            and ((self.watch.watching and self.qsettings.value("close_to_tray", True, bool)) or game_watch)
+            and ((self.watch.watching and stored(self.qsettings, "close_to_tray", True)) or game_watch)
         )
         if keep_running:
             self.save_settings()

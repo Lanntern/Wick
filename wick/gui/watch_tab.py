@@ -31,6 +31,7 @@ from ..settings import Settings
 from ..suggest import watch_suggestions
 from .controls import ToggleSwitch
 from .filelist import ListPlaceholder
+from .prefs import stored
 from .style import Size, Space, Type, icon
 from .watcher import FolderWatcher
 from .widgets import Card, FlowLayout, Page, button, clear_layout, hbox, text
@@ -136,7 +137,7 @@ class WatchTab(Page):
         folders_card.lay.addWidget(self.folders, 1)
         self.folders_empty = ListPlaceholder(self.folders)
         self.recursive = QCheckBox("Include subfolders")
-        self.recursive.setChecked(self.qs.value("watch_recursive", True, bool))
+        self.recursive.setChecked(stored(self.qs, "watch_recursive", True))
         self.recursive.toggled.connect(lambda v: (self.qs.setValue("watch_recursive", v), self._restart()))
         self.remove_btn = button("Remove", "", "minus", "Stop watching the selected folders", "Delete")
         self.remove_btn.clicked.connect(self.remove_folder)
@@ -180,7 +181,7 @@ class WatchTab(Page):
         self.body.addWidget(activity, 3)
 
         try:
-            self.folder_presets: dict[str, str] = dict(json.loads(self.qs.value("watch_presets", "{}", str)))
+            self.folder_presets: dict[str, str] = dict(json.loads(stored(self.qs, "watch_presets", "{}")))
         except (ValueError, TypeError):
             self.folder_presets = {}
         for f in self.qs.value("watch_folders", [], list) or []:
@@ -188,7 +189,7 @@ class WatchTab(Page):
                 self._add_item(f)
         self.refresh_presets()
         self.refresh_suggestions()
-        if self.qs.value("watch_enabled", False, bool) and self.folders.count():
+        if stored(self.qs, "watch_enabled", False) and self.folders.count():
             self.switch.setChecked(True)
         self._update_empty()
 

@@ -12,6 +12,7 @@ import json
 from typing import Any
 
 from .. import convert
+from .prefs import stored
 
 KEY = "convert/presets"
 # Kind of file (as in Explorer's menus) -> the option that says what it becomes.
@@ -20,7 +21,7 @@ KIND_FIELDS = {"image": "image_target", "video": "video_target", "audio": "audio
 
 def load(qs) -> dict[str, dict[str, Any]]:
     try:
-        data = json.loads(str(qs.value(KEY, "{}", str)) or "{}")
+        data = json.loads(stored(qs, KEY, "{}") or "{}")
     except ValueError:
         return {}
     return {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}

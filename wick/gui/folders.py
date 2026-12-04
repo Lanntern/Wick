@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from .dialogs import dialog_buttons, dialog_layout
+from .prefs import stored
 from .style import Size
 from .widgets import button, hbox
 
@@ -20,7 +21,7 @@ from .widgets import button, hbox
 def last_browse_dir(qs) -> str:
     """Where Add Folder / Add Files last were, on any page (else the home folder)."""
 
-    last = str(qs.value("browse/last_dir", "", str)) if qs is not None else ""
+    last = stored(qs, "browse/last_dir", "") if qs is not None else ""
     return last if last and os.path.isdir(last) else str(Path.home())
 
 

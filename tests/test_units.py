@@ -957,3 +957,17 @@ def test_an_ffmpeg_that_errors_and_hangs_is_stopped(tmp_path, monkeypatch):
     with pytest.raises(tools.ToolError) as err:
         tools.run_ffmpeg_progress([sys.executable, str(script)], 10.0)
     assert "stopped responding" in str(err.value.stderr if hasattr(err.value, "stderr") else err.value)
+
+
+def test_settings_are_read_with_the_defaults_type(tmp_path):
+    """gui.prefs.stored: the type comes from the default; anything that can't be read as it gives the default."""
+    from PySide6.QtCore import QSettings
+
+    from wick.gui.prefs import stored
+
+    ini = tmp_path / "s.ini"
+    ini.write_text("[General]\nflag=true\noff=false\nnumber=5\nratio=0.5\nword=hello\nbad=abc\n", encoding="utf-8")
+    qs = QSettings(str(ini), QSettings.Format.IniFormat)
+    assert stored(qs, "flag", False) is True and stored(qs, "off", True) is False
+    assert stored(qs, "number", 0) == 5 and stored(qs, "ratio", 0.0) == 0.5 and stored(qs, "word", "") == "hello"
+    assert stored(qs, "missing", 7) == 7 and stored(qs, "bad", 3) == 3     # unset, or not a number: the default

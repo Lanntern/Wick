@@ -21,6 +21,7 @@ from .filejob_page import FileJobPage, option_row
 from .filelist import fitter_of
 from .header import header_of
 from .metadata_scan import MetadataScan
+from .prefs import stored
 from .settings_panel import BIN_NAME
 from .style import tokens
 from .widgets import Card
@@ -66,18 +67,18 @@ class MetadataTab(FileJobPage):
         self.policy = QComboBox()
         for label, value in POLICIES:
             self.policy.addItem(label, value)
-        self.policy.setCurrentIndex(max(0, self.policy.findData(qs.value("meta/policy", "strip_gps", str))))
+        self.policy.setCurrentIndex(max(0, self.policy.findData(stored(qs, "meta/policy", "strip_gps"))))
         self.policy.setToolTip("Orientation and color profile are always kept so images look the same.")
         self.output = QComboBox()
         for label, value in OUTPUTS:
             self.output.addItem(label, value)
-        self.output.setCurrentIndex(max(0, self.output.findData(qs.value("meta/output", "replace", str))))
+        self.output.setCurrentIndex(max(0, self.output.findData(stored(qs, "meta/output", "replace"))))
         self.dates = QCheckBox("Keep original file dates")
-        self.dates.setChecked(qs.value("meta/dates", True, bool))
+        self.dates.setChecked(stored(qs, "meta/dates", True))
         self.show_filter = QComboBox()
         for label, value in SHOW_CHOICES:
             self.show_filter.addItem(label, value)
-        self.show_filter.setCurrentIndex(max(0, self.show_filter.findData(qs.value("meta/show", "all", str))))
+        self.show_filter.setCurrentIndex(max(0, self.show_filter.findData(stored(qs, "meta/show", "all"))))
         self.show_filter.setToolTip("Look through a folder and list the files that reveal something about you.")
         self.show_filter.currentIndexChanged.connect(self._filter_changed)
         card.lay.addLayout(option_row(("Show", self.show_filter), ("Remove", self.policy), ("Save", self.output),

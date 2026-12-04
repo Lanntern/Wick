@@ -14,6 +14,7 @@ from ..log import log_file
 from ..log import setup as setup_log
 from . import devmode, style
 from .main_window import MainWindow, app_icon, carry_over_settings, open_qsettings
+from .prefs import stored
 from .theme import apply_theme
 
 
@@ -134,7 +135,7 @@ def quick_compress_on() -> bool:
 
     path = os.environ.get("WICK_SETTINGS_FILE")
     qs = QSettings(path, QSettings.Format.IniFormat) if path else QSettings(APP_NAME, APP_NAME)
-    return bool(qs.value("explorer/quick", False, bool))
+    return stored(qs, "explorer/quick", False)
 
 
 def _mention_crash(win) -> None:
