@@ -89,7 +89,7 @@ def test_language_choice_shows_with_only_my_languages(win):
 
 def test_update_check_setting_and_notice(win):
     from wick import updates
-    from wick.gui.widgets import HelpTip
+    from wick.gui.controls import HelpTip
 
     page = win.app_settings
     assert page.update_frequency.currentData() == "weekly"  # the default

@@ -5,8 +5,9 @@ from __future__ import annotations
 from PySide6.QtWidgets import QButtonGroup, QDialog, QRadioButton
 
 from .. import tradeoff
+from .dialogs import dialog_buttons, dialog_layout
 from .style import Space, Type
-from .widgets import dialog_buttons, dialog_layout, text
+from .widgets import text
 
 
 class TradeoffDialog(QDialog):

@@ -18,8 +18,9 @@ from PySide6.QtWidgets import (
 )
 
 from .. import tools
+from .dialogs import dialog_buttons, primary_button
 from .style import Space, Type
-from .widgets import dialog_buttons, primary_button, text
+from .widgets import text
 
 STEP = 10            # slider steps per second
 

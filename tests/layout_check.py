@@ -61,8 +61,9 @@ del qs
 
 from wick.gui.about_dialog import AboutDialog  # noqa: E402
 from wick.gui.language_dialog import LanguageDialog  # noqa: E402
-from wick.gui.main_window import MainWindow, ShortcutsDialog  # noqa: E402
+from wick.gui.main_window import MainWindow  # noqa: E402
 from wick.gui.preview import PreviewDialog  # noqa: E402
+from wick.gui.shortcuts import ShortcutsDialog  # noqa: E402
 from wick.gui.theme import apply_theme  # noqa: E402
 from wick.gui.tradeoff_dialog import TradeoffDialog  # noqa: E402
 from wick.gui.welcome import WelcomeDialog  # noqa: E402

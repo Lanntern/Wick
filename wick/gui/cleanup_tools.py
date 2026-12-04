@@ -38,8 +38,9 @@ from ..cleanup.common import Candidate
 from ..fileops import BIN_NAME
 from .app_controls import FileTypePicker, algorithm_picker
 from .cleanup_section import Tool, ToolSection, existing_folders
-from .dialogs import inform
-from .widgets import SizeInput, button, dialog_buttons, dialog_layout, hbox
+from .controls import SizeInput
+from .dialogs import dialog_buttons, dialog_layout, inform
+from .widgets import button, hbox
 
 # ---------------------------------------------------------------- tool definitions
 

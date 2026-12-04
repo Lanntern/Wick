@@ -492,8 +492,9 @@ def test_dialogs_share_one_frame_and_button_row(win):
     Cancel (Esc), in Windows' order; extra actions on the left."""
     from PySide6.QtWidgets import QDialog, QPushButton
 
+    from wick.gui.dialogs import dialog_buttons, dialog_layout, primary_button
     from wick.gui.style import Space
-    from wick.gui.widgets import button, dialog_buttons, dialog_layout, primary_button
+    from wick.gui.widgets import button
 
     d = QDialog(win)
     lay = dialog_layout(d, "Folders to Scan", "These folders are included.")

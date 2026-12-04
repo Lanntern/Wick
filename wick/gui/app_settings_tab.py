@@ -18,12 +18,13 @@ from ..formats import human
 from ..log import diagnostics
 from . import devmode, integration
 from . import style as _style
+from .controls import ToggleSwitch
 from .dialogs import ask, inform, warn
 from .main_window import MainWindow
 from .scroll_effects import EdgeScrollArea
 from .style import Space, Type
 from .theme import THEMES
-from .widgets import Card, Page, ToggleSwitch, button, text
+from .widgets import Card, Page, button, text
 
 CONTENT_MAX_WIDTH = 760
 HISTORY_CHOICES = [("Forever", 0), ("1 year", 365), ("6 months", 182), ("3 months", 91), ("1 month", 30),
@@ -47,7 +48,7 @@ def setting_row(title: str, description: str, control: QWidget, help_text: str =
     left = row.text_column = QVBoxLayout()
     left.setSpacing(Space.XXS)
     if help_text:
-        from .widgets import HelpTip
+        from .controls import HelpTip
 
         head = QHBoxLayout()
         head.setSpacing(Space.S)

@@ -22,6 +22,7 @@ from ..formats import KIND_LABEL, human, plural
 from ..plan import Plan
 from ..scanner import FileEntry
 from ..settings import Settings
+from .controls import PROGRESS_ROLE, STATUS_ROLE, DropZone, StatusDelegate
 from .dialogs import ask
 from .filelist import (
     ListPlaceholder,
@@ -44,7 +45,7 @@ from .jobstatus import JobStatus, PauseControl
 from .settings_panel import BIN_NAME
 from .style import Space, Type, tokens
 from .thumbs import HoverPreviewer
-from .widgets import PROGRESS_ROLE, STATUS_ROLE, Card, DropZone, FlowLayout, Page, StatusDelegate, button, hbox, set_compact, text
+from .widgets import Card, FlowLayout, Page, button, hbox, set_compact, text
 from .workers import JobThread, ScanThread
 
 if TYPE_CHECKING:

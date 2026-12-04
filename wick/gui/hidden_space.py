@@ -12,9 +12,9 @@ from PySide6.QtWidgets import QDialog, QFrame, QVBoxLayout
 
 from .. import systemspace, tools
 from ..formats import human
-from .dialogs import ask, inform
+from .dialogs import ask, dialog_buttons, dialog_layout, inform
 from .style import Space, Type
-from .widgets import Card, button, clear_layout, dialog_buttons, dialog_layout, hbox, text
+from .widgets import Card, button, clear_layout, hbox, text
 
 
 class _Measure(QThread):

@@ -23,8 +23,9 @@ from PySide6.QtWidgets import (
 from .. import convert
 from ..formats import ARCHIVE, AUDIO, COMIC, DOC, DOCUMENT, FONT, PDF, VIDEO
 from ..icons import ICO_PRESETS, preset_of
+from .dialogs import dialog_buttons, dialog_layout
 from .style import Size, Space, Type
-from .widgets import dialog_buttons, dialog_layout, text
+from .widgets import text
 
 IMAGE = "image"
 DOCS = "documents"

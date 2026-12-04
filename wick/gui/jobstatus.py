@@ -23,9 +23,10 @@ from ..engine import CANCELLED, DONE, FAILED
 from ..eta import TimeLeft, say
 from ..formats import human, plural
 from ..log import ignored, log_file
+from .controls import ProgressBar
 from .filelist import open_file
 from .style import Space, Type, tokens
-from .widgets import Card, ElidedLabel, FlowLayout, ProgressBar, button, clear_layout, text
+from .widgets import Card, ElidedLabel, FlowLayout, button, clear_layout, text
 
 
 def _elapsed(seconds: float) -> str:

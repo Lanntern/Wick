@@ -16,6 +16,7 @@ from .. import overview
 from ..fileops import BIN_NAME
 from ..formats import KIND_LABEL, human, plural, type_label
 from ..mediainfo import cadence_note, describe
+from .controls import STATUS_ROLE, ProgressBar, StatusDelegate
 from .dialogs import inform
 from .filelist import (
     ListPlaceholder,
@@ -37,20 +38,7 @@ from .filelist import (
 from .space_card import SpaceCard
 from .style import Space, Type, safe_filter
 from .thumbs import HoverPreviewer
-from .widgets import (
-    CARD_INSET,
-    STATUS_ROLE,
-    BodyScroll,
-    Card,
-    ElidedLabel,
-    Page,
-    ProgressBar,
-    StatTile,
-    StatusDelegate,
-    button,
-    hbox,
-    text,
-)
+from .widgets import CARD_INSET, BodyScroll, Card, ElidedLabel, Page, StatTile, button, hbox, text
 
 C_FILE, C_TYPE, C_INFO, C_SIZE, C_SAVE, C_CONF, C_CREATED, C_MODIFIED, C_WHY = range(9)
 

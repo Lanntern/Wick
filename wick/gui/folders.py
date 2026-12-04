@@ -12,8 +12,9 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
 )
 
+from .dialogs import dialog_buttons, dialog_layout
 from .style import Size
-from .widgets import button, dialog_buttons, dialog_layout, hbox
+from .widgets import button, hbox
 
 
 def last_browse_dir(qs) -> str:

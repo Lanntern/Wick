@@ -28,10 +28,11 @@ from ..compat import jxl_note
 from ..fileops import BIN_NAME  # noqa: F401  (others import it from here too)
 from ..settings import Settings
 from ..video_encoders import GPU_ENCODERS
+from .controls import SizeInput
 from .dialogs import ask, inform
 from .language_dialog import LanguageDialog
 from .style import Size, Space, Type, text_scale
-from .widgets import Section, SizeInput, button, text
+from .widgets import Section, button, text
 
 METADATA_CHOICES = [("Keep all", "keep"), ("Remove location", "strip_gps"),
                     ("Remove location & personal info", "strip_private"),

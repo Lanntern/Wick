@@ -17,9 +17,9 @@ from ..mediainfo import cadence_note, describe
 from ..plan import Plan, plan_entry
 from ..scanner import FileEntry
 from ..settings import Settings
+from .controls import PROGRESS_ROLE, STATUS_ROLE
 from .filelist import format_date
 from .theme import muted_color
-from .widgets import PROGRESS_ROLE, STATUS_ROLE
 
 SORT_ROLE = Qt.ItemDataRole.UserRole + 1
 COLUMNS = ("", "Name", "Folder", "Type", "Details", "Size", "After", "Created", "Modified", "Status")

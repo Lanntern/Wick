@@ -29,7 +29,8 @@ from ..cleanup import actions, appcompress, duplicates
 from ..cleanup.common import Candidate, ScanResult, known_folder
 from ..formats import classify, human, plural
 from ..log import log, log_file
-from .dialogs import ask, choose, inform
+from .controls import ProgressBar
+from .dialogs import ask, choose, dialog_buttons, dialog_layout, inform
 from .filelist import (
     ListPlaceholder,
     SortItem,
@@ -48,24 +49,13 @@ from .filelist import (
 from .settings_panel import BIN_NAME
 from .style import Space, Type, tokens, ui_font
 from .thumbs import HoverPreviewer
-from .widgets import (
-    Card,
-    ElidedLabel,
-    FlowLayout,
-    ProgressBar,
-    available_width,
-    button,
-    dialog_buttons,
-    dialog_layout,
-    hbox,
-    text,
-)
+from .widgets import Card, ElidedLabel, FlowLayout, available_width, button, hbox, text
 
 if TYPE_CHECKING:
     from .app_controls import FileTypePicker
     from .cleanup_tab import CleanupTab
+    from .controls import SizeInput
     from .game_results import GameResultsDialog
-    from .widgets import SizeInput
 
 C_NAME, C_WHERE, C_SIZE, C_DETAIL = range(4)
 OPEN_ROWS = 30_000     # groups open by themselves up to this many rows (opening 1,000 groups takes ~0.3 s)

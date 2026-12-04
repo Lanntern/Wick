@@ -39,12 +39,12 @@ from ..formats import (
 from ..plan import Plan
 from ..scanner import FileEntry
 from ..settings import Settings
-from .dialogs import ask, inform
+from .dialogs import ask, dialog_buttons, dialog_layout, inform, primary_button
 from .filejob_page import ROLE_ROW, FileJobPage, option_row, set_visible
 from .filelist import top_items
 from .settings_panel import BIN_NAME, METADATA_CHOICES, NAME_TIP
 from .style import Space, Type
-from .widgets import Card, button, dialog_buttons, dialog_layout, primary_button, text
+from .widgets import Card, button, text
 
 OUTPUT_CHOICES = [("Next to originals", "beside"), ("Save with a new name", "suffix"),
                   ("Save to another folder", "folder"), (f"Replace originals ({BIN_NAME})", "replace")]

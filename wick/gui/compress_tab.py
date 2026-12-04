@@ -32,6 +32,7 @@ from ..formats import AUDIO, DOCUMENT, KIND_LABEL, VIDEO, human, plural, type_la
 from ..mediainfo import describe
 from ..plan import plan_entry
 from ..settings import Settings
+from .controls import DropZone, StatusDelegate
 from .dialogs import ask, inform, warn
 from .file_model import (
     C_CHECK,
@@ -59,10 +60,8 @@ from .thumbs import HoverPreviewer
 from .widgets import (
     CARD_INSET,
     Card,
-    DropZone,
     Page,
     StatTile,
-    StatusDelegate,
     available_width,
     button,
     clear_layout,

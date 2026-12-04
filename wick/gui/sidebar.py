@@ -18,8 +18,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..formats import plural
+from .controls import ProgressBar
 from .style import Size, Space, Type, icon, ui_font
-from .widgets import ProgressBar, text
+from .widgets import text
 
 
 class Sidebar(QFrame):

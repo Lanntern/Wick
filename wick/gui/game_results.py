@@ -9,8 +9,9 @@ from PySide6.QtWidgets import QAbstractItemView, QDialog, QHeaderView, QLineEdit
 
 from ..cleanup import game_results
 from ..formats import plural
+from .dialogs import dialog_buttons, dialog_layout
 from .style import Size, Type
-from .widgets import button, dialog_buttons, dialog_layout, text
+from .widgets import button, text
 
 
 class _ResultItem(QTableWidgetItem):

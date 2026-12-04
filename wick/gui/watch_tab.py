@@ -29,10 +29,11 @@ from ..plan import plan_entry
 from ..scanner import scan
 from ..settings import Settings
 from ..suggest import watch_suggestions
+from .controls import ToggleSwitch
 from .filelist import ListPlaceholder
 from .style import Size, Space, Type, icon
 from .watcher import FolderWatcher
-from .widgets import Card, FlowLayout, Page, ToggleSwitch, button, clear_layout, hbox, text
+from .widgets import Card, FlowLayout, Page, button, clear_layout, hbox, text
 
 
 class WatchJobThread(QThread):
