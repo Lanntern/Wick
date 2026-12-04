@@ -725,10 +725,12 @@ class Server:
 def _windows_confirm(text: str, cancel: threading.Event | None) -> bool:
     """Wick's own dialog: OK / Cancel, Cancel focused, always on top. Closed (as Cancel) after 10 minutes
     or when the request is cancelled. The agent can't answer it."""
+    if sys.platform != "win32":
+        return False
     import ctypes
     from ctypes import wintypes
 
-    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    user32 = ctypes.windll.user32
     user32.MessageBoxW.argtypes = (wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT)
     user32.FindWindowW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
     user32.FindWindowW.restype = wintypes.HWND
@@ -764,9 +766,9 @@ def _std_streams():
     if sys.platform != "win32":
         raise RuntimeError("No standard input or output to talk over")
     import ctypes
-    import msvcrt  # type: ignore[import-not-found]
+    import msvcrt
 
-    k = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    k = ctypes.windll.kernel32
     k.GetStdHandle.restype = ctypes.c_void_p
     fin = msvcrt.open_osfhandle(k.GetStdHandle(-10), os.O_RDONLY | getattr(os, "O_BINARY", 0))
     fout = msvcrt.open_osfhandle(k.GetStdHandle(-11), os.O_WRONLY | getattr(os, "O_BINARY", 0))

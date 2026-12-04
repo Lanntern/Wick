@@ -89,8 +89,8 @@ def _considerate(proc: subprocess.Popen) -> None:
         import ctypes
         from ctypes import wintypes
 
-        handle = wintypes.HANDLE(int(proc._handle))  # type: ignore[attr-defined]
-        k = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = wintypes.HANDLE(int(proc._handle))  # type: ignore[attr-defined]  # (the Windows process handle: not in the stubs)
+        k = ctypes.windll.kernel32
         job = _windows_job()
         if job:
             k.AssignProcessToJobObject(wintypes.HANDLE(job), handle)
@@ -99,7 +99,7 @@ def _considerate(proc: subprocess.Popen) -> None:
         low = wintypes.ULONG(2)                                              # MEMORY_PRIORITY_LOW
         k.SetProcessInformation(handle, 0, ctypes.byref(low), ctypes.sizeof(low))   # ProcessMemoryPriority
         io_low = wintypes.ULONG(1)                                           # IoPriorityLow
-        ctypes.windll.ntdll.NtSetInformationProcess(  # type: ignore[attr-defined]
+        ctypes.windll.ntdll.NtSetInformationProcess(
             handle, 33, ctypes.byref(io_low), ctypes.sizeof(io_low))         # ProcessIoPriority
         from . import power
 
@@ -140,7 +140,7 @@ def total_memory_gb() -> float:
 
             st = MemoryStatus()
             st.dwLength = ctypes.sizeof(st)
-            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))  # type: ignore[attr-defined]
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
             return st.ullTotalPhys / 1024 ** 3
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024 ** 3
     except (OSError, ValueError, AttributeError):
@@ -153,7 +153,7 @@ def lower_thread_priority() -> None:
         if sys.platform == "win32":
             import ctypes
 
-            k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            k32 = ctypes.windll.kernel32
             k32.SetThreadPriority(k32.GetCurrentThread(), -1)  # THREAD_PRIORITY_BELOW_NORMAL
         elif sys.platform.startswith("linux") and hasattr(os, "setpriority"):
             # (Linux only: there a thread's id works as a process id. On macOS it doesn't, and could name some

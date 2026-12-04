@@ -17,7 +17,9 @@ import os
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TextIO
 
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
 
@@ -27,8 +29,21 @@ from ..log import log, log_file
 STALL_SECONDS = 8.0         # the window not responding this long: record where every thread is
 QUIT_DEADLINE = 8.0         # quitting: how long background work gets to stop, all together
 
-_crash_file = None
-_heartbeat = time.monotonic()
+
+class _State:
+    """What keeps the app's safety nets running: the crash file, the bridge that brings background errors to the
+    window, the GUI thread's last sign of life, and the Qt objects they need kept alive."""
+
+    def __init__(self) -> None:
+        self.crash_file: TextIO | None = None       # (open for the whole session: faulthandler writes to it)
+        self.heartbeat = time.monotonic()
+        self.bridge: _Bridge | None = None
+        self.qt_handler: Callable | None = None      # (Qt keeps only a C pointer to its message handler)
+        self.stall_timer: QTimer | None = None
+        self.error_showing = False                   # (one background-error dialog at a time)
+
+
+_state = _State()
 _stuck: list[QThread] = []  # threads that didn't stop in time at quit (kept alive until the process ends)
 
 
@@ -67,29 +82,27 @@ class _Bridge(QObject):
     error = Signal(str, str)
 
 
-_bridge: _Bridge | None = None
 
 
 def install() -> str:
     """Set up crash records, the stall watch and background-error reporting. Returns the previous session's
     crash record, if it had one (to mention once)."""
-    global _crash_file, _bridge
     previous = previous_crash()
     try:
         _marker().write_text(str(os.getpid()), encoding="utf-8")
-        _crash_file = open(crash_path(), "w", encoding="utf-8")  # noqa: SIM115 - open for the whole session
-        faulthandler.enable(file=_crash_file, all_threads=True)
+        _state.crash_file = crash_file = open(crash_path(), "w", encoding="utf-8")  # noqa: SIM115
+        faulthandler.enable(file=crash_file, all_threads=True)
     except OSError:
-        _crash_file = None
-    _bridge = _Bridge()
-    _bridge.error.connect(_show_background_error)
+        _state.crash_file = None
+    _state.bridge = _Bridge()
+    _state.bridge.error.connect(_show_background_error)
     previous_thread_hook = threading.excepthook
 
     def thread_hook(args):
         previous_thread_hook(args)
         if args.exc_type is not None and not issubclass(args.exc_type, (KeyboardInterrupt, SystemExit)) \
-                and _bridge is not None:
-            _bridge.error.emit(args.exc_type.__name__, str(args.exc_value))
+                and _state.bridge is not None:
+            _state.bridge.error.emit(args.exc_type.__name__, str(args.exc_value))
 
     threading.excepthook = thread_hook
     _log_qt_messages()
@@ -123,44 +136,42 @@ def _log_qt_messages() -> None:
         log.log(level, "Qt: %s%s%s", message, where, more)
 
     qInstallMessageHandler(handler)
-    _log_qt_messages.handler = handler  # type: ignore[attr-defined]   # (kept alive)
+    _state.qt_handler = handler
 
 
 def _show_background_error(kind: str, message: str) -> None:
     from .dialogs import warn
 
-    if getattr(_show_background_error, "showing", False):
+    if _state.error_showing:
         return
-    _show_background_error.showing = True  # type: ignore[attr-defined]
+    _state.error_showing = True
     try:
         warn(None, "A background task stopped with an error",
              f"{kind}: {message}\n\nThe task may not have finished. Files are only replaced once their result is "
              f"checked, so none were left half-done. The log has the details: {log_file()}")
     finally:
-        _show_background_error.showing = False  # type: ignore[attr-defined]
+        _state.error_showing = False
 
 
 def _start_stall_watch() -> None:
     """A timer on the GUI thread marks it alive; a plain thread notices when it stops doing so."""
-    global _heartbeat
     app_timer = QTimer()
     app_timer.setInterval(500)
 
     def beat():
-        global _heartbeat
-        _heartbeat = time.monotonic()
+        _state.heartbeat = time.monotonic()
 
     app_timer.timeout.connect(beat)
     app_timer.start()
-    _start_stall_watch.timer = app_timer  # type: ignore[attr-defined]   # (kept alive)
-    _heartbeat = time.monotonic()
+    _state.stall_timer = app_timer
+    _state.heartbeat = time.monotonic()
 
     def watch():
 
         reported = False
         while True:
             time.sleep(1.0)
-            late = time.monotonic() - _heartbeat
+            late = time.monotonic() - _state.heartbeat
             if late > STALL_SECONDS and not reported:
                 reported = True
                 log.warning("The window hasn't responded for %.0f s; where every thread is:", late)
@@ -259,10 +270,10 @@ def exit_now_if_stuck(code: int) -> None:
 
 def end_cleanly() -> None:
     """A normal exit: the next start won't report a crash."""
-    if _crash_file is not None:
+    if _state.crash_file is not None:
         try:
             faulthandler.disable()
-            _crash_file.close()
+            _state.crash_file.close()
         except OSError:
             pass
     try:

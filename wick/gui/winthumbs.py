@@ -30,7 +30,7 @@ def thumbnail(path: Path, max_px: int, cache_only: bool = True):
 
     from .jumplist import GUID, Com
 
-    ole32, shell32, gdi32 = ctypes.windll.ole32, ctypes.windll.shell32, ctypes.windll.gdi32  # type: ignore[attr-defined]
+    ole32, shell32, gdi32 = ctypes.windll.ole32, ctypes.windll.shell32, ctypes.windll.gdi32
     hr_init = ole32.CoInitializeEx(None, 2)          # (a worker thread: its own apartment)
     factory = None
     hbitmap = wintypes.HBITMAP()
@@ -64,6 +64,8 @@ def thumbnail(path: Path, max_px: int, cache_only: bool = True):
 
 def _to_qimage(hbitmap, max_px: int, gdi32):
     """The bitmap's pixels as a QImage (32-bit, top-down), scaled to fit ``max_px``."""
+    if sys.platform != "win32":
+        return None
     from ctypes import wintypes
 
     from PySide6.QtCore import Qt
@@ -87,7 +89,7 @@ def _to_qimage(hbitmap, max_px: int, gdi32):
     w, h = bm.bmWidth, abs(bm.bmHeight)
     header = BitmapInfoHeader(ctypes.sizeof(BitmapInfoHeader), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
     buf = ctypes.create_string_buffer(w * h * 4)
-    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    user32 = ctypes.windll.user32
     get_dc = user32.GetDC
     get_dc.restype = wintypes.HDC                      # (64-bit handle: the default int would cut it short)
     dc = wintypes.HDC(get_dc(None))

@@ -439,11 +439,13 @@ def open_in_file_manager_many(paths) -> None:
 
 def _explorer_select(paths: list[str]) -> bool:
     """SHOpenFolderAndSelectItems for each folder of ``paths``. False if Windows refused (the caller falls back)."""
+    if sys.platform != "win32":
+        return False
     try:
         import ctypes
         from ctypes import wintypes
 
-        shell32, ole32 = ctypes.windll.shell32, ctypes.windll.ole32  # type: ignore[attr-defined]
+        shell32, ole32 = ctypes.windll.shell32, ctypes.windll.ole32
         shell32.ILFindLastID.restype = ctypes.c_void_p
         shell32.ILFindLastID.argtypes = [ctypes.c_void_p]
         ole32.CoInitializeEx(None, 2)
@@ -457,7 +459,7 @@ def _explorer_select(paths: list[str]) -> bool:
             found = parse(path)
             if found is None and len(path) >= 248:  # past the shell's limit: its short (8.3) name may fit
                 buf = ctypes.create_unicode_buffer(1024)
-                n = ctypes.windll.kernel32.GetShortPathNameW("\\\\?\\" + path, buf, 1024)  # type: ignore[attr-defined]
+                n = ctypes.windll.kernel32.GetShortPathNameW("\\\\?\\" + path, buf, 1024)
                 if 0 < n < 1024:
                     found = parse(buf.value.removeprefix("\\\\?\\"))
             return found
@@ -491,8 +493,10 @@ def _explorer_select(paths: list[str]) -> bool:
 
 
 def _open_folder(folder: str) -> None:
+    if sys.platform != "win32":
+        return
     try:
-        os.startfile(folder)  # type: ignore[attr-defined]
+        os.startfile(folder)
     except OSError:
         pass
 

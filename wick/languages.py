@@ -84,7 +84,7 @@ def _windows() -> list[str]:
     from ctypes import wintypes
 
     found: list[str] = []
-    k32, user32 = ctypes.windll.kernel32, ctypes.windll.user32  # type: ignore[attr-defined]
+    k32, user32 = ctypes.windll.kernel32, ctypes.windll.user32
     # Display languages, in the user's order (Settings → Time & language → Language).
     num, size = wintypes.ULONG(), wintypes.ULONG(0)
     if k32.GetUserPreferredUILanguages(0x8, ctypes.byref(num), None, ctypes.byref(size)) and size.value:

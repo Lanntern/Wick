@@ -184,7 +184,7 @@ def _hide(folder: Path) -> None:
     if sys.platform == "win32":
         import ctypes
 
-        ctypes.windll.kernel32.SetFileAttributesW(str(folder), 0x2)  # type: ignore[attr-defined]  # HIDDEN
+        ctypes.windll.kernel32.SetFileAttributesW(str(folder), 0x2)  # HIDDEN
 
 
 # ---------------------------------------------------------------- encoding

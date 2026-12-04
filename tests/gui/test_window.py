@@ -454,10 +454,10 @@ def test_background_errors_are_shown_and_quitting_never_destroys_a_running_task(
 
     shown = []
     monkeypatch.setattr("wick.gui.dialogs.warn", lambda _p, title, info="": shown.append((title, info)))
-    if resilience._bridge is None:
-        resilience._bridge = resilience._Bridge()
-        resilience._bridge.error.connect(resilience._show_background_error)
-    resilience._bridge.error.emit("ValueError", "bad file")
+    if resilience._state.bridge is None:
+        resilience._state.bridge = resilience._Bridge()
+        resilience._state.bridge.error.connect(resilience._show_background_error)
+    resilience._state.bridge.error.emit("ValueError", "bad file")
     assert _wait(lambda: shown, 5) and shown[0][0] == "A background task stopped with an error"
 
     holder = QObject()

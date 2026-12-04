@@ -18,11 +18,13 @@ _combase = None
 
 def _api():
     """combase.dll with every function typed (handles and HSTRINGs are 64-bit: never let ctypes guess)."""
+    if sys.platform != "win32":
+        raise OSError("Windows only")
     global _combase
     if _combase is None:
         from ctypes import wintypes
 
-        dll = ctypes.WinDLL("combase")  # type: ignore[attr-defined]
+        dll = ctypes.WinDLL("combase")
         dll.WindowsCreateString.argtypes = (wintypes.LPCWSTR, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p))
         dll.WindowsCreateString.restype = ctypes.c_long
         dll.WindowsDeleteString.argtypes = (ctypes.c_void_p,)

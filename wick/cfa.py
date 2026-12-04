@@ -118,9 +118,11 @@ def blocked(error: BaseException, path: Path) -> bool:
 
 def open_settings() -> None:
     """Windows Security (where the allowed apps are chosen)."""
+    if sys.platform != "win32":
+        return
     for target in ("windowsdefender:", "ms-settings:windowsdefender"):
         try:
-            os.startfile(target)  # type: ignore[attr-defined]
+            os.startfile(target)
             return
         except OSError:
             continue

@@ -288,10 +288,12 @@ def unregister_file_types(exe_name: str = "Wick.exe") -> None:
 
 
 def _associations_changed() -> None:
+    if sys.platform != "win32":
+        return
     try:
         import ctypes
 
-        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)  # type: ignore[attr-defined]  # SHCNE_ASSOCCHANGED
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)  # SHCNE_ASSOCCHANGED
     except Exception:  # noqa: BLE001
         from wick.log import ignored
         ignored("gui.integration._associations_changed")
@@ -312,7 +314,7 @@ def _modern_menu_files() -> tuple[Path, Path] | None:
     if not IS_WINDOWS or not getattr(sys, "frozen", False):
         return None
     try:
-        if sys.getwindowsversion().build < 22000:  # type: ignore[attr-defined]
+        if sys.getwindowsversion().build < 22000:
             return None
     except AttributeError:
         return None

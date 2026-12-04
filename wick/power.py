@@ -217,18 +217,18 @@ def background():
         try:
             import ctypes
 
-            k = ctypes.windll.kernel32   # type: ignore[attr-defined]
+            k = ctypes.windll.kernel32
             started = bool(k.SetThreadPriority(k.GetCurrentThread(), _THREAD_MODE_BACKGROUND_BEGIN))
         except OSError:
             started = False
     try:
         yield
     finally:
-        if started:
+        if sys.platform == "win32" and started:
             try:
                 import ctypes
 
-                k = ctypes.windll.kernel32   # type: ignore[attr-defined]
+                k = ctypes.windll.kernel32
                 k.SetThreadPriority(k.GetCurrentThread(), _THREAD_MODE_BACKGROUND_END)
             except Exception:  # noqa: BLE001
                 from wick.log import ignored
@@ -253,7 +253,7 @@ def set_efficiency_mode(on: bool) -> bool:
         class _Throttle(ctypes.Structure):
             _fields_ = [("Version", ctypes.c_ulong), ("ControlMask", ctypes.c_ulong), ("StateMask", ctypes.c_ulong)]
 
-        k = ctypes.windll.kernel32   # type: ignore[attr-defined]
+        k = ctypes.windll.kernel32
         proc = k.GetCurrentProcess()
         state = _Throttle(1, 0x1, 0x1 if on else 0x0)           # PROCESS_POWER_THROTTLING_EXECUTION_SPEED
         k.SetProcessInformation(proc, 4, ctypes.byref(state), ctypes.sizeof(state))   # ProcessPowerThrottling
@@ -275,7 +275,7 @@ def user_busy() -> bool:
         import ctypes
 
         state = ctypes.c_int()
-        if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)) != 0:  # type: ignore[attr-defined]
+        if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)) != 0:
             return False
         # QUNS_BUSY (a full-screen app), QUNS_RUNNING_D3D_FULL_SCREEN (a game), QUNS_PRESENTATION_MODE
         return state.value in (2, 3, 4)
@@ -294,7 +294,7 @@ def set_restart_after_update(on: bool, args: str = "--background") -> bool:
     try:
         import ctypes
 
-        k = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        k = ctypes.windll.kernel32
         if not on:
             return k.UnregisterApplicationRestart() == 0
         # RESTART_NO_CRASH | RESTART_NO_HANG | RESTART_NO_PATCH: only a reboot brings it back

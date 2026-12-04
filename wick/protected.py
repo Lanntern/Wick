@@ -70,7 +70,7 @@ def is_hidden(entry: os.DirEntry) -> bool:
             return False
     if sys.platform == "win32":
         try:
-            attrs = entry.stat(follow_symlinks=False).st_file_attributes  # type: ignore[attr-defined]
+            attrs = entry.stat(follow_symlinks=False).st_file_attributes
             return bool(attrs & 0x2 or attrs & 0x4)  # HIDDEN | SYSTEM
         except (OSError, AttributeError):
             return False

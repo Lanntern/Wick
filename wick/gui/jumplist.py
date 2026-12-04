@@ -34,7 +34,7 @@ def set_process_app_id() -> None:
     if not IS_WINDOWS:
         return
     try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)  # type: ignore[attr-defined]
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
     except (AttributeError, OSError) as e:
         log.info("AppUserModelID not set: %s", e)
 
@@ -81,8 +81,10 @@ class Com:
         self.ptr = ptr
 
     def call(self, index: int, argtypes: tuple, *args) -> int:
+        if sys.platform != "win32":
+            raise OSError("Windows only")
         vtable = ctypes.cast(self.ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
-        fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *argtypes)(vtable[index])  # type: ignore[attr-defined]
+        fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *argtypes)(vtable[index])
         hr = fn(self.ptr, *args)
         if hr < 0:
             raise OSError(f"COM call {index} failed (HRESULT 0x{hr & 0xFFFFFFFF:08X})")
@@ -95,9 +97,11 @@ class Com:
         return Com(out)
 
     def release(self) -> None:
+        if sys.platform != "win32":
+            return
         if self.ptr:
             vtable = ctypes.cast(self.ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
-            ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])(self.ptr)  # type: ignore[attr-defined]
+            ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])(self.ptr)
             self.ptr = ctypes.c_void_p()
 
 
@@ -105,7 +109,9 @@ CO_E_NOTINITIALIZED = -0x7FFBFE10        # 0x800401F0: COM hasn't been started o
 
 
 def create_instance(clsid: str, iid: str) -> Com:
-    ole32 = ctypes.windll.ole32  # type: ignore[attr-defined]
+    if sys.platform != "win32":
+        raise OSError("Windows only")
+    ole32 = ctypes.windll.ole32
     out = ctypes.c_void_p()
 
     def attempt() -> int:
@@ -152,7 +158,7 @@ def update(exe: str | None = None, args_prefix: str = "") -> bool:
         if not getattr(sys, "frozen", False):
             return False
         exe = sys.executable
-    ole32 = ctypes.windll.ole32  # type: ignore[attr-defined]
+    ole32 = ctypes.windll.ole32
     hr_init = ole32.CoInitializeEx(None, 2)    # apartment-threaded; S_FALSE / changed mode: already initialized
     dest = tasks = None
     links: list[Com] = []
@@ -197,7 +203,7 @@ def clear() -> bool:
     """Remove the jump list Windows keeps for this app (the uninstaller's clean-up)."""
     if not IS_WINDOWS:
         return False
-    ole32 = ctypes.windll.ole32  # type: ignore[attr-defined]
+    ole32 = ctypes.windll.ole32
     hr_init = ole32.CoInitializeEx(None, 2)
     dest = None
     try:

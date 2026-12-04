@@ -39,6 +39,8 @@ class _ThumbButton(ctypes.Structure):
 
 def _hicon(name: str, size: int, light_taskbar: bool):
     """A Windows icon handle from one of the app's line icons (white on a dark taskbar, dark on a light one)."""
+    if sys.platform != "win32":
+        return None
     from ctypes import wintypes
 
     from PySide6.QtGui import QImage
@@ -60,7 +62,7 @@ def _hicon(name: str, size: int, light_taskbar: bool):
         _fields_ = [("fIcon", wintypes.BOOL), ("xHotspot", wintypes.DWORD), ("yHotspot", wintypes.DWORD),
                     ("hbmMask", wintypes.HBITMAP), ("hbmColor", wintypes.HBITMAP)]
 
-    gdi, user = ctypes.windll.gdi32, ctypes.windll.user32  # type: ignore[attr-defined]
+    gdi, user = ctypes.windll.gdi32, ctypes.windll.user32
     gdi.CreateDIBSection.restype = wintypes.HBITMAP
     gdi.CreateBitmap.restype = wintypes.HBITMAP
     user.CreateIconIndirect.restype = wintypes.HICON
@@ -110,7 +112,7 @@ class Taskbar:
             self._setup_dock_menu()
         if IS_WINDOWS:
             try:
-                self._created_msg = ctypes.windll.user32.RegisterWindowMessageW("TaskbarButtonCreated")  # type: ignore[attr-defined]
+                self._created_msg = ctypes.windll.user32.RegisterWindowMessageW("TaskbarButtonCreated")
             except Exception:  # noqa: BLE001
                 from wick.log import ignored
                 ignored("gui.taskbar.__init__")
@@ -248,11 +250,13 @@ class Taskbar:
 
     # ------------------------------------------------------------- thumbnail buttons
     def _button_array(self):
+        if sys.platform != "win32":
+            raise OSError("Windows only")
         panel = self.active_panel()
         visible = panel is not None and self.show_buttons
         paused = bool(visible and getattr(panel, "_paused_reason", ""))
         light = _light_taskbar()
-        size = ctypes.windll.user32.GetSystemMetrics(49) or 16  # type: ignore[attr-defined]  # SM_CXSMICON
+        size = ctypes.windll.user32.GetSystemMetrics(49) or 16  # SM_CXSMICON
         arr = (_ThumbButton * 2)()
         for i, (bid, name, tip) in enumerate((
                 (PAUSE_ID, "play" if paused else "pause", "Resume" if paused else "Pause after the current file"),
@@ -268,6 +272,8 @@ class Taskbar:
         return arr
 
     def _update_buttons(self) -> None:
+        if sys.platform != "win32":
+            return
         tb = self._taskbar()
         if tb is None:
             return
@@ -282,7 +288,7 @@ class Taskbar:
         finally:
             for b in arr:
                 if b.hIcon:
-                    ctypes.windll.user32.DestroyIcon(ctypes.c_void_p(b.hIcon))  # type: ignore[attr-defined]
+                    ctypes.windll.user32.DestroyIcon(ctypes.c_void_p(b.hIcon))
 
     # ------------------------------------------------------------- window messages
     def native_event(self, msg) -> bool:
