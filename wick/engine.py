@@ -254,6 +254,48 @@ def _clean_svg(src: Path) -> Path:
         raise
 
 
+def _compress(entry: FileEntry, plan: Plan, s: Settings, on_progress, cancel) -> tuple[Path, str]:
+    """The compressed file, made beside the original, and the video encoder used ("" for other kinds)."""
+    src = entry.path
+    if entry.kind == VIDEO:
+        assert entry.video is not None
+        return convert_video(src, entry.video, plan, s, on_progress, cancel)
+    if entry.kind == AUDIO:
+        from .audio import convert_audio
+
+        assert entry.audio is not None
+        return convert_audio(src, entry.audio, plan, s, on_progress, cancel), ""
+    if entry.kind == DOCUMENT:
+        from .documents import optimize
+
+        steps.report("Shrinking the pictures inside" if src.suffix.lower() != ".pdf" else "Optimizing the PDF")
+        return optimize(src, reduce=s.documents == "reduce", fonts=s.document_fonts,
+                        editing=s.document_drop_editing, crop=s.document_crop, pivots=s.document_pivots,
+                        zopfli=s.document_zopfli), ""
+    if plan.route == "svg":
+        steps.report("Removing editor data")
+        return _clean_svg(src), ""
+    return convert_image(src, entry.kind, entry.image, plan, s), ""
+
+
+def _not_worth_keeping(entry: FileEntry, plan: Plan, s: Settings, old_size: int, new_size: int) -> str:
+    """Why the result isn't kept (it's larger, or saves less than the settings ask), or "" to keep it."""
+    saved = old_size - new_size
+    saved_pct = 100.0 * saved / old_size if old_size else 0
+    too_small = saved_pct < s.min_savings_pct or saved < s.min_savings_kb * 1024
+    if s.fit_under_kb and old_size > s.fit_under_kb * 1024 >= new_size:
+        too_small = False             # made to fit a size limit: that's the point, however small the saving
+    # Video Save As also honors the savings rule; opting out permits an explicit larger export.
+    if plan.dest is not None and not (entry.kind == VIDEO and s.require_savings):
+        return ""
+    if new_size >= old_size:
+        return "Result would be larger; original kept"
+    if s.require_savings and too_small:
+        need = f"{s.min_savings_pct:g}%" + (f" and {human(s.min_savings_kb * 1024)}" if s.min_savings_kb else "")
+        return f"Would only save {max(saved_pct, 0):.1f}% ({human(max(0, saved))}); needs {need}; original kept"
+    return ""
+
+
 def process_file(
     entry: FileEntry,
     plan: Plan,
@@ -272,28 +314,7 @@ def process_file(
 
     tmp: Path | None = None
     try:
-        encoder = ""
-        if entry.kind == VIDEO:
-            assert entry.video is not None
-            tmp, encoder = convert_video(src, entry.video, plan, s, on_progress, cancel)
-        elif entry.kind == AUDIO:
-            from .audio import convert_audio
-
-            assert entry.audio is not None
-            tmp = convert_audio(src, entry.audio, plan, s, on_progress, cancel)
-        elif entry.kind == DOCUMENT:
-            from .documents import optimize
-
-            steps.report("Shrinking the pictures inside" if entry.path.suffix.lower() != ".pdf"
-                         else "Optimizing the PDF")
-            tmp = optimize(src, reduce=s.documents == "reduce", fonts=s.document_fonts,
-                           editing=s.document_drop_editing, crop=s.document_crop, pivots=s.document_pivots,
-                           zopfli=s.document_zopfli)
-        elif plan.route == "svg":
-            steps.report("Removing editor data")
-            tmp = _clean_svg(src)
-        else:
-            tmp = convert_image(src, entry.kind, entry.image, plan, s)
+        tmp, encoder = _compress(entry, plan, s, on_progress, cancel)
         if cancel is not None and cancel.is_set():
             raise tools.Cancelled()
 
@@ -302,18 +323,10 @@ def process_file(
 
         calibration.record(entry, plan, new_size, plan.raw_est or plan.est_size)
         saved_pct = 100.0 * (st.st_size - new_size) / st.st_size if st.st_size else 0
-        too_small = saved_pct < s.min_savings_pct or (st.st_size - new_size) < s.min_savings_kb * 1024
-        if s.fit_under_kb and st.st_size > s.fit_under_kb * 1024 >= new_size:
-            too_small = False             # made to fit a size limit: that's the point, however small the saving
-        # Video Save As also honors the savings rule; opting out permits an explicit larger export.
-        if (plan.dest is None or (entry.kind == VIDEO and s.require_savings)) and \
-                (new_size >= st.st_size or (s.require_savings and too_small)):
+        not_kept = _not_worth_keeping(entry, plan, s, st.st_size, new_size)
+        if not_kept:
             remove_quietly(tmp)
-            need = f"{s.min_savings_pct:g}%" + (f" and {human(s.min_savings_kb * 1024)}" if s.min_savings_kb else "")
-            return FileResult(entry, SKIPPED, f"Would only save {max(saved_pct, 0):.1f}% "
-                              f"({human(max(0, st.st_size - new_size))}); needs {need}; original kept"
-                              if new_size < st.st_size else "Result would be larger; original kept",
-                              not_smaller=True)
+            return FileResult(entry, SKIPPED, not_kept, not_smaller=True)
 
         sha = _sha256(src) if plan.reversible else ""
         dest = _place(entry, st, tmp, lambda: output_path(entry, plan, s), s, writer,
@@ -578,6 +591,93 @@ class Gate:
         return False
 
 
+@dataclass
+class _Job:
+    """What every file of one run shares: the settings, where results go, and the cancel and pause switches."""
+
+    s: Settings
+    events: JobEvents
+    cancel: threading.Event
+    pause: threading.Event | None
+    processor: Callable[..., FileResult]
+    writer: journal.RunWriter
+    remember: bool                    # (only the Compress processor's "not smaller" is remembered)
+    tool: str
+    results: list[FileResult] = field(default_factory=list)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def one(self, entry: FileEntry, plan: Plan) -> None:
+        """One file, start to end: waits while paused, skips what was tried before, reports as it goes."""
+        if self.s.low_priority:
+            tools.lower_thread_priority()
+        while self.pause is not None and self.pause.is_set() and not self.cancel.is_set():
+            time.sleep(0.25)
+        if self.cancel.is_set():
+            r = FileResult(entry, CANCELLED, "Cancelled")
+        elif self.remember and already_tried(entry, plan, self.s):
+            r = FileResult(entry, SKIPPED, "Tried before with these settings: it wouldn't get smaller")
+        else:
+            log.info("Starting %s: %s", self.tool or "compression", entry.path)
+            self.events.file_started(entry)
+            with steps.reporting(functools.partial(self.events.file_step, entry)):
+                r = self.processor(entry, plan, self.s, self.writer, self.cancel,
+                                   functools.partial(self.events.file_progress, entry))
+                if r.status == FAILED and not r.step:
+                    r.step = steps.last()
+        with self.lock:
+            self.results.append(r)
+        if r.status == FAILED:
+            log.warning("%s: %s", entry.path, r.message)
+        else:
+            log.info("%s: %s (%s)", entry.path, r.status, r.message)
+        self.events.file_finished(r)
+
+    def run_all(self, pool: ThreadPoolExecutor, jobs: list[tuple[FileEntry, Plan]], fn) -> None:
+        futures = [pool.submit(fn, e, p) for e, p in jobs]
+        try:
+            for fut in futures:
+                fut.result()
+        except BaseException:
+            # Ctrl+C (or an event handler failing): stop starting new files before the pool's exit waits for
+            # the queued ones, which would otherwise all run to the end first.
+            self.cancel.set()
+            raise
+
+
+def _run_files(job: _Job, images: list[tuple[FileEntry, Plan]], videos: list[tuple[FileEntry, Plan]],
+               plan: Schedule) -> None:
+    """Photos (and other files) on ``plan.image_workers`` threads; videos on their own threads, alongside the
+    photos when a graphics card encodes them (``plan.overlap``), else after them."""
+    image_gate = Gate(plan.image_workers)
+
+    def image_one(entry: FileEntry, p: Plan) -> None:
+        with image_gate:
+            job.one(entry, p)
+
+    def run_videos() -> None:
+        # Own threads so priority can be lowered; two at once on NVIDIA GPUs (two hardware encoders).
+        with ThreadPoolExecutor(max_workers=plan.video_workers) as pool:
+            job.run_all(pool, videos, job.one)
+
+    side = None
+    if videos and plan.overlap:
+        # A graphics card encodes the videos while the processor does the photos (one photo job fewer).
+        side = ThreadPoolExecutor(max_workers=1)
+        side_done = side.submit(run_videos)
+    try:
+        if images:
+            with ThreadPoolExecutor(max_workers=plan.image_workers) as pool:
+                job.run_all(pool, images, image_one)
+    finally:
+        if side is not None:
+            try:
+                side_done.result()
+            finally:
+                side.shutdown()
+    if videos and not plan.overlap:
+        run_videos()
+
+
 def run_job(
     items: list[tuple[FileEntry, Plan]],
     s: Settings,
@@ -593,95 +693,27 @@ def run_job(
 
     Returns (results, run_id or None if nothing was converted).
     """
-    events = events or JobEvents()
-    cancel = cancel or threading.Event()
-    tools.LOW_PRIORITY = s.low_priority
+    from . import calibration, power
 
+    tools.LOW_PRIORITY = s.low_priority
     preload_codecs(heif=any(e.kind == "heic" or p.route == "heic" or p.target_ext == ".heic" for e, p in items))
     writer = journal.RunWriter(root, {**s.to_dict(), "tool": tool} if tool else s.to_dict())
-    remember = processor is None                  # (only the Compress processor's "not smaller" is remembered)
-    processor = processor or process_file
-    results: list[FileResult] = []
-    lock = threading.Lock()
-
-    def one(entry: FileEntry, plan: Plan) -> None:
-        if s.low_priority:
-            tools.lower_thread_priority()
-        while pause is not None and pause.is_set() and not cancel.is_set():
-            time.sleep(0.25)
-        if cancel.is_set():
-            r = FileResult(entry, CANCELLED, "Cancelled")
-        elif remember and already_tried(entry, plan, s):
-            r = FileResult(entry, SKIPPED, "Tried before with these settings: it wouldn't get smaller")
-        else:
-            log.info("Starting %s: %s", tool or "compression", entry.path)
-            events.file_started(entry)
-            with steps.reporting(functools.partial(events.file_step, entry)):
-                r = processor(entry, plan, s, writer, cancel, functools.partial(events.file_progress, entry))
-                if r.status == FAILED and not r.step:
-                    r.step = steps.last()
-        with lock:
-            results.append(r)
-        if r.status == FAILED:
-            log.warning("%s: %s", entry.path, r.message)
-        else:
-            log.info("%s: %s (%s)", entry.path, r.status, r.message)
-        events.file_finished(r)
+    job = _Job(s, events or JobEvents(), cancel or threading.Event(), pause, processor or process_file, writer,
+               remember=processor is None, tool=tool)
 
     # Biggest first: a large file started last would keep one core busy while the others sit idle.
     images = sorted(((e, p) for e, p in items if e.kind != VIDEO and p.convert), key=lambda ep: -ep[0].size)
     videos = sorted(((e, p) for e, p in items if e.kind == VIDEO and p.convert), key=lambda ep: -ep[0].size)
-    from . import power
-
     plan = schedule(s, [e.path for e, _ in images + videos], bool(images), bool(videos))
     for line in plan.notes:
         log.info(line)
-    image_gate = Gate(plan.image_workers)
-
-    def image_one(entry: FileEntry, p: Plan) -> None:
-        with image_gate:
-            one(entry, p)
-
-    def run_all(pool: ThreadPoolExecutor, jobs: list[tuple[FileEntry, Plan]], fn) -> None:
-        futures = [pool.submit(fn, e, p) for e, p in jobs]
-        try:
-            for fut in futures:
-                fut.result()
-        except BaseException:
-            # Ctrl+C (or an event handler failing): stop starting new files before the pool's exit waits for
-            # the queued ones, which would otherwise all run to the end first.
-            cancel.set()
-            raise
-
-    def run_videos() -> None:
-        # Own threads so priority can be lowered; two at once on NVIDIA GPUs (two hardware encoders).
-        with ThreadPoolExecutor(max_workers=plan.video_workers) as pool:
-            run_all(pool, videos, one)
-
     with power.awake():
-        side = None
-        if videos and plan.overlap:
-            # A graphics card encodes the videos while the processor does the photos (one photo job fewer).
-            side = ThreadPoolExecutor(max_workers=1)
-            side_done = side.submit(run_videos)
-        try:
-            if images:
-                with ThreadPoolExecutor(max_workers=plan.image_workers) as pool:
-                    run_all(pool, images, image_one)
-        finally:
-            if side is not None:
-                try:
-                    side_done.result()
-                finally:
-                    side.shutdown()
-        if videos and not plan.overlap:
-            run_videos()
-
-    from . import calibration
+        _run_files(job, images, videos, plan)
 
     writer.close()          # every journal record on disk
     calibration.save()
-    if remember:
+    results = job.results
+    if job.remember:
         remember_tried(results, {e.path: p for e, p in items}, s)
     counts = {k: sum(r.status == k for r in results) for k in (DONE, SKIPPED, FAILED, CANCELLED)}
     log.info("Job %s%s finished: %s", writer.run.run_id, f" ({tool})" if tool else "",

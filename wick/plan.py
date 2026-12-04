@@ -534,21 +534,7 @@ _FLAC_RATIO = {"pcm": 0.58, "flac": 0.97, "alac": 0.98, "ape": 1.03, "wavpack": 
 
 
 def _plan_audio(e: FileEntry, s: Settings) -> Plan:
-    from .audio import (
-        ART_CONTAINERS,
-        FORMATS,
-        PADDING_MIN,
-        SPEECH_KBPS,
-        cd_target,
-        flac_problem,
-        is_lossless,
-        is_speech,
-        made_by_wick,
-        padding,
-        source_label,
-        target_kbps,
-        upsampled_from,
-    )
+    from .audio import PADDING_MIN, flac_problem, is_lossless, made_by_wick, padding, source_label
 
     if s.audio_lossless == "keep" and s.audio_lossy == "keep":
         return _skip("Audio conversion is off")
@@ -564,46 +550,72 @@ def _plan_audio(e: FileEntry, s: Settings) -> Plan:
     if made_by_wick(a):
         return _skip("Already compressed with Wick")
     src = source_label(e.path, a)
-    lossless_src = is_lossless(a.codec)
-    extra = []
-    if lossless_src and s.audio_lossless == "keep":
+    if not is_lossless(a.codec):
+        return _plan_lossy_audio(e, s, a, src)
+    if s.audio_lossless == "keep":
         return _padding_plan(e, padding, PADDING_MIN) or _skip("Lossless audio is set to stay as it is")
-    if lossless_src and s.audio_lossless == "flac":
+    if s.audio_lossless == "flac":
         problem = flac_problem(a, s)
-        if problem:
-            return _skip(problem)
-        rate, bits = cd_target(a) if s.audio_cd_quality else (None, None)
-        fake = 0 if rate or not s.audio_fake_hires else _guess(upsampled_from, e, a)
-        if fake:
-            rate = fake
-            extra.append("the original was upsampled")
-        ratio = _FLAC_RATIO.get("pcm" if a.codec.startswith("pcm_") else a.codec, 1.0)
-        if rate or bits:
-            ratio *= ((rate or a.sample_rate) * (bits or a.bits or 16)) / max(1, a.sample_rate * (a.bits or 16))
-            extra.append(f"{(rate or a.sample_rate) / 1000:g} kHz/{bits or a.bits}-bit")
-        lossless = not (rate or bits)
-        desc = f"{src} → FLAC" + (" (lossless)" if lossless else "") + (f", {', '.join(extra)}" if extra else "")
-        return Plan(True, desc, ".flac", int(e.size * min(0.98, ratio)), lossless, False, "audio_flac",
-                    audio_rate=fake)
+        return _skip(problem) if problem else _plan_flac(e, s, a, src)
+    return _plan_encode_audio(e, s, a, src, True, *_audio_kbps(e, s, a, lossy_on=True))
+
+
+def _plan_flac(e: FileEntry, s: Settings, a, src: str) -> Plan:
+    """Lossless audio packed as FLAC: exact, or at CD quality, or at the rate an upsampled file really had."""
+    from .audio import cd_target, upsampled_from
+
+    extra = []
+    rate, bits = cd_target(a) if s.audio_cd_quality else (None, None)
+    fake = 0 if rate or not s.audio_fake_hires else _guess(upsampled_from, e, a)
+    if fake:
+        rate = fake
+        extra.append("the original was upsampled")
+    ratio = _FLAC_RATIO.get("pcm" if a.codec.startswith("pcm_") else a.codec, 1.0)
+    if rate or bits:
+        ratio *= ((rate or a.sample_rate) * (bits or a.bits or 16)) / max(1, a.sample_rate * (a.bits or 16))
+        extra.append(f"{(rate or a.sample_rate) / 1000:g} kHz/{bits or a.bits}-bit")
+    lossless = not (rate or bits)
+    desc = f"{src} → FLAC" + (" (lossless)" if lossless else "") + (f", {', '.join(extra)}" if extra else "")
+    return Plan(True, desc, ".flac", int(e.size * min(0.98, ratio)), lossless, False, "audio_flac",
+                audio_rate=fake)
+
+
+def _plan_lossy_audio(e: FileEntry, s: Settings, a, src: str) -> Plan:
+    """Already lossy: re-encoded only when that's on and it would be clearly smaller; else, if the album art or
+    the empty space in the tags is big, just that."""
+    from .audio import ART_CONTAINERS, PADDING_MIN, padding
+
+    art = _art_plan(e, a, ART_CONTAINERS) or _padding_plan(e, padding, PADDING_MIN)
+    if s.audio_lossy == "keep":
+        return art or _skip(f"Already compressed ({src}); re-encoding is off")
+    kbps, speech = _audio_kbps(e, s, a, lossy_on=True)
+    src_kbps = a.bit_rate / 1000
+    if src_kbps < kbps * 1.4:
+        return art or _skip(f"Already efficient ({src} at {src_kbps:.0f} kbps)")
+    return _plan_encode_audio(e, s, a, src, False, kbps, speech)
+
+
+def _audio_kbps(e: FileEntry, s: Settings, a, lossy_on: bool) -> tuple[int, bool]:
+    """(the bitrate to encode at, whether it's speech: then mono at a lower rate)."""
+    from .audio import SPEECH_KBPS, is_speech, target_kbps
+
     fmt = s.audio_format
-    kbps = target_kbps(fmt, s.audio_quality, a.channels)
-    lossy_on = lossless_src or s.audio_lossy != "keep"
-    speech = (lossy_on and s.audio_speech and fmt in SPEECH_KBPS and a.duration >= 600
-              and _guess(is_speech, e, a))
+    speech = bool(lossy_on and s.audio_speech and fmt in SPEECH_KBPS and a.duration >= 600
+                  and _guess(is_speech, e, a))
     if speech:
-        kbps = SPEECH_KBPS[fmt][s.audio_quality]
-    if not lossless_src:
-        art = _art_plan(e, a, ART_CONTAINERS) or _padding_plan(e, padding, PADDING_MIN)
-        if s.audio_lossy == "keep":
-            return art or _skip(f"Already compressed ({src}); re-encoding is off")
-        src_kbps = a.bit_rate / 1000
-        if src_kbps < kbps * 1.4:
-            return art or _skip(f"Already efficient ({src} at {src_kbps:.0f} kbps)")
+        return SPEECH_KBPS[fmt][s.audio_quality], True
+    return target_kbps(fmt, s.audio_quality, a.channels), False
+
+
+def _plan_encode_audio(e: FileEntry, s: Settings, a, src: str, lossless_src: bool, kbps: int, speech: bool) -> Plan:
+    """Encoded to the chosen format at ``kbps`` (mono when it's ``speech``)."""
+    from .audio import FORMATS
+
+    fmt = s.audio_format
     # Album art and tags travel along: count what isn't audio in the source.
     other = max(0, e.size - int(a.bit_rate / 8 * a.duration)) if not lossless_src else 0
     est = int(kbps * 1000 / 8 * a.duration) + other
-    label = FORMATS[fmt][2]
-    desc = f"{src} → {label} {kbps} kbps" + (" mono (speech)" if speech else "")
+    desc = f"{src} → {FORMATS[fmt][2]} {kbps} kbps" + (" mono (speech)" if speech else "")
     return Plan(True, desc, FORMATS[fmt][0], min(est, int(e.size * 0.95)), False, False, f"audio_{fmt}",
                 speech=speech)
 

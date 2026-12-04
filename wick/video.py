@@ -491,24 +491,29 @@ def build_args(src: Path, dst: Path, info: VideoInfo, s: VideoSettings, encoder:
                                 live_photo_id(info))
         args.append(str(dst))
         return args
-    args += [f"-c:v:{v_out}", encoder]
+    args += _encode_args(info, s, encoder, q, fit, probe, grain, threads, segment, mp4, v_out)
+    if not segment:
+        args += _audio_args(keep_audio, s, mp4, fit) + default_audio_args(info, keep_audio)
+        args += _container_args(dst, s, mapped, fonts,
+                                f"{encoder} {'size limit' if fit is not None else q}", grain, live_photo_id(info))
+    args.append(str(dst))
+    return args
+
+
+def _encode_args(info: VideoInfo, s: VideoSettings, encoder: str, q: int | None, fit, probe: bool, grain: int,
+                 threads: int, segment, mp4: bool, v_out: int) -> list[str]:
+    """The main video stream's encoder, quality, pixel format, colors and filters (output video ``v_out``)."""
+    args = [f"-c:v:{v_out}", encoder]
     if info.hdr == "Dolby Vision" and _encoder_option(encoder, "dolbyvision"):
         args += ["-dolbyvision", "0"]          # (the Dolby Vision layer isn't carried over: the base layer is kept)
     rate, pix = _rate_args(info, s, encoder, q, fit, probe, grain, threads)
-    args += rate
-    args += [f"-pix_fmt:v:{v_out}", pix]
+    args += [*rate, f"-pix_fmt:v:{v_out}", pix]
     args += _color_args(info, v_out)        # (essential for HDR: without it the picture looks washed out)
     filters = _video_filters(info, s, fit, segment)
     if filters:
         args += [f"-filter:v:{v_out}", ",".join(filters)]
     if mp4 and (encoder.startswith("hevc_") or encoder == "libx265"):
         args += [f"-tag:v:{v_out}", "hvc1"]  # plays in Windows/Apple players
-
-    if not segment:
-        args += _audio_args(keep_audio, s, mp4, fit) + default_audio_args(info, keep_audio)
-        args += _container_args(dst, s, mapped, fonts,
-                                f"{encoder} {'size limit' if fit is not None else q}", grain, live_photo_id(info))
-    args.append(str(dst))
     return args
 
 
@@ -565,55 +570,56 @@ def _color_args(info: VideoInfo, v_out: int) -> list[str]:
     return args
 
 
+def _svt_params(info: VideoInfo, grain: int, threads: int, hdr10: str, cap: int) -> str:
+    """SVT-AV1's own settings: the tuning, screen content, HDR10, film grain, threads and a bitrate cap."""
+    denoise = int(grain != BANDING_GRAIN)       # (the banding grain goes on top: nothing is removed first)
+    parts = (encoders.svt_tuning(), "scm=1" if info.screen else "", hdr10,
+             f"film-grain={grain}:film-grain-denoise={denoise}" if grain else "",
+             f"lp={threads}" if threads else "", f"mbr={min(cap, 100000)}" if cap else "")
+    return ":".join(p for p in parts if p)
+
+
+def _x265_params(hdr10: str, threads: int) -> str:
+    return ":".join(p for p in ("log-level=error", hdr10, f"pools={threads}" if threads else "") if p)
+
+
 def _rate_args(info: VideoInfo, s: VideoSettings, encoder: str, q: int | None, fit, probe: bool, grain: int,
                threads: int) -> tuple[list[str], str]:
-    """The encoder's quality (or, with a size limit, bitrate) settings, and the pixel format it encodes."""
+    """The encoder's quality (or, with a size limit, bitrate) settings, and the pixel format it encodes.
+    With ``fit`` (a size limit) an average bitrate, else a constant quality ``q``."""
     ten_bit = info.is_10bit or bool(info.hdr) or encoder in ("av1_nvenc", "libsvtav1")
-    gpu_pix = "p010le" if ten_bit else ("yuv420p" if encoder.endswith("_nvenc") else "nv12")   # (QSV/AMF: NV12)
     hdr10 = _hdr10_params(info, encoder)
     out_w, out_h = fit[2] if fit is not None else frame_size(info, s)
-    pixels = out_w * out_h
     cap = source_rate_limit(info, s, encoder) if fit is None else 0
-    denoise = int(grain != BANDING_GRAIN)       # (the banding grain goes on top: nothing is removed first)
-    svt = ":".join(p for p in (encoders.svt_tuning() if encoder == "libsvtav1" else "",
-                               "scm=1" if info.screen and encoder == "libsvtav1" else "",
-                               hdr10 if encoder == "libsvtav1" else "",
-                               f"film-grain={grain}:film-grain-denoise={denoise}" if grain and encoder == "libsvtav1"
-                               else "",
-                               f"lp={threads}" if threads and encoder == "libsvtav1" else "") if p)
-    if cap and encoder == "libsvtav1":
-        svt = ":".join(p for p in (svt, f"mbr={min(cap, 100000)}") if p)
-    x265 = ":".join(p for p in ("log-level=error", hdr10 if encoder == "libx265" else "",
-                                f"pools={threads}" if threads and encoder == "libx265" else "") if p)
-    args: list[str] = []
-    if fit is not None:                  # a size limit: an average bitrate instead of a constant quality
-        kbps = fit[0]
-        rate = ["-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.5)}k", "-bufsize", f"{kbps * 2}k"]
-        if encoders.is_gpu(encoder):
-            args += encoders.gpu_rate_args(encoder, kbps, pixels)
-            pix = gpu_pix
-        elif encoder == "libsvtav1":
-            args += ["-preset", str(encoders.svt_preset(s)), "-b:v", f"{kbps}k"]
-            if svt:
-                args += ["-svtav1-params", svt]
-            pix = "yuv420p10le"
+    kbps = fit[0] if fit is not None else 0
+    args: list[str]
+    if encoders.is_gpu(encoder):
+        if fit is not None:
+            args = [*encoders.gpu_rate_args(encoder, kbps, out_w * out_h)]
         else:
-            args += ["-preset", s.video_effort, *rate, "-x265-params", x265]
-            pix = "yuv420p10le" if ten_bit else "yuv420p"
-    elif encoders.is_gpu(encoder):
-        args += encoders.gpu_quality_args(encoder, q if q is not None else encoders.encoder_quality(s, encoder), pixels=pixels)
-        pix = gpu_pix
+            quality = q if q is not None else encoders.encoder_quality(s, encoder)
+            args = [*encoders.gpu_quality_args(encoder, quality, pixels=out_w * out_h)]
+        pix = "p010le" if ten_bit else ("yuv420p" if encoder.endswith("_nvenc") else "nv12")   # (QSV/AMF: NV12)
+        if encoder.endswith("_videotoolbox") and pix == "p010le":
+            args += ["-profile:v", "main10"]    # (10-bit, HDR included: VideoToolbox needs the profile named)
     elif encoder == "libsvtav1":
-        args += ["-crf", str(q), "-preset", str(encoders.SVT_PROBE_PRESET if probe else encoders.svt_preset(s))]
+        if fit is not None:
+            args = ["-preset", str(encoders.svt_preset(s)), "-b:v", f"{kbps}k"]
+        else:
+            args = ["-crf", str(q), "-preset", str(encoders.SVT_PROBE_PRESET if probe else encoders.svt_preset(s))]
+        svt = _svt_params(info, grain, threads, hdr10, cap)
         if svt:
             args += ["-svtav1-params", svt]
-        pix = "yuv420p10le"
+        return args, "yuv420p10le"              # (SVT-AV1 caps its own rate: mbr above)
     else:  # libx265
-        args += ["-crf", str(q), "-preset", "veryfast" if probe else s.video_effort, "-x265-params", x265]
+        if fit is not None:
+            args = ["-preset", s.video_effort, "-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.5)}k",
+                    "-bufsize", f"{kbps * 2}k"]
+        else:
+            args = ["-crf", str(q), "-preset", "veryfast" if probe else s.video_effort]
+        args += ["-x265-params", _x265_params(hdr10, threads)]
         pix = "yuv420p10le" if ten_bit else "yuv420p"
-    if encoder.endswith("_videotoolbox") and pix == "p010le":
-        args += ["-profile:v", "main10"]        # (10-bit, HDR included: VideoToolbox needs the profile named)
-    if cap and encoder != "libsvtav1":
+    if cap:
         args += ["-maxrate", f"{cap}k", "-bufsize", f"{cap * 2}k"]
     return args, pix
 
@@ -763,44 +769,51 @@ def packs_as_flac(st, mp4: bool) -> bool:
     return not mp4 and st.codec in _FLAC_PCM and st.bits in (0, 16, 20, 24)
 
 
+def _track_codec(st: StreamInfo, s: VideoSettings, mp4: bool, fit, remux: bool, downmix: bool,
+                 mono: bool) -> tuple[str, int] | None:
+    """What a kept soundtrack becomes: (codec, kbps; 0 for FLAC), or None to copy it as it is. The first
+    reason that applies wins: a size limit, lossless packing, what the container can't hold, the bitrate
+    setting, then a mixdown or mono."""
+    lossy = "aac" if mp4 else "libopus"
+    channels = 2 if downmix else 1 if mono else st.channels
+    if fit is not None and fit[1]:
+        return lossy, fit[1]
+    if packs_as_flac(st, mp4) and (not s.audio_bitrate or remux):
+        return "flac", 0
+    if remux and not mp4 and st.codec in _NOT_IN_MKV_AUDIO:
+        return lossy, audio_rate(s.audio_bitrate or 160, channels)      # (broadcast AAC-LATM: MKV can't hold it)
+    if s.audio_bitrate and not remux:
+        kbps = audio_rate(s.audio_bitrate, channels)
+        if st.speech:
+            kbps = min(kbps, round(_speech_kbps(mp4) * (1 if channels == 1 else 1.5)))
+        # Already at or under the target (and lossy, and fits the container): re-encoding would only make it
+        # bigger and sound worse.
+        if (not downmix and not mono and st.bit_rate and st.bit_rate <= kbps * 1000 * 1.05
+                and not is_lossless_audio(st) and (not mp4 or st.codec in _MP4_AUDIO_OK)):
+            return None
+        return lossy, kbps
+    if mp4 and st.codec not in _MP4_AUDIO_OK:
+        return "aac", audio_rate(192, channels)
+    if downmix:
+        return lossy, audio_rate(s.audio_bitrate or (192 if mp4 else 160), 2)
+    if mono and packs_as_flac(st, mp4):
+        return "flac", 0
+    return None
+
+
 def _audio_args(keep_audio: list[StreamInfo], s: VideoSettings, mp4: bool, fit, remux: bool = False) -> list[str]:
     """Per kept track: copy it, pack it losslessly (FLAC), or encode it. ``remux``: the picture is copied, so
     only lossless packing and the chosen stereo mix happen."""
     args: list[str] = []
-    lossy = "aac" if mp4 else "libopus"
     for i, st in enumerate(keep_audio):
         downmix = s.video_stereo and st.channels > 2
         mono = s.audio_mono and st.identical and not downmix
-        channels = 2 if downmix else 1 if mono else st.channels
-        codec, kbps = lossy, 0
-        if fit is not None and fit[1]:
-            kbps = fit[1]
-        elif packs_as_flac(st, mp4) and (not s.audio_bitrate or remux):
-            codec = "flac"
-        elif remux and not mp4 and st.codec in _NOT_IN_MKV_AUDIO:
-            kbps = audio_rate(s.audio_bitrate or 160, channels)      # (broadcast AAC-LATM: MKV can't hold it)
-        elif s.audio_bitrate and not remux:
-            kbps = audio_rate(s.audio_bitrate, channels)
-            if st.speech:
-                kbps = min(kbps, round(_speech_kbps(mp4) * (1 if channels == 1 else 1.5)))
-            # Already at or under the target (and lossy, and fits the container): re-encoding would only make it
-            # bigger and sound worse.
-            if (not downmix and not mono and st.bit_rate and st.bit_rate <= kbps * 1000 * 1.05
-                    and not is_lossless_audio(st) and (not mp4 or st.codec in _MP4_AUDIO_OK)):
-                continue
-        elif mp4 and st.codec not in _MP4_AUDIO_OK:
-            codec, kbps = "aac", audio_rate(192, channels)
-        elif downmix:
-            kbps = audio_rate(s.audio_bitrate or (192 if mp4 else 160), 2)
-        elif mono and packs_as_flac(st, mp4):
-            codec = "flac"
-        else:
+        chosen = _track_codec(st, s, mp4, fit, remux, downmix, mono)
+        if chosen is None:
             continue
+        codec, kbps = chosen
         args += [f"-c:a:{i}", codec]
-        if codec == "flac":
-            args += [f"-compression_level:a:{i}", "12"]
-        else:
-            args += [f"-b:a:{i}", f"{kbps}k"]
+        args += [f"-compression_level:a:{i}", "12"] if codec == "flac" else [f"-b:a:{i}", f"{kbps}k"]
         if downmix:
             args += [f"-ac:a:{i}", "2"]
         elif mono:
