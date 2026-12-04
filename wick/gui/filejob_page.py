@@ -26,6 +26,7 @@ from .controls import PROGRESS_ROLE, STATUS_ROLE, DropZone, StatusDelegate
 from .dialogs import ask
 from .filelist import (
     ListPlaceholder,
+    MenuEntry,
     SortItem,
     add_header_checkbox,
     click_to_check,
@@ -334,7 +335,7 @@ class FileJobPage(Page):
             self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(it))
         self._update()
 
-    def menu_entries(self, _entries: list[FileEntry]) -> list[Any]:
+    def menu_entries(self, _entries: list[FileEntry]) -> list[MenuEntry]:
         """The page's own context menu entries for these rows."""
         return []
 

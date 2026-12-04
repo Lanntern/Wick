@@ -6,6 +6,7 @@ import dataclasses
 import os
 import threading
 import time as _time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -41,7 +42,7 @@ from ..scanner import FileEntry
 from ..settings import Settings
 from .dialogs import ask, dialog_buttons, dialog_layout, inform, primary_button
 from .filejob_page import ROLE_ROW, FileJobPage, option_row, set_visible
-from .filelist import top_items
+from .filelist import MenuAction, MenuEntry, top_items
 from .settings_panel import BIN_NAME, METADATA_CHOICES, NAME_TIP
 from .style import Space, Type
 from .widgets import Card, button, text
@@ -581,11 +582,11 @@ class ConvertTab(FileJobPage):
             self.overrides[self._key(e)] = make(self.opts_for(e))
         self.refresh_rows()
 
-    def menu_entries(self, entries: list[FileEntry]) -> list[Any]:
+    def menu_entries(self, entries: list[FileEntry]) -> list[MenuEntry]:
         from .convert_settings import ConvertSettingsDialog, kind_group
 
         groups = {kind_group(e.kind) for e in entries}
-        out: list[Any] = []
+        out: list[MenuEntry] = []
         if len(groups) == 1:
             group = groups.pop()
             all_targets: dict[str, dict[str, Any]] = {"video": convert.VIDEO_TARGETS, "audio": convert.AUDIO_TARGETS,
@@ -608,8 +609,11 @@ class ConvertTab(FileJobPage):
             field = {"video": "video_target", "audio": "audio_target", "documents": "document_target",
                      "pdfs": "pdf_target", "fonts": "font_target", "comics": "comic_target",
                      "archives": "archive_target"}.get(group, "image_target")
-            out.append(("Convert To", [(v[0], lambda k=k: self._set_own(entries, lambda o: dataclasses.replace(
-                o, **{field: k}))) for k, v in targets.items()]))
+
+            def convert_to(target: str) -> Callable[[], None]:
+                return lambda: self._set_own(entries, lambda o: dataclasses.replace(o, **{field: target}))
+
+            out.append(("Convert To", [(v[0], convert_to(k)) for k, v in targets.items()]))
             if group == "pdfs":
                 out.append(("PDF", self._pdf_menu(entries)))
             if group in ("image", "video"):
@@ -644,7 +648,7 @@ class ConvertTab(FileJobPage):
             out.append(("Use the Page's Settings", reset))
         return out
 
-    def _turn_menu(self, entries: list[FileEntry], field: str) -> list[Any]:
+    def _turn_menu(self, entries: list[FileEntry], field: str) -> list[MenuAction | None]:
         """Turn or flip these files, adding up as you'd expect (Right twice is upside down; a mirror after a turn
         mirrors what you see). They keep their format unless one was chosen for them."""
         def change(turn: int = 0, flip: str = "") -> None:
@@ -669,7 +673,7 @@ class ConvertTab(FileJobPage):
                 None, ("Mirror", lambda: change(flip="h")), ("Flip Upside Down", lambda: change(flip="v"))]
 
     # ---- PDFs
-    def _pdf_menu(self, entries: list[FileEntry]) -> list[Any]:
+    def _pdf_menu(self, entries: list[FileEntry]) -> list[MenuAction | None]:
         def own(target: str, password: str = "") -> None:
             self._set_own(entries, lambda o: dataclasses.replace(o, pdf_target=target, pdf_password=password))
 

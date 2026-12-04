@@ -613,9 +613,12 @@ def copy_paths(paths: Iterable[Path]) -> None:
     QGuiApplication.clipboard().setText("\n".join(str(p) for p in paths))
 
 
-def file_menu(
-    parent: QWidget, paths: list[Path], extra: Iterable[tuple[str, Callable[[], None] | list[Any]] | None] = ()
-) -> QMenu:
+# A context menu entry: (label, action), or (title, [(label, action) or None...]) for a submenu; None: a separator.
+MenuAction = tuple[str, Callable[[], object]]
+MenuEntry = tuple[str, Callable[[], object] | list[MenuAction | None]] | None
+
+
+def file_menu(parent: QWidget, paths: list[Path], extra: Iterable[MenuEntry] = ()) -> QMenu:
     """Open · Show in Explorer · Copy Path, then page-specific actions (None = separator)."""
     from .file_model import open_in_file_manager_many
 

@@ -19,6 +19,10 @@ def _int(value) -> int:
         return 0
 
 
+# An attached picture in an audio file: (stream index, codec, its stream tags in lower case).
+Picture = tuple[int, str, dict[str, str]]
+
+
 @dataclass
 class StreamInfo:
     index: int
@@ -63,7 +67,7 @@ class VideoInfo:
     vfr: bool = False          # variable frame rate (phones)
     interlaced: bool = False   # fields, not frames (camcorders, TV recordings)
     hdr: str = ""              # "" (SDR), "HDR10", "HLG" or "Dolby Vision"
-    color: dict[str, Any] = field(default_factory=dict)       # primaries / transfer / matrix / range, as ffmpeg names them
+    color: dict[str, str] = field(default_factory=dict)       # primaries / transfer / matrix / range, as ffmpeg names them
     mastering: dict[str, Any] = field(default_factory=dict)   # HDR10 mastering display + content light levels
     crop: tuple[int, int, int, int] | None = None   # (w, h, x, y) of the picture without black bars, when removed
     video_bit_rate: int = 0    # main picture only; never use the whole-file rate as a picture budget
@@ -342,7 +346,7 @@ class AudioInfo:
     cover_codec: str = ""
     tags: dict[str, Any] = field(default_factory=dict)
     # Every attached picture (album art: front, back, booklet...): (stream index, codec, its tags).
-    pictures: list[Any] = field(default_factory=list)
+    pictures: list[Picture] = field(default_factory=list)   # (stream index, codec, its tags)
 
 
 def probe_audio(path: Path, allow_video: bool = False) -> AudioInfo | None:
@@ -355,7 +359,7 @@ def probe_audio(path: Path, allow_video: bool = False) -> AudioInfo | None:
         ignored("probe.probe_audio")
         return None
     audio, cover = None, None
-    pictures = []
+    pictures: list[Picture] = []
     for st in data.get("streams", []):
         kind = st.get("codec_type")
         if kind == "audio" and (audio is None or (st.get("disposition", {}).get("default")

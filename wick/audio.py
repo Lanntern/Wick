@@ -18,14 +18,13 @@ import struct
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 from . import steps, tools
 from .fileops import remove_quietly, temp_name
 from .images import VerificationFailed
 from .log import ignored
 from .plan import Plan
-from .probe import AudioInfo, probe_audio
+from .probe import AudioInfo, Picture, probe_audio
 from .settings import AudioSettings
 
 LOSSLESS_CODECS = {"flac", "alac", "ape", "wavpack", "tta", "mlp", "truehd", "wmalossless", "shorten"}
@@ -154,7 +153,11 @@ def _cover_bytes(src: Path, info: AudioInfo, index: int | None = None) -> bytes:
     return (proc.stdout or b"") if proc.returncode == 0 else b""
 
 
-def pictures_of(info: AudioInfo) -> list[tuple[int, str, dict[str, Any]]]:
+# A picture to put in the output: (stream index, its smaller copy or None to copy it as it is, its tags).
+SmallPicture = tuple[int, Path | None, dict[str, str]]
+
+
+def pictures_of(info: AudioInfo) -> list[Picture]:
     """The pictures that travel along (JPEG and PNG), front cover first; older probes knew only the cover."""
     pics = [p for p in info.pictures if p[1] in ("mjpeg", "png")]
     if not pics and info.cover_index >= 0 and info.cover_codec in ("mjpeg", "png"):
@@ -162,9 +165,9 @@ def pictures_of(info: AudioInfo) -> list[tuple[int, str, dict[str, Any]]]:
     return sorted(pics, key=lambda p: p[0] != info.cover_index)
 
 
-def small_pictures(src: Path, info: AudioInfo, folder: Path | None = None) -> tuple[list[Any], int]:
+def small_pictures(src: Path, info: AudioInfo, folder: Path | None = None) -> tuple[list[SmallPicture], int]:
     """[(stream index, the picture stored smaller or None to copy it as it is, its tags)], bytes saved."""
-    out: list[tuple[int, Path | None, dict[str, Any]]] = []
+    out: list[SmallPicture] = []
     saved = 0
     for index, _codec, tags in pictures_of(info):
         data = _cover_bytes(src, info, index)
@@ -179,7 +182,7 @@ def small_pictures(src: Path, info: AudioInfo, folder: Path | None = None) -> tu
     return out, saved
 
 
-def _picture_args(pictures: list[Any], first_input: int) -> tuple[list[str], list[str]]:
+def _picture_args(pictures: list[SmallPicture], first_input: int) -> tuple[list[str], list[str]]:
     """(input arguments, output arguments) that put every picture in: copied, or from its smaller file. The
     smaller ones lose their stream tags on the way in, so the title and type ("Cover (back)") are set again."""
     inputs, outputs = [], []
@@ -215,7 +218,7 @@ def settings_tag(fmt: str, kbps: int, speech: bool) -> str:
 
 def build_args(src: Path, dst: Path, info: AudioInfo, s: AudioSettings, fmt: str, mono: bool,
                meta: Path | None = None, kbps: int = 0, rate: int = 0, channels: int = 0,
-               pictures: list[Any] | None = None, speech: bool = False) -> list[str]:
+               pictures: list[SmallPicture] | None = None, speech: bool = False) -> list[str]:
     """``kbps``, ``rate`` and ``channels`` (Convert's per-file settings) override the automatic choices.
     ``pictures``: from small_pictures (every picture copied when None). ``speech``: mono, at the speech
     bitrate. Opus keeps only the front cover (in ``meta``)."""

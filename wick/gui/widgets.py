@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any, Protocol, cast, runtime_checkable
 
 from PySide6.QtCore import QRect, QSize, Qt
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QLayoutItem,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -259,6 +261,14 @@ def refresh_icons(root: QWidget) -> None:
             b.setIcon(icon(name, color, Size.ICON_S))
 
 
+@dataclass
+class _Measured:
+    """Sizes measured during one call from Qt (FlowLayout._measuring)."""
+
+    groups: list[list[QLayoutItem]] | None = None   # the groups with something visible in them
+    hints: dict[int, QSize] = field(default_factory=dict)   # id(item) -> its size hint
+
+
 class FlowLayout(QLayout):
     """Lays groups of widgets left to right and wraps to a new line when the width runs out.
 
@@ -267,31 +277,31 @@ class FlowLayout(QLayout):
 
     def __init__(self, parent=None, spacing: int = Space.L, line_spacing: int = Space.S, inner: int = Space.S):
         super().__init__(parent)
-        self._items: list[Any] = []
-        self._groups: list[list[Any]] = []
+        self._items: list[QLayoutItem] = []
+        self._groups: list[list[QLayoutItem]] = []
         self._spacing, self._line_spacing, self._inner = spacing, line_spacing, inner
         # Sizes measured during one call from Qt (sizeHint, heightForWidth...), so each widget is asked once
         # rather than once per group and line. Not kept between calls: overriding invalidate() to clear it
         # would make Qt call into Python while tearing the window down, which crashes at exit.
-        self._cache: dict[str, Any] | None = None
+        self._cache: _Measured | None = None
         self.setContentsMargins(0, 0, 0, 0)
 
     def _measuring(self, fn, *args):
         if self._cache is not None:  # (already inside a call: share its measurements)
             return fn(*args)
-        self._cache = {}
+        self._cache = _Measured()
         try:
             return fn(*args)
         finally:
             self._cache = None
 
     # QLayout interface
-    def addItem(self, item) -> None:
+    def addItem(self, item: QLayoutItem) -> None:
         self._items.append(item)
         self._groups.append([item])
 
     def add_group(self, *widgets) -> None:
-        group = []
+        group: list[QLayoutItem] = []
         for w in widgets:
             self.addChildWidget(w)
             item = QWidgetItem(w)
@@ -341,25 +351,27 @@ class FlowLayout(QLayout):
         return QSize(w, self._layout(QRect(0, 0, w, 0), apply=False) if w else 0)
 
     # internals
-    def _visible_groups(self) -> list[list[Any]]:
-        cache = self._cache if self._cache is not None else {}
-        if "groups" not in cache:
-            cache["groups"] = [vis for g in self._groups if (vis := [i for i in g if not i.isEmpty()])]
-        return cast("list[list[Any]]", cache["groups"])
+    def _visible_groups(self) -> list[list[QLayoutItem]]:
+        if self._cache is not None and self._cache.groups is not None:
+            return self._cache.groups
+        groups = [vis for g in self._groups if (vis := [i for i in g if not i.isEmpty()])]
+        if self._cache is not None:
+            self._cache.groups = groups
+        return groups
 
-    def _hint(self, item) -> QSize:
+    def _hint(self, item: QLayoutItem) -> QSize:
         if self._cache is None:
-            return cast("QSize", item.sizeHint())
-        hints = self._cache.setdefault("hints", {})
+            return item.sizeHint()
+        hints = self._cache.hints
         if id(item) not in hints:
             hints[id(item)] = item.sizeHint()
-        return cast("QSize", hints[id(item)])
+        return hints[id(item)]
 
-    def _group_width(self, group) -> int:
+    def _group_width(self, group: list[QLayoutItem]) -> int:
         return sum(self._hint(i).width() for i in group) + self._inner * (len(group) - 1)
 
     def _layout(self, rect, apply: bool) -> int:
-        lines: list[list[Any]] = [[]]
+        lines: list[list[list[QLayoutItem]]] = [[]]
         x = 0
         for g in self._visible_groups():
             gw = self._group_width(g)

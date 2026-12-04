@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import audio as audio_mod
 from . import steps, tools
@@ -24,6 +24,10 @@ from .formats import human, plural
 from .images import NotWorthIt, VerificationFailed
 from .log import log
 from .plan import Plan
+
+if TYPE_CHECKING:
+    from .subfonts import FontPlan
+
 from .probe import NOT_MEASURED, AudioInfo, StreamInfo, VideoInfo, detect_cadence, is_camera_original, probe_video
 from .settings import VideoSettings, my_languages
 
@@ -122,7 +126,7 @@ def codec_for(info: VideoInfo | None, s: VideoSettings) -> str:
     return "av1"
 
 
-def select_tracks(info: VideoInfo, s: VideoSettings) -> tuple[list[Any], list[Any], list[Any]]:
+def select_tracks(info: VideoInfo, s: VideoSettings) -> tuple[list[StreamInfo], list[StreamInfo], list[StreamInfo]]:
     """(audio kept, subtitles kept, dropped) under the "only my languages" option.
 
     Kept: tracks in my languages, untagged tracks (their language is unknown), and the main soundtrack (the
@@ -136,7 +140,7 @@ def select_tracks(info: VideoInfo, s: VideoSettings) -> tuple[list[Any], list[An
         codes = track_codes(my_languages(s))
         main = next((a for a in audio if a.default), audio[0] if audio else None)
 
-        def mine(st) -> bool:
+        def mine(st: StreamInfo) -> bool:
             return not st.language or st.language in codes
 
         keep_a = [a for a in audio if mine(a) or a is main]
@@ -152,12 +156,12 @@ def select_tracks(info: VideoInfo, s: VideoSettings) -> tuple[list[Any], list[An
     return keep_a, keep_s, dropped
 
 
-def is_lossless_audio(st) -> bool:
+def is_lossless_audio(st: StreamInfo) -> bool:
     return (st.codec in _LOSSLESS_AUDIO or st.codec.startswith("pcm_")
             or (st.codec == "dts" and "MA" in st.profile.upper().split()))
 
 
-def lower_copies(audio: list[Any]) -> list[Any]:
+def lower_copies(audio: list[StreamInfo]) -> list[StreamInfo]:
     """Lossy soundtracks that only repeat a lossless one in the same language (a Blu-ray's TrueHD or DTS-HD MA
     track with its AC-3 copy for older players): with no more channels than the lossless one, and neither a
     commentary. Untagged tracks are never compared (they may be in different languages)."""
@@ -534,7 +538,7 @@ def _input_args(src: Path, segment, progress: bool, hw_decode: bool, video_from:
     return args, picture_input
 
 
-def _mapped_streams(info: VideoInfo, s: VideoSettings, mp4: bool, segment, fonts) -> tuple[list[Any], list[Any]]:
+def _mapped_streams(info: VideoInfo, s: VideoSettings, mp4: bool, segment, fonts) -> tuple[list[StreamInfo], list[StreamInfo]]:
     """(audio tracks kept, every input stream that goes into the output, in order)."""
     keep_audio, keep_subs, dropped = select_tracks(info, s)
     if segment:
@@ -716,7 +720,7 @@ def screen_recording(src: Path, info: VideoInfo, cancel: threading.Event | None 
     return min(flat) > 0.6
 
 
-def _container_args(dst: Path, s: VideoSettings, mapped: list[Any], fonts, video: str, grain: int,
+def _container_args(dst: Path, s: VideoSettings, mapped: list[StreamInfo], fonts, video: str, grain: int,
                     live_id: str = "") -> list[str]:
     """Subtitles for MP4, the subtitle fonts, and the settings tag."""
     from . import subfonts
@@ -759,7 +763,7 @@ def packs_as_flac(st, mp4: bool) -> bool:
     return not mp4 and st.codec in _FLAC_PCM and st.bits in (0, 16, 20, 24)
 
 
-def _audio_args(keep_audio: list[Any], s: VideoSettings, mp4: bool, fit, remux: bool = False) -> list[str]:
+def _audio_args(keep_audio: list[StreamInfo], s: VideoSettings, mp4: bool, fit, remux: bool = False) -> list[str]:
     """Per kept track: copy it, pack it losslessly (FLAC), or encode it. ``remux``: the picture is copied, so
     only lossless packing and the chosen stereo mix happen."""
     args: list[str] = []
@@ -816,7 +820,7 @@ def _speech_kbps(mp4: bool) -> int:
     return SPEECH_KBPS["aac" if mp4 else "opus"]["balanced"]
 
 
-def _audio_note(keep_audio: list[Any], s: VideoSettings, mp4: bool, remux: bool = False) -> str:
+def _audio_note(keep_audio: list[StreamInfo], s: VideoSettings, mp4: bool, remux: bool = False) -> str:
     parts = []
     identical = sum(1 for a in keep_audio if a.identical and s.audio_mono and not (s.video_stereo and a.channels > 2)
                     and (s.audio_bitrate or packs_as_flac(a, mp4)))
@@ -832,7 +836,7 @@ def _audio_note(keep_audio: list[Any], s: VideoSettings, mp4: bool, remux: bool 
     return ", ".join(parts)
 
 
-def default_audio_args(info: VideoInfo, keep_audio: list[Any]) -> list[str]:
+def default_audio_args(info: VideoInfo, keep_audio: list[StreamInfo]) -> list[str]:
     """When the default soundtrack was left out as a lower-quality copy, the lossless one it copied becomes the
     default."""
     if not keep_audio or any(a.default for a in keep_audio) or not any(a.default for a in info.audio_streams()):
@@ -948,8 +952,8 @@ class VideoPreview:
     length: float
     encoder: str
     note: str              # Smart quality choice and/or measured score
-    frames: list[Any] = field(default_factory=list)   # [(original frame PNG path, compressed frame PNG path)]
-    times: list[Any] = field(default_factory=list)    # position of each frame in the video (seconds)
+    frames: list[tuple[Path, Path]] = field(default_factory=list)   # [(original frame PNG path, compressed frame PNG path)]
+    times: list[float] = field(default_factory=list)    # position of each frame in the video (seconds)
     folder: Path | None = None                   # temp folder holding the frames (caller removes it)
 
 
@@ -1139,8 +1143,8 @@ def _convert(src: Path, info: VideoInfo, plan: Plan, s: VideoSettings, fonts, on
     return job.encode_whole()
 
 
-def _remux(src: Path, out: Path, info: VideoInfo, plan: Plan, s: VideoSettings, fonts, keep_audio: list[Any],
-           dropped: list[Any], on_progress, cancel) -> tuple[Path, str]:
+def _remux(src: Path, out: Path, info: VideoInfo, plan: Plan, s: VideoSettings, fonts, keep_audio: list[StreamInfo],
+           dropped: list[StreamInfo], on_progress, cancel) -> tuple[Path, str]:
     """The picture is copied as it is; only the tracks, subtitle fonts and audio packing change."""
     if not (dropped or fonts is not None or info.container == "mpegts"
             or _audio_args(keep_audio, s, is_mp4(out.suffix), None, remux=True)):
@@ -1175,10 +1179,10 @@ class _VideoEncode:
     info: VideoInfo
     plan: Plan
     s: VideoSettings
-    fonts: Any            # (subfonts.FontPlan | None)
+    fonts: FontPlan | None
     on_progress: Callable[..., Any] | None
     cancel: threading.Event | None
-    keep_audio: list[Any]
+    keep_audio: list[StreamInfo]
     codec: str
     encoder: str
     q: int | None = None
