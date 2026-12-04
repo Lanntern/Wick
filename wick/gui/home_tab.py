@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import os
 import shutil
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -14,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import QAbstractItemView, QFrame, QHBoxLayout, QTreeWidget, QWidget
 
-from .. import overview, tools
+from .. import overview
 from ..fileops import BIN_NAME
 from ..formats import KIND_LABEL, human, plural, type_label
 from ..mediainfo import cadence_note, describe
@@ -374,15 +372,9 @@ class HomeTab(Page):
             drive = b.drive if b is not None else str(Path(self.roots[0]).anchor if self.roots else Path.home().anchor)
             hidden_space.show(drive, self.win.open_cleanup_tool, self)
         elif key == space.BIN:
-            if sys.platform == "win32":
-                import subprocess
+            from .filelist import open_bin
 
-                subprocess.Popen([tools.windows_program("explorer.exe"), "shell:RecycleBinFolder"])
-            else:
-                from .filelist import open_file
-
-                xdg = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-                open_file(Path(xdg) / "Trash" / "files")
+            open_bin()
         else:                       # photos, videos, music, documents: review them on Compress
             self.win.go_to(self.win.compress)
             self.win.compress.add_paths([str(r) for r in self.roots])

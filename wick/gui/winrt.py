@@ -2,7 +2,7 @@
 features (notifications, the accent color) without PowerShell or another dependency.
 
 Only what this app uses: activate a class or get its statics/factory, call methods by vtable slot (via
-jumplist.Com), pass strings as HSTRINGs. Interface IDs and slot numbers come from Windows' own metadata (as
+com.Com), pass strings as HSTRINGs. Interface IDs and slot numbers come from Windows' own metadata (as
 published in Microsoft's windows-rs bindings); slot 6 is the first method after IInspectable's six.
 """
 
@@ -59,8 +59,8 @@ def hstring(text: str):
 
 
 def factory(class_name: str, iid: str):
-    """A class's statics or factory interface (``iid``), as a jumplist.Com."""
-    from .jumplist import GUID, Com
+    """A class's statics or factory interface (``iid``), as a com.Com."""
+    from .com import GUID, Com
 
     out = ctypes.c_void_p()
     with hstring(class_name) as name:
@@ -70,8 +70,8 @@ def factory(class_name: str, iid: str):
 
 
 def activate(class_name: str):
-    """A new instance of a class with a default constructor (its IInspectable, as a jumplist.Com)."""
-    from .jumplist import Com
+    """A new instance of a class with a default constructor (its IInspectable, as a com.Com)."""
+    from .com import Com
 
     out = ctypes.c_void_p()
     with hstring(class_name) as name:
@@ -81,7 +81,7 @@ def activate(class_name: str):
 
 def call_out(com, slot: int, argtypes: tuple[Any, ...] = (), *args):
     """Call a method whose last parameter receives an interface pointer; returns that interface."""
-    from .jumplist import Com
+    from .com import Com
 
     out = ctypes.c_void_p()
     com.call(slot, (*argtypes, ctypes.POINTER(ctypes.c_void_p)), *args, ctypes.byref(out))

@@ -5,18 +5,21 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
-from .. import walk
+from .. import index, walk
 from ..protected import cloud_only, inside_library, is_hidden, is_library
 from ..scanner import EXCLUDED_DIR_NAMES, PROGRAM_MARKER_EXTS
 
 ProgressFn = Callable[[str, int, int], None]  # message, done, total
+T = TypeVar("T")
 _scan_context = threading.local()
 
 
@@ -286,3 +289,58 @@ class Groups:
         return list(linked.values())
 
 
+
+
+class Ticker:
+    """Thread-safe progress, at most ten updates a second and always the last one."""
+
+    def __init__(self, progress: ProgressFn | None):
+        self.progress, self.done, self.last = progress, 0, 0.0
+        self.lock = threading.Lock()
+
+    def step(self, what: str, total: int) -> None:
+        with self.lock:
+            self.done += 1
+            now = time.monotonic()
+            if self.progress and (now - self.last >= 0.1 or self.done == total):
+                self.last = now
+                self.progress(f"{what}… {self.done:,} of {total:,}", self.done, total)
+
+
+def read_each(files: list[tuple[Path, os.stat_result]], kind: str, read: Callable[[Path], T | None], *,
+              what: str, workers: int, progress: ProgressFn | None, cancel: threading.Event | None,
+              fresh: Callable[[Any], bool] | None = None,
+              store: Callable[[T | None], Any] = lambda value: value,
+              load: Callable[[Any], T | None] = lambda stored: stored) -> dict[int, T]:
+    """``read(path)`` for each file, by its position in ``files``: from the index (under ``kind``) when the file
+    hasn't changed and ``fresh`` accepts what was kept, else read now, ``workers`` at a time, and kept. A file
+    that couldn't be read (None) is kept as such too, so it isn't tried again until it changes. ``store`` and
+    ``load`` turn a result into what the index keeps (JSON) and back. Only what was read is kept: a stopped scan
+    doesn't record the files it never got to."""
+    results: dict[int, T] = {}
+    todo = []
+    for i, (path, st) in enumerate(files):
+        kept = index.lookup_value(kind, path, st.st_size, st.st_mtime)
+        if kept is not None and (fresh is None or fresh(kept)):
+            value = load(kept)
+            if value is not None:
+                results[i] = value
+        else:
+            todo.append(i)
+    ticker = Ticker(progress)
+    finished: list[int] = []
+
+    def one(i: int) -> None:
+        if cancelled(cancel):
+            return
+        value = read(files[i][0])
+        if value is not None:
+            results[i] = value
+        finished.append(i)
+        ticker.step(what, len(todo))
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(one, todo))
+    index.store_values(kind, [(files[i][0], files[i][1].st_size, files[i][1].st_mtime, store(results.get(i)))
+                              for i in finished])
+    return results

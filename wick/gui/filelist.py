@@ -572,6 +572,20 @@ def open_file(path: Path) -> None:
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
 
+def open_bin() -> None:
+    """The Recycle Bin (Windows) or the Trash, in the file manager."""
+    if sys.platform == "win32":
+        import subprocess
+
+        from ..tools import windows_program
+
+        subprocess.Popen([windows_program("explorer.exe"), "shell:RecycleBinFolder"])
+    elif sys.platform == "darwin":
+        open_file(Path.home() / ".Trash")
+    else:
+        open_file(Path(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")) / "Trash" / "files")
+
+
 def copy_paths(paths: Iterable[Path]) -> None:
     QGuiApplication.clipboard().setText("\n".join(str(p) for p in paths))
 

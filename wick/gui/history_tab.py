@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -18,7 +17,6 @@ from .. import log as applog
 from ..engine import cannot_undo
 from ..formats import human, plural
 from ..log import ignored
-from ..tools import windows_program
 from .cleanup_tools import tools
 from .dialogs import ask, inform
 from .filelist import (
@@ -29,6 +27,7 @@ from .filelist import (
     filling,
     keyboard_list,
     make_sortable,
+    open_bin,
     selected_or_clicked,
     set_sort_keys,
     top_items,
@@ -163,8 +162,7 @@ class HistoryTab(Page):
         )
         if sys.platform == "win32":  # beside the note about it, not among the page's actions
             self.bin_btn = button("Open Recycle Bin", "link", None, "")
-            self.bin_btn.clicked.connect(
-                lambda: subprocess.Popen([windows_program("explorer.exe"), "shell:RecycleBinFolder"]))
+            self.bin_btn.clicked.connect(open_bin)
             hint_row = hbox(self.hint, self.bin_btn, spacing=Space.L)
             hint_row.setStretchFactor(self.hint, 1)
             hint_row.setAlignment(self.bin_btn, Qt.AlignmentFlag.AlignTop)

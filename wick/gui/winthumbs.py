@@ -28,7 +28,7 @@ def thumbnail(path: Path, max_px: int, cache_only: bool = True):
         return None
     from ctypes import wintypes
 
-    from .jumplist import GUID, Com
+    from .com import GUID, Com
 
     ole32, shell32, gdi32 = ctypes.windll.ole32, ctypes.windll.shell32, ctypes.windll.gdi32
     hr_init = ole32.CoInitializeEx(None, 2)          # (a worker thread: its own apartment)

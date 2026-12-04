@@ -11,35 +11,17 @@ from __future__ import annotations
 
 import os
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, cast
 
-from .. import index
 from ..formats import HEIC, IMAGE_KINDS, classify, plural, register_heif
 from ..log import ignored
-from .common import Candidate, Groups, ProgressFn, ScanResult, cancelled, walk_files
+from .common import Candidate, Groups, ProgressFn, ScanResult, Ticker, cancelled, read_each, walk_files
 
 STRICTNESS = {"very": 3, "similar": 6}   # max differing bits of 64
 _BANDS = 4
 _MAX_BUCKET = 5000                        # more photos sharing one band than this is noise (flat images)
-
-
-class Ticker:
-    """Thread-safe progress, at most ten updates a second and always the last one."""
-
-    def __init__(self, progress: ProgressFn | None):
-        self.progress, self.done, self.last = progress, 0, 0.0
-        self.lock = threading.Lock()
-
-    def step(self, what: str, total: int) -> None:
-        with self.lock:
-            self.done += 1
-            now = time.monotonic()
-            if self.progress and (now - self.last >= 0.1 or self.done == total):
-                self.last = now
-                self.progress(f"{what}… {self.done:,} of {total:,}", self.done, total)
 
 
 def fingerprint(path: Path) -> tuple[int, int, int] | None:
@@ -245,40 +227,17 @@ def find_similar(roots: list[Path], *, strictness: str = "very", min_size: int =
 
 def _fingerprints(files: list[Any], progress: ProgressFn | None, cancel: threading.Event | None
                   ) -> dict[int, tuple[int, int, int]]:
-    """Each photo's look (a difference hash, with its size): from the index when unchanged, else read now."""
+    """Each photo's look (a difference hash, with its size): from the index when unchanged, else read now (in a
+    decoder worker with fewer rights)."""
     from ..sandbox import similar_fingerprint
 
-    prints: dict[int, tuple[int, int, int]] = {}
-    todo = []
-    for i, (p, st) in enumerate(files):
-        cached = index.lookup_value("dhash", p, st.st_size, st.st_mtime)
-        if cached is not None:
-            if cached:
-                prints[i] = tuple(cached)
-        else:
-            todo.append(i)
-    if any(classify(files[i][0]) == HEIC for i in todo):
+    if any(classify(p) == HEIC for p, _ in files):
         from ..scanner import preload_codecs
 
         preload_codecs(heif=True)   # import on this thread before the workers use it
-    ticker = Ticker(progress)
-    finished: list[int] = []
-
-    def fp_work(i: int) -> None:
-        if cancelled(cancel):
-            return
-        fp = similar_fingerprint(files[i][0])          # (in a decoder worker with fewer rights)
-        if fp is not None:
-            prints[i] = fp
-        finished.append(i)
-        ticker.step("Reading photos", len(todo))
-
-    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
-        list(pool.map(fp_work, todo))
-    # Only what was read (a stopped scan must not record skipped files as unreadable).
-    index.store_values("dhash", [(files[i][0], files[i][1].st_size, files[i][1].st_mtime, list(prints.get(i, ())))
-                                 for i in finished])
-    return prints
+    return read_each(files, "dhash", similar_fingerprint, what="Reading photos", workers=_WORKERS,
+                     progress=progress, cancel=cancel, store=lambda fp: list(fp or ()),
+                     load=lambda kept: cast("tuple[int, int, int]", tuple(kept)) if kept else None)
 
 
 def _pick_keepers(components: list[list[int]], files: list[Any], prints: dict[int, tuple[int, int, int]], limit: int,

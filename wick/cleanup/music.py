@@ -18,12 +18,11 @@ import os
 import re
 import threading
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import index, tools
+from .. import tools
 from ..formats import AUDIO_EXTS, plural
 from ..probe import probe_audio
 from .extensions import TYPE_NAMES
@@ -31,8 +30,7 @@ from .extensions import TYPE_NAMES
 if TYPE_CHECKING:
     import numpy as np
 
-from .common import Candidate, Groups, ProgressFn, ScanResult, cancelled, walk_files
-from .similar import Ticker
+from .common import Candidate, Groups, ProgressFn, ScanResult, cancelled, read_each, walk_files
 
 RATE = 5512
 SECONDS = 120
@@ -237,46 +235,36 @@ def _listen(files: list[tuple[Path, os.stat_result]], by: str, progress: Progres
     else read now (several at a time) and remembered."""
     import numpy as np
 
-    infos: dict[int, dict[str, Any]] = {}
-    prints: dict[int, tuple[Any, ...]] = {}
-    todo = []
-    for i, (p, st) in enumerate(files):
-        cached = index.lookup_value("music", p, st.st_size, st.st_mtime)
-        if cached and cached.get("v") == _VERSION and cached.get("info"):
-            infos[i] = cached["info"]
-            if cached.get("codes"):
-                prints[i] = (np.frombuffer(bytes.fromhex(cached["codes"]), dtype="<u4"),
-                             np.frombuffer(bytes.fromhex(cached["env"]), dtype="<f4"))
-            if by != "sound" or i in prints:
-                continue
-        elif cached is not None and cached.get("v") == _VERSION and not cached.get("info"):
-            continue                                   # (unreadable last time, unchanged since)
-        todo.append(i)
+    def read(p: Path) -> tuple[dict[str, Any] | None, Any] | None:
+        info = describe(p)
+        if info is None:
+            return None
+        samples = decode(p) if by == "sound" else None
+        return info, fingerprint(samples) if samples is not None else None
 
-    ticker = Ticker(progress)
-    done: list[int] = []
+    def fresh(kept: dict[str, Any]) -> bool:
+        # (unreadable last time and unchanged since; or read, with a fingerprint if one is needed now)
+        return kept.get("v") == _VERSION and (not kept.get("info") or by != "sound" or bool(kept.get("codes")))
 
-    def work(i: int) -> None:
-        if cancelled(cancel):
-            return
-        p = files[i][0]
-        if i not in infos:
-            d = describe(p)
-            if d is not None:
-                infos[i] = d
-        if by == "sound" and i in infos:
-            samples = decode(p)
-            if samples is not None:
-                prints[i] = fingerprint(samples)
-        done.append(i)
-        ticker.step("Listening" if by == "sound" else "Reading tags", len(todo))
+    def store(song: tuple[dict[str, Any] | None, Any] | None) -> dict[str, Any]:
+        info, fp = song or (None, None)
+        return {"v": _VERSION, "info": info, "codes": fp[0].tobytes().hex() if fp is not None else "",
+                "env": fp[1].tobytes().hex() if fp is not None else ""}
 
-    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as pool:
-        list(pool.map(work, todo))
-    index.store_values("music", [(files[i][0], files[i][1].st_size, files[i][1].st_mtime, {
-        "v": _VERSION, "info": infos.get(i),
-        "codes": prints[i][0].tobytes().hex() if i in prints else "",
-        "env": prints[i][1].tobytes().hex() if i in prints else ""}) for i in done])
+    def load(kept: dict[str, Any]) -> tuple[dict[str, Any] | None, Any] | None:
+        if not kept.get("info"):
+            return None
+        fp = None
+        if kept.get("codes"):
+            fp = (np.frombuffer(bytes.fromhex(kept["codes"]), dtype="<u4"),
+                  np.frombuffer(bytes.fromhex(kept["env"]), dtype="<f4"))
+        return kept["info"], fp
+
+    songs = read_each(files, "music", read, what="Listening" if by == "sound" else "Reading tags",
+                      workers=min(8, os.cpu_count() or 2), progress=progress, cancel=cancel, fresh=fresh,
+                      store=store, load=load)
+    infos = {i: info for i, (info, _) in songs.items() if info is not None}
+    prints = {i: fp for i, (_, fp) in songs.items() if fp is not None}
     return infos, prints
 
 

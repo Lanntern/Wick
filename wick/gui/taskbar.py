@@ -132,7 +132,7 @@ class Taskbar:
             return None
         if self._list is None:
             try:
-                from .jumplist import create_instance
+                from .com import create_instance
 
                 tb = create_instance(CLSID_TaskbarList, IID_ITaskbarList3)
                 tb.call(_HR_INIT, ())
