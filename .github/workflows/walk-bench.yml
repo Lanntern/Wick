@@ -1,4 +1,4 @@
-# One-off benchmark (not for merging): cold folder walks with 1, 4, 8 and 16 folders read at once, each on a
+# One-off benchmark (not for merging): cold folder walks with 1, 4 and 8 folders (three runs each) read at once, each on a
 # fresh runner so nothing is cached yet.
 name: Walk benchmark
 on:
@@ -13,7 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-24.04]
-        n: [1, 4, 8, 16]
+        n: [1, 4, 8]
+        rep: [1, 2, 3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
