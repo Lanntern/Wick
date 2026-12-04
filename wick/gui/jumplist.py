@@ -12,6 +12,7 @@ from __future__ import annotations
 import ctypes
 import sys
 import uuid
+from typing import Any, cast
 
 from ..log import log
 
@@ -80,7 +81,7 @@ class Com:
     def __init__(self, ptr: ctypes.c_void_p):
         self.ptr = ptr
 
-    def call(self, index: int, argtypes: tuple, *args) -> int:
+    def call(self, index: int, argtypes: tuple[Any, ...], *args) -> int:
         if sys.platform != "win32":
             raise OSError("Windows only")
         vtable = ctypes.cast(self.ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
@@ -88,7 +89,7 @@ class Com:
         hr = fn(self.ptr, *args)
         if hr < 0:
             raise OSError(f"COM call {index} failed (HRESULT 0x{hr & 0xFFFFFFFF:08X})")
-        return hr
+        return cast(int, hr)
 
     def query(self, iid: str) -> Com:
         out = ctypes.c_void_p()
@@ -115,8 +116,9 @@ def create_instance(clsid: str, iid: str) -> Com:
     out = ctypes.c_void_p()
 
     def attempt() -> int:
-        return ole32.CoCreateInstance(ctypes.byref(GUID.of(clsid)), None, CLSCTX_INPROC_SERVER,
-                                      ctypes.byref(GUID.of(iid)), ctypes.byref(out))
+        hr = ole32.CoCreateInstance(ctypes.byref(GUID.of(clsid)), None, CLSCTX_INPROC_SERVER,
+                                    ctypes.byref(GUID.of(iid)), ctypes.byref(out))
+        return cast(int, hr)
 
     hr = attempt()
     if hr == CO_E_NOTINITIALIZED:

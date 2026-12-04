@@ -19,7 +19,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
 
@@ -38,7 +38,7 @@ class _State:
         self.crash_file: TextIO | None = None       # (open for the whole session: faulthandler writes to it)
         self.heartbeat = time.monotonic()
         self.bridge: _Bridge | None = None
-        self.qt_handler: Callable | None = None      # (Qt keeps only a C pointer to its message handler)
+        self.qt_handler: Callable[..., Any] | None = None      # (Qt keeps only a C pointer to its message handler)
         self.stall_timer: QTimer | None = None
         self.error_showing = False                   # (one background-error dialog at a time)
 

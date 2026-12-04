@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
@@ -320,7 +320,7 @@ class FileJobPage(Page):
         paths = [it.data(0, ROLE_ROW)[0].path for it in items]
         outputs = [Path(o) for it in items if (o := it.data(0, ROLE_OUT))]
         checkable = [it for it in items if it.flags() & Qt.ItemFlag.ItemIsUserCheckable]
-        extra: list = []
+        extra: list[Any] = []
         if outputs:
             from .file_model import open_in_file_manager_many
 
@@ -355,7 +355,7 @@ class FileJobPage(Page):
             self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(it))
         self._update()
 
-    def menu_entries(self, _entries: list[FileEntry]) -> list:
+    def menu_entries(self, _entries: list[FileEntry]) -> list[Any]:
         """The page's own context menu entries for these rows."""
         return []
 

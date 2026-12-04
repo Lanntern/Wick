@@ -31,7 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from pathlib import Path as _Path
-from typing import Any
+from typing import Any, cast
 
 from . import APP_NAME, __version__, presets
 from .engine import DONE, FAILED, JobEvents, run_job, undo_run
@@ -120,8 +120,8 @@ class _Plan:
     created: float
     settings: Any
     root: Path
-    items: list                      # [(FileEntry, Plan)] to convert
-    stamps: dict = field(default_factory=dict)    # path -> (size, mtime) when planned
+    items: list[Any]                      # [(FileEntry, Plan)] to convert
+    stamps: dict[str, tuple[int, int]] = field(default_factory=dict)    # path -> (size, mtime) when planned
     preset: str = ""
 
 
@@ -149,12 +149,12 @@ class Server:
         self._job_lock = threading.Lock()
         self._plans: dict[str, _Plan] = {}
         self._plans_lock = threading.Lock()
-        self._calls: dict[str, deque] = {}
-        self._cancels: dict = {}                # request id -> threading.Event
-        self._pending: dict = {}                # our requests to the client: id -> [Event, response]
+        self._calls: dict[str, deque[float]] = {}
+        self._cancels: dict[Any, threading.Event] = {}                # request id -> threading.Event
+        self._pending: dict[Any, list[Any]] = {}                # our requests to the client: id -> [Event, response]
         self._next_id = 0
         self._threads: list[threading.Thread] = []
-        self.client_caps: dict = {}
+        self.client_caps: dict[str, Any] = {}
 
     # ---------------------------------------------------------------- paths
     def _forbidden(self, p: Path) -> bool:
@@ -208,7 +208,7 @@ class Server:
         return s
 
     # ---------------------------------------------------------------- tools
-    def tools(self) -> list[dict]:
+    def tools(self) -> list[dict[str, Any]]:
 
         names = presets.names()
         originals = (f"Originals are moved to the {BIN_NAME} (never deleted permanently) and the run can be undone "
@@ -280,9 +280,9 @@ class Server:
                              "idempotentHint": False, "openWorldHint": False}},
         ]
 
-    def call_tool(self, name: str, args: dict, request_id=None, progress_token=None) -> dict:
+    def call_tool(self, name: str, args: dict[str, Any], request_id=None, progress_token=None) -> dict[str, Any]:
 
-        handlers: dict[str, Callable[..., dict]] = {
+        handlers: dict[str, Callable[..., dict[str, Any]]] = {
             "list_allowed_folders": self.t_list_allowed_folders, "plan_compression": self.t_plan,
             "compress_planned_files": self.t_compress, "list_history": self.t_history,
             "undo_run": self.t_undo, "find_cleanup": self.t_find_cleanup}
@@ -312,7 +312,7 @@ class Server:
                                "Nothing more was changed. The log in Wick's Settings has details.")
 
     @staticmethod
-    def _error(text: str) -> dict:
+    def _error(text: str) -> dict[str, Any]:
         return {"content": [{"type": "text", "text": text}], "isError": True}
 
     def _rate_limit(self, name: str) -> None:
@@ -332,7 +332,7 @@ class Server:
                             + (" (refused: " + "; ".join(f"{p}: {w}" for p, w in self.refused) + ")."
                                if self.refused else "."))
 
-    def t_list_allowed_folders(self, _args, **_) -> dict:
+    def t_list_allowed_folders(self, _args, **_) -> dict[str, Any]:
 
         out: dict[str, Any] = {"allowed_folders": [clean(a) for a in self.allowed],
                "originals": (f"moved to the {BIN_NAME}; undo with undo_run" if self.replaces_originals() else
@@ -346,7 +346,7 @@ class Server:
             out["note"] = "History is turned off in Wick, so originals are kept (nothing could be undone)."
         return out
 
-    def t_plan(self, args, **_) -> dict:
+    def t_plan(self, args, **_) -> dict[str, Any]:
 
         self._need_folders()
         paths = args.get("paths")
@@ -379,7 +379,7 @@ class Server:
                 self._expire()
                 self._plans[plan_id] = _Plan(plan_id, time.time(), s, result.root, todo, stamps, preset)
         total, est = sum(e.size for e, _ in todo), sum(p.est_size for _, p in todo)
-        kinds: dict[str, dict] = {}
+        kinds: dict[str, dict[str, Any]] = {}
         for e, p in todo:
             k = kinds.setdefault(e.kind, {"files": 0, "size": 0, "estimated_after": 0})
             k["files"] += 1
@@ -424,7 +424,7 @@ class Server:
         while len(self._plans) >= 10:                       # (keep only the latest few)
             del self._plans[min(self._plans, key=lambda k: self._plans[k].created)]
 
-    def t_compress(self, args, request_id=None, progress_token=None, **_) -> dict:
+    def t_compress(self, args, request_id=None, progress_token=None, **_) -> dict[str, Any]:
 
         plan_id = args.get("plan_id")
         if not isinstance(plan_id, str):
@@ -496,7 +496,7 @@ class Server:
         finally:
             self._job_lock.release()
 
-    def t_find_cleanup(self, args, **_) -> dict:
+    def t_find_cleanup(self, args, **_) -> dict[str, Any]:
 
         from .cleanup import apps, broken, caches, duplicates, empties, installers, largefiles, proxies, similar
 
@@ -539,7 +539,7 @@ class Server:
                       f"Wick: Clean Up › {CLEANUP_KINDS[kind]}.",
         }
 
-    def t_history(self, args, **_) -> dict:
+    def t_history(self, args, **_) -> dict[str, Any]:
         from . import journal
 
         limit = args.get("limit", 5)
@@ -551,7 +551,7 @@ class Server:
                           "by_assistant": r.settings.get("tool") == "AI assistant (MCP)",
                           "undone_files": sum(f.undone for f in r.files)} for r in runs]}
 
-    def t_undo(self, args, request_id=None, progress_token=None, **_) -> dict:
+    def t_undo(self, args, request_id=None, progress_token=None, **_) -> dict[str, Any]:
         from . import journal
 
         run_id = args.get("run_id")
@@ -619,13 +619,13 @@ class Server:
         return result.get("action") == "accept" and (result.get("content") or {}).get("approve") is True
 
     # ---------------------------------------------------------------- JSON-RPC
-    def send(self, message: dict) -> None:
+    def send(self, message: dict[str, Any]) -> None:
         data = (json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         with self._write_lock:
             self._out.write(data)
             self._out.flush()
 
-    def request(self, method: str, params: dict, timeout: float):
+    def request(self, method: str, params: dict[str, Any], timeout: float):
         with self._write_lock:
             self._next_id += 1
             rid = f"wick-{self._next_id}"
@@ -699,7 +699,7 @@ class Server:
         except Exception as e:  # noqa: BLE001
             self.send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": clean(e, 200)}})
 
-    def reply(self, rid, result: dict) -> None:
+    def reply(self, rid, result: dict[str, Any]) -> None:
         self.send({"jsonrpc": "2.0", "id": rid, "result": result})
 
     def serve(self, stream) -> None:
@@ -755,7 +755,7 @@ def _windows_confirm(text: str, cancel: threading.Event | None) -> bool:
                                     MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST)
     finally:
         done.set()
-    return answer == 1                                       # IDOK
+    return cast(bool, answer == 1)                                       # IDOK
 
 
 def _std_streams():

@@ -20,6 +20,7 @@ import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, cast
 
 from . import winapi
 from .formats import classify
@@ -100,7 +101,7 @@ class Volume:
         end = -(-(offset + size) // sec) * sec
         self.f.seek(start)
         data = self.f.read(end - start)
-        return data[offset - start: offset - start + size]
+        return cast(bytes, data[offset - start: offset - start + size])
 
     def read(self, offset: int, size: int) -> bytes:
         return self._raw(offset, size)
@@ -153,7 +154,7 @@ class _Attr:
     value: bytes = b""            # resident content
     start_vcn: int = 0
     real_size: int = 0
-    run_list: list = field(default_factory=list)
+    run_list: list[Any] = field(default_factory=list)
 
 
 def _attributes(rec: bytes) -> Iterator[_Attr]:
@@ -192,7 +193,7 @@ def _mft_runs(vol: Volume) -> tuple[list[tuple[int | None, int]], int]:
     rec = _record(vol, vol.read(vol.mft_lcn * vol.cluster, vol.record_size))
     if rec is None:
         raise NotNTFS("The MFT's first record can't be read")
-    pieces: list[tuple[int, list]] = []
+    pieces: list[tuple[int, list[Any]]] = []
     size = 0
     extension_refs: list[int] = []
     for a in _attributes(rec):

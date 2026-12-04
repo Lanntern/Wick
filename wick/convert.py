@@ -14,6 +14,7 @@ import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from . import audio, icons, steps, tools
 from . import metadata as md
@@ -88,7 +89,7 @@ VIDEO_TARGETS = {
 SOUND_TARGETS = {k for k, v in VIDEO_TARGETS.items() if v[2] == "audio"}
 
 
-def suggested_image_targets(entries) -> dict:
+def suggested_image_targets(entries) -> dict[str, Any]:
     """Common, compatible choices for the context menu. Specialized formats remain in Settings."""
     if not entries:
         return {}
@@ -672,7 +673,7 @@ def _draw_svg(ctx: Ctx, size: int) -> None:
     if not image.save(str(dec)):
         raise RuntimeError("The SVG couldn't be drawn")
     ctx.staged = dec
-    ctx.info = dataclasses.replace(ctx.info, width=w, height=h)  # type: ignore[type-var]
+    ctx.info = dataclasses.replace(ctx.info, width=w, height=h)
 
 
 def _save_static(img, target: str, ctx: Ctx, opts: ConvertOptions, meta: md.Meta) -> None:

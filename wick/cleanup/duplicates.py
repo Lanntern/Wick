@@ -9,6 +9,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any, cast
 
 from ..formats import plural
 from .common import Candidate, ProgressFn, ScanResult, cancelled, walk_files
@@ -51,7 +52,7 @@ def _full(path: Path, cancel: threading.Event | None, on_bytes) -> bytes | None:
                     return None
                 h.update(chunk)
                 on_bytes(len(chunk))
-        return h.digest()
+        return cast("bytes | None", h.digest())
     except OSError:
         return None
 
@@ -150,7 +151,7 @@ def _distinct_data(groups: list[_Files]) -> list[_Files]:
     return out
 
 
-def _split_by(groups: list[_Files], digest: Callable, workers: int) -> list[_Files]:
+def _split_by(groups: list[_Files], digest: Callable[..., Any], workers: int) -> list[_Files]:
     """Each group split by ``digest`` of its files (worked out in parallel); only splits of two or more stay.
     A file whose digest is None (unreadable, or stopped) is left out."""
     files = [c for g in groups for c in g]

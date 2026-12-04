@@ -282,7 +282,7 @@ def check_quality_budget(score, info: VideoInfo, s: VideoSettings, encoder: str)
         raise NotWorthIt("Result misses the requested video quality within the bitrate budget; original kept")
 
 
-def _encoder_cache(ffmpeg: str) -> tuple[Path, str, dict]:
+def _encoder_cache(ffmpeg: str) -> tuple[Path, str, dict[str, Any]]:
     """Saved test results for this exact ffmpeg build (so each launch doesn't re-test the GPU)."""
 
     from .journal import data_dir
@@ -425,7 +425,7 @@ def codec_for(info: VideoInfo | None, s: VideoSettings) -> str:
     return "av1"
 
 
-def select_tracks(info: VideoInfo, s: VideoSettings) -> tuple[list, list, list]:
+def select_tracks(info: VideoInfo, s: VideoSettings) -> tuple[list[Any], list[Any], list[Any]]:
     """(audio kept, subtitles kept, dropped) under the "only my languages" option.
 
     Kept: tracks in my languages, untagged tracks (their language is unknown), and the main soundtrack (the
@@ -460,7 +460,7 @@ def is_lossless_audio(st) -> bool:
             or (st.codec == "dts" and "MA" in st.profile.upper().split()))
 
 
-def lower_copies(audio: list) -> list:
+def lower_copies(audio: list[Any]) -> list[Any]:
     """Lossy soundtracks that only repeat a lossless one in the same language (a Blu-ray's TrueHD or DTS-HD MA
     track with its AC-3 copy for older players): with no more channels than the lossless one, and neither a
     commentary. Untagged tracks are never compared (they may be in different languages)."""
@@ -503,7 +503,7 @@ def find_duplicate_subtitles(src: Path, info: VideoInfo) -> None:
     """Mark text subtitle tracks that repeat another one in the same language (same lines at the same times,
     styling aside). Of each set, a styled (ASS) track is kept over a plain one, else the first."""
 
-    seen: dict[tuple, StreamInfo] = {}
+    seen: dict[tuple[Any, ...], StreamInfo] = {}
     tracks = sorted((t for t in info.subtitle_streams() if t.codec in _TEXT_SUBTITLES),
                     key=lambda t: (t.codec not in ("ass", "ssa"), t.index))
     ffmpeg = tools.require("ffmpeg")
@@ -812,7 +812,7 @@ def build_args(src: Path, dst: Path, info: VideoInfo, s: VideoSettings, encoder:
 
 
 def _input_args(src: Path, segment, progress: bool, hw_decode: bool, video_from: Path | None,
-                pictures: dict) -> tuple[list[str], dict[int, int]]:
+                pictures: dict[int, Any]) -> tuple[list[str], dict[int, int]]:
     """ffmpeg and its inputs: the source (or a part of it), the already-encoded video, smaller cover pictures.
     Also, for each cover stream, the input it now comes from."""
     args = [tools.require("ffmpeg"), "-hide_banner", "-nostdin", "-y", "-v", "error"]
@@ -830,14 +830,14 @@ def _input_args(src: Path, segment, progress: bool, hw_decode: bool, video_from:
     args += ["-i", str(src)]
     if video_from is not None:
         args += ["-i", str(video_from)]
-    picture_input = {}
+    picture_input: dict[int, int] = {}
     for n, (index, path) in enumerate(sorted(pictures.items())):
         args += ["-i", str(path)]
         picture_input[index] = (2 if video_from is not None else 1) + n
     return args, picture_input
 
 
-def _mapped_streams(info: VideoInfo, s: VideoSettings, mp4: bool, segment, fonts) -> tuple[list, list]:
+def _mapped_streams(info: VideoInfo, s: VideoSettings, mp4: bool, segment, fonts) -> tuple[list[Any], list[Any]]:
     """(audio tracks kept, every input stream that goes into the output, in order)."""
     keep_audio, keep_subs, dropped = select_tracks(info, s)
     if segment:
@@ -1019,7 +1019,7 @@ def screen_recording(src: Path, info: VideoInfo, cancel: threading.Event | None 
     return min(flat) > 0.6
 
 
-def _container_args(dst: Path, s: VideoSettings, mapped: list, fonts, video: str, grain: int,
+def _container_args(dst: Path, s: VideoSettings, mapped: list[Any], fonts, video: str, grain: int,
                     live_id: str = "") -> list[str]:
     """Subtitles for MP4, the subtitle fonts, and the settings tag."""
     from . import subfonts
@@ -1062,7 +1062,7 @@ def packs_as_flac(st, mp4: bool) -> bool:
     return not mp4 and st.codec in _FLAC_PCM and st.bits in (0, 16, 20, 24)
 
 
-def _audio_args(keep_audio: list, s: VideoSettings, mp4: bool, fit, remux: bool = False) -> list[str]:
+def _audio_args(keep_audio: list[Any], s: VideoSettings, mp4: bool, fit, remux: bool = False) -> list[str]:
     """Per kept track: copy it, pack it losslessly (FLAC), or encode it. ``remux``: the picture is copied, so
     only lossless packing and the chosen stereo mix happen."""
     args: list[str] = []
@@ -1119,7 +1119,7 @@ def _speech_kbps(mp4: bool) -> int:
     return SPEECH_KBPS["aac" if mp4 else "opus"]["balanced"]
 
 
-def _audio_note(keep_audio: list, s: VideoSettings, mp4: bool, remux: bool = False) -> str:
+def _audio_note(keep_audio: list[Any], s: VideoSettings, mp4: bool, remux: bool = False) -> str:
     parts = []
     identical = sum(1 for a in keep_audio if a.identical and s.audio_mono and not (s.video_stereo and a.channels > 2)
                     and (s.audio_bitrate or packs_as_flac(a, mp4)))
@@ -1135,7 +1135,7 @@ def _audio_note(keep_audio: list, s: VideoSettings, mp4: bool, remux: bool = Fal
     return ", ".join(parts)
 
 
-def default_audio_args(info: VideoInfo, keep_audio: list) -> list[str]:
+def default_audio_args(info: VideoInfo, keep_audio: list[Any]) -> list[str]:
     """When the default soundtrack was left out as a lower-quality copy, the lossless one it copied becomes the
     default."""
     if not keep_audio or any(a.default for a in keep_audio) or not any(a.default for a in info.audio_streams()):
@@ -1251,8 +1251,8 @@ class VideoPreview:
     length: float
     encoder: str
     note: str              # Smart quality choice and/or measured score
-    frames: list = field(default_factory=list)   # [(original frame PNG path, compressed frame PNG path)]
-    times: list = field(default_factory=list)    # position of each frame in the video (seconds)
+    frames: list[Any] = field(default_factory=list)   # [(original frame PNG path, compressed frame PNG path)]
+    times: list[Any] = field(default_factory=list)    # position of each frame in the video (seconds)
     folder: Path | None = None                   # temp folder holding the frames (caller removes it)
 
 
@@ -1442,8 +1442,8 @@ def _convert(src: Path, info: VideoInfo, plan: Plan, s: VideoSettings, fonts, on
     return job.encode_whole()
 
 
-def _remux(src: Path, out: Path, info: VideoInfo, plan: Plan, s: VideoSettings, fonts, keep_audio: list,
-           dropped: list, on_progress, cancel) -> tuple[Path, str]:
+def _remux(src: Path, out: Path, info: VideoInfo, plan: Plan, s: VideoSettings, fonts, keep_audio: list[Any],
+           dropped: list[Any], on_progress, cancel) -> tuple[Path, str]:
     """The picture is copied as it is; only the tracks, subtitle fonts and audio packing change."""
     if not (dropped or fonts is not None or info.container == "mpegts"
             or _audio_args(keep_audio, s, is_mp4(out.suffix), None, remux=True)):
@@ -1479,9 +1479,9 @@ class _VideoEncode:
     plan: Plan
     s: VideoSettings
     fonts: Any            # (subfonts.FontPlan | None)
-    on_progress: Callable | None
+    on_progress: Callable[..., Any] | None
     cancel: threading.Event | None
-    keep_audio: list
+    keep_audio: list[Any]
     codec: str
     encoder: str
     q: int | None = None

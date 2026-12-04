@@ -43,7 +43,7 @@ def encode(script: str) -> str:
 
 
 def run(script: str, *, timeout: float | None = 120, env: dict[str, str] | None = None,
-        module_policy: bool = False) -> subprocess.CompletedProcess:
+        module_policy: bool = False) -> subprocess.CompletedProcess[str]:
     """Run ``script`` hidden and wait. ``module_policy``: allow it to load module files (the Appx cmdlets need
     this; Windows' default policy blocks them). Raises OSError or subprocess errors like subprocess.run."""
     if sys.platform != "win32":
@@ -80,7 +80,7 @@ def elevated_command(script: str, data_file: Path | None) -> str:
             "-WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode")
 
 
-def run_elevated(script: str, data: object = None) -> subprocess.CompletedProcess:
+def run_elevated(script: str, data: object = None) -> subprocess.CompletedProcess[str]:
     """Run the fixed ``script`` as administrator (Windows asks) and wait; ``data`` (JSON-able) is ``$data`` in
     it. Check ``declined(result)`` when it fails. It can't be stopped once it runs: Windows doesn't let Wick end
     a program running as administrator."""
@@ -95,7 +95,7 @@ def run_elevated(script: str, data: object = None) -> subprocess.CompletedProces
             remove_quietly(data_file)
 
 
-def declined(result: subprocess.CompletedProcess) -> bool:
+def declined(result: subprocess.CompletedProcess[str]) -> bool:
     """The person said no to Windows' administrator prompt."""
     err = (result.stderr or "").lower()
     return result.returncode != 0 and ("canceled by the user" in err or "cancelled by the user" in err)

@@ -7,6 +7,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from typing import Any, cast
 
 from PySide6.QtCore import QSettings, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -264,7 +265,7 @@ class WatchTab(Page):
                 best, best_len = name, len(f)
         if best and presets.get(best) is not None:
             return presets.apply(best, base)
-        return base
+        return cast("Settings", base)
 
     def add_folder(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Watch a folder", str(Path.home()))
@@ -372,7 +373,7 @@ class WatchTab(Page):
         self.job.finished.connect(self._next)
         self.job.start()
 
-    def _batch_done(self, outputs: list, done: int, failed: int, saved: int) -> None:
+    def _batch_done(self, outputs: list[Any], done: int, failed: int, saved: int) -> None:
         self.ignore(outputs)
         self.saved_total += saved
         self.status.setText(f"Watching {plural(len(self.folder_paths()), 'folder')} · saved {human(self.saved_total)} "

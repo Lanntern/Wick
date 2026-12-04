@@ -14,6 +14,7 @@ import math
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 from . import metadata as md
 from . import steps, tools
@@ -433,7 +434,7 @@ def _djxl_fast(path: Path, make_out, png_only: bool = False) -> Path | None:
             else:   # (output elsewhere, e.g. the temp folder: run there, with the output's ASCII name)
                 tools.run([tools.require("djxl"), str(path), out.name], cwd=out.parent, timeout=1800)
             if out.exists():
-                return out
+                return cast("Path | None", out)
         except tools.ToolError:
             remove_quietly(out)
             if ext == ".png":

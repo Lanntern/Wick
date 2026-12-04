@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
@@ -167,7 +167,7 @@ class ShortcutsDialog(QDialog):
         lay.addWidget(text("Keyboard Shortcuts", Type.TITLE2, bold=True))
         cols = QHBoxLayout()
         cols.setSpacing(Space.L)
-        groups: dict[str, list] = {}
+        groups: dict[str, list[Any]] = {}
         for seq, desc, group in SHORTCUTS:
             groups.setdefault(group, []).append((seq, desc))
         left = QVBoxLayout()
@@ -340,7 +340,7 @@ class MainWindow(QMainWindow):
         holder.deleteLater()
         self.pages.setCurrentIndex(current)
         self._page_shortcuts(page)
-        return page
+        return cast("QWidget", page)
 
     def _prebuild_next(self) -> None:
         """Build one not-yet-opened page while nothing is happening (not mid-click or drag, window shown)."""
@@ -525,7 +525,7 @@ class MainWindow(QMainWindow):
     def show_shortcuts(self) -> None:
         ShortcutsDialog(self).exec()
 
-    def commands(self) -> list:
+    def commands(self) -> list[Any]:
         """Everything the command bar (Ctrl+K) offers."""
         from .cleanup_tools import tools
         from .command_bar import Command

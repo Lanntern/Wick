@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -107,7 +109,7 @@ class Sidebar(QFrame):
         foot.addWidget(self.support_btn, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addLayout(foot)
         self._saved: str | None = None
-        self._tasks: list = []
+        self._tasks: list[Any] = []
         self._update_foot()
         self.refresh()
 

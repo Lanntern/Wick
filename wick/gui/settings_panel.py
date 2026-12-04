@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from typing import Any
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -888,7 +889,7 @@ class SettingsPanel(QWidget):
             self.refresh_presets()
             self.presets_changed.emit()
 
-    def show_encoders(self, enc: dict) -> None:
+    def show_encoders(self, enc: dict[str, Any]) -> None:
 
         def maker(encoder: str) -> str:
             return {"nvenc": "NVIDIA", "qsv": "Intel", "amf": "AMD", "videotoolbox": "Apple"}[encoder.rsplit("_", 1)[1]]

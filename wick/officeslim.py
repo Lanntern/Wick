@@ -254,7 +254,7 @@ def crop_pictures(pkg: Package, lossy_ok: bool) -> int:
     return done
 
 
-def _picture_fills(pkg: Package, by_part: dict[str, dict]) -> list[tuple[str, int, str, str]]:
+def _picture_fills(pkg: Package, by_part: dict[str, dict[str | None, str]]) -> list[tuple[str, int, str, str]]:
     """Every picture fill in the document's parts: (part, where it starts, its XML, the picture it shows)."""
     out = []
     for part in pkg.names:

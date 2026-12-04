@@ -69,7 +69,7 @@ class FolderWatcher(QObject):
     # ---- internals
     def _iter_files(self):
 
-        def visible(e: os.DirEntry) -> bool:
+        def visible(e: os.DirEntry[str]) -> bool:
             return not (e.name.startswith(".") or e.name.startswith(TEMP_PREFIX))
 
         for root in self.folders:

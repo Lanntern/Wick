@@ -7,6 +7,7 @@ resolution, frame rate) and audio (format, bitrate, sample rate, channels).
 from __future__ import annotations
 
 import dataclasses
+from typing import Any
 
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -294,7 +295,7 @@ class ConvertSettingsDialog(QDialog):
 
     def result_options(self) -> convert.ConvertOptions:
         o = self.opts
-        changes: dict = {}
+        changes: dict[str, Any] = {}
         if self.image_target is not None:
             changes.update(ico_sizes=self._ico_sizes() or o.ico_sizes, pdf_page=self.pdf_page.currentData(),
                            turn=int(self.image_turn.currentData()), flip=self.image_flip.currentData())

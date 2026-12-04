@@ -12,6 +12,7 @@ import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .journal import data_dir
 
@@ -21,7 +22,7 @@ class Pending:
     tool: str
     started: float
     root: str
-    settings: dict
+    settings: dict[str, Any]
     paths: list[str] = field(default_factory=list)      # every file of the job
     remaining: list[str] = field(default_factory=list)  # not done yet, and still there
 
@@ -36,7 +37,7 @@ def _files(tool: str) -> tuple[Path, Path]:
     return _dir() / f"{tool}.json", _dir() / f"{tool}.done"
 
 
-def start(tool: str, settings: dict, root: str, paths: list[str]) -> None:
+def start(tool: str, settings: dict[str, Any], root: str, paths: list[str]) -> None:
     from . import journal
 
     if not journal.ENABLED:          # no history: no list of file names on disk either (no resuming)

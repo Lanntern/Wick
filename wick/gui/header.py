@@ -4,7 +4,7 @@ keeps the last column in view."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
@@ -333,7 +333,7 @@ class Header(QHeaderView):
         if self.logicalIndexAt(pos) != col:
             return False
         x = pos.x() - self.sectionViewportPosition(col) - self._expander_width(col)
-        return 0 <= x <= self._row_check_x() + Size.INDICATOR + Space.S
+        return cast(bool, 0 <= x <= self._row_check_x() + Size.INDICATOR + Space.S)
 
     # ---- open/close-all arrow
     def set_expander(self, column: int, state, toggle) -> None:
@@ -352,7 +352,7 @@ class Header(QHeaderView):
         if self._expander is None or self.logicalIndexAt(pos) != self._expander[0]:
             return False
         x = pos.x() - self.sectionViewportPosition(self._expander[0])
-        return 0 <= x < self._expander_width(self._expander[0])
+        return cast(bool, 0 <= x < self._expander_width(self._expander[0]))
 
     def mousePressEvent(self, e) -> None:
         self._mins.clear()  # measured afresh for each drag (the rows may have changed)
@@ -430,7 +430,7 @@ class Header(QHeaderView):
         size = Size.INDICATOR
         x = rect.left() + self._expander_width(self._check[0]) + self._row_check_x()
         renderer.render(p, QRectF(x, rect.center().y() - size / 2 + 1, size, size))
-        return x - rect.left() + size
+        return cast(int, x - rect.left() + size)
 
     def _draw_expander(self, p: QPainter, rect: QRect) -> None:
         """A chevron like the rows' own: pointing right (some are closed: open all) or down (all open)."""

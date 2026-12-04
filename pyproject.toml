@@ -108,7 +108,12 @@ fail_under = 65    # (69 % when this was added: a drop below this fails CI)
 python_version = "3.12"     # (CI's Python; numpy's own type stubs need 3.12 syntax)
 ignore_missing_imports = true
 follow_imports = "silent"
-warn_unused_ignores = false
+# Strict where it finds bugs: every generic says what it holds (Any where it's JSON or mixed), values from untyped
+# libraries (ctypes, Qt, lxml) are cast where they're returned, and stale "type: ignore"s are reported.
+warn_unused_ignores = true
+warn_return_any = true
+disallow_any_generics = true
+warn_redundant_casts = true
 check_untyped_defs = true
 # Not checked: Qt's "lambda: (a(), b())" slot idiom, and notes about unannotated functions.
 disable_error_code = ["func-returns-value", "annotation-unchecked"]

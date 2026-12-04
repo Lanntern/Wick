@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from ctypes import wintypes  # (importable everywhere; the calls themselves are Windows-only)
+from typing import cast
 
 WAIT_TIMEOUT = 0x102
 ERROR_CANCELLED = 1223          # the person said no to Windows' permission prompt
@@ -133,7 +134,7 @@ def job_object(flags: int, memory_limit: int = 0, active_processes: int = 0) -> 
         info.ProcessMemoryLimit = memory_limit
     if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):   # extended limits
         raise OSError(ctypes.get_last_error(), "SetInformationJobObject (limits) failed")
-    return job
+    return cast(int, job)
 
 
 __all__ = ["run_and_wait", "job_object", "job_kernel32", "ERROR_CANCELLED", "KILL_ON_JOB_CLOSE", "BREAKAWAY_OK",

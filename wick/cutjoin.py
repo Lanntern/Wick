@@ -15,6 +15,7 @@ import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from . import tools
 from .images import VerificationFailed
@@ -66,7 +67,7 @@ def trim(src: Path, start: float, end: float, dest: Path, exact: bool = False,
     return got
 
 
-def _signature(path: Path) -> tuple | None:
+def _signature(path: Path) -> tuple[Any, ...] | None:
     """What has to match for files to be joined by copying."""
     v = probe_video(path)
     if v is not None:

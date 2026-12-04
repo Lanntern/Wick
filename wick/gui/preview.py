@@ -8,6 +8,7 @@ import re
 import shutil
 import threading
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
@@ -39,7 +40,7 @@ from .settings_panel import BIN_NAME, VIDEO_CRF_TIP
 from .style import Radius, Space, Type, tokens, ui_font
 from .widgets import ElidedLabel, button, text
 
-_background_previews: set = set()
+_background_previews: set[Any] = set()
 
 
 def _release_preview(worker) -> None:

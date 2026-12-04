@@ -27,7 +27,7 @@ import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 from ..fileops import set_windows_creation_time, temp_name
 from ..formats import classify, plural
@@ -176,13 +176,13 @@ class JsonIndex:
     """All JSON sidecars of a folder, and the rules for finding a photo's."""
 
     def __init__(self):
-        self.by_folder: dict[str, dict[str, dict]] = {}
+        self.by_folder: dict[str, dict[str, dict[str, Any]]] = {}
 
-    def add(self, rel: str, data: dict) -> None:
+    def add(self, rel: str, data: dict[str, Any]) -> None:
         folder, _, name = rel.rpartition("/")
         self.by_folder.setdefault(folder, {})[_json_key(name)] = data
 
-    def find(self, rel: str) -> dict | None:
+    def find(self, rel: str) -> dict[str, Any] | None:
         folder, _, name = rel.rpartition("/")
         jsons = self.by_folder.get(folder, {})
         if not jsons:
@@ -209,7 +209,7 @@ class JsonIndex:
         return None
 
 
-def taken_time(data: dict) -> float | None:
+def taken_time(data: dict[str, Any]) -> float | None:
     for key in ("photoTakenTime", "creationTime"):
         try:
             ts = float(data[key]["timestamp"])

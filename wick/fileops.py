@@ -9,6 +9,7 @@ import sys
 import time
 from functools import lru_cache
 from pathlib import Path
+from typing import cast
 
 from .formats import TEMP_PREFIX
 
@@ -109,7 +110,7 @@ def _drive_type(root: str) -> int:
         return 0                       # (DRIVE_UNKNOWN)
     import ctypes
 
-    return ctypes.windll.kernel32.GetDriveTypeW(root)
+    return cast(int, ctypes.windll.kernel32.GetDriveTypeW(root))
 
 
 def trash_available(path: Path) -> bool:

@@ -13,6 +13,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from . import tools
 from .formats import plural
@@ -162,7 +163,7 @@ class FontPlan:
     cut: int = 0
     dropped: int = 0
     pictures: int = 0                   # cover pictures stored smaller (same pixels)
-    covers: dict = field(default_factory=dict)   # MP4: {cover stream index: the picture stored smaller}
+    covers: dict[int, Any] = field(default_factory=dict)   # MP4: {cover stream index: the picture stored smaller}
     saved: int = 0
 
     def note(self) -> str:

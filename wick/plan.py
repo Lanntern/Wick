@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from . import tools
 from .fileops import BIN_NAME, trash_available
@@ -423,7 +424,7 @@ def _plan_video_fit(e: FileEntry, v, s: Settings, limit: int) -> Plan:
                 f"{human(limit)}", target, min(limit, int(e.size * 0.95)), route="video")
 
 
-def _plan_video_remux(e: FileEntry, v, s: Settings, kept_audio: list, dropped: list, tracks_note: str) -> Plan:
+def _plan_video_remux(e: FileEntry, v, s: Settings, kept_audio: list[Any], dropped: list[Any], tracks_note: str) -> Plan:
     """Already an efficient codec: the video stays as it is, and only what's around it gets smaller (left-out
     tracks, subtitle fonts, uncompressed or surround audio, broadcast padding) — or nothing is done."""
     from . import subfonts

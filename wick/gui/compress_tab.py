@@ -7,6 +7,7 @@ import html
 import os
 from collections import Counter
 from pathlib import Path
+from typing import Any, cast
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
@@ -612,7 +613,7 @@ class CompressTab(QWidget):
         started = self.win.history.undo_run(run_id)
         if started:
             self.clear()  # (the list described results that are being removed)
-        return started
+        return cast(bool, started)
 
     def _update_off_banner(self) -> None:
         """Files skipped because their kind's compression is off: say so, with a button that turns it on."""
@@ -668,7 +669,7 @@ class CompressTab(QWidget):
             self.page.subtitle.setText(f"Scanning {names}…")
         else:
             convertible = sum(1 for r in self.model.rows if r.plan.convert)
-            extra: list = []
+            extra: list[Any] = []
             if self.skipped_dirs:
                 extra.append(f"{plural(len(self.skipped_dirs), 'program/game folder')} skipped")
             libraries = getattr(self, "skipped_libraries", [])
@@ -1012,7 +1013,7 @@ class CompressTab(QWidget):
             self.table.selectRow(idx.row())
         rows = [self._row_at(i) for i in sel.selectedRows()] or [self._row_at(idx)]
         r = self._row_at(idx)
-        extra: list = []
+        extra: list[Any] = []
         if len(rows) == 1 and r.entry.kind == AUDIO:
             extra.append(("Play\tSpace", lambda: self.preview_row(idx)))
         elif len(rows) == 1 and not (r.result and r.result.status == DONE):

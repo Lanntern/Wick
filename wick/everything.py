@@ -18,6 +18,7 @@ import sys
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Any
 
 ENABLED = True          # Settings › "Use Everything when it's running"
 
@@ -254,7 +255,7 @@ def long_path(p: Path) -> Path:
         return p
 
 
-def listing_for(root: Path, extensions: Iterable[str], progress: Callable | None = None):
+def listing_for(root: Path, extensions: Iterable[str], progress: Callable[..., Any] | None = None):
     """The listing for ``root`` from Everything, or None (not running, no answer, or nothing indexed there)."""
     if not available():
         return None

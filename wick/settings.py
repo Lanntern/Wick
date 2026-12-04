@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import asdict, dataclass, fields, replace
-from typing import Protocol
+from typing import Any, Protocol
 
 IMAGE_FORMATS = ("keep", "jxl", "webp", "avif", "none")
 IMAGE_MODES = ("lossless", "lossy")
@@ -138,7 +138,7 @@ class Settings:
             return self.encoder_threads
         return max(1, (os.cpu_count() or 2) // self.image_workers())
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     def with_image_quality(self, quality: int) -> Settings:
@@ -146,7 +146,7 @@ class Settings:
         return replace(self, image_quality=quality)
 
     @classmethod
-    def from_dict(cls, data: dict | None) -> Settings:
+    def from_dict(cls, data: dict[str, Any] | None) -> Settings:
         s = cls()
         if not data:
             return s
@@ -312,7 +312,7 @@ class VideoSettings(AudioSettings, Protocol):
     video_stereo: bool
     video_tracks: str
 
-    def to_dict(self) -> dict: ...
+    def to_dict(self) -> dict[str, Any]: ...
     def video_target_size(self, w: int, h: int) -> tuple[int, int]: ...
 
 

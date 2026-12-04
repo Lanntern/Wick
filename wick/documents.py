@@ -18,6 +18,7 @@ import importlib.util
 import io
 import zipfile
 from pathlib import Path
+from typing import cast
 
 from .fileops import remove_quietly, temp_name
 from .images import NotWorthIt, VerificationFailed
@@ -187,7 +188,7 @@ class _Zopfli:
     def flush(self) -> bytes:
         from zopfli import zopfli
 
-        return zopfli.compress(b"".join(self.parts), numiterations=8)[2:-4]   # (zlib's header and checksum off)
+        return cast(bytes, zopfli.compress(b"".join(self.parts), numiterations=8)[2:-4])   # (zlib's header and checksum off)
 
 
 _zopfli_here = __import__("threading").local()

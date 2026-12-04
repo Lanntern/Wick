@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import time
 from pathlib import Path
+from typing import Any
 
 HEADER = ["File", "Folder", "Result", "Original size (bytes)", "New size (bytes)", "Saved (bytes)", "Saved (%)",
           "Saved as", "Details", "When"]
@@ -20,7 +21,7 @@ def _pct(before: int, after: int) -> str:
     return f"{100 * (before - after) / before:.1f}" if before else ""
 
 
-def results_rows(results) -> list[list]:
+def results_rows(results) -> list[list[Any]]:
     """Rows for a job's ``FileResult``s (including the files that were skipped or failed, and why)."""
     rows = []
     now = time.strftime("%Y-%m-%d %H:%M")
@@ -35,7 +36,7 @@ def results_rows(results) -> list[list]:
     return rows
 
 
-def runs_rows(runs) -> list[list]:
+def runs_rows(runs) -> list[list[Any]]:
     """Rows for History runs (what was changed, and what has been undone since)."""
     rows = []
     for run in runs:
@@ -49,7 +50,7 @@ def runs_rows(runs) -> list[list]:
     return rows
 
 
-def write(rows: list[list], path: Path) -> Path:
+def write(rows: list[list[Any]], path: Path) -> Path:
     path = Path(path)
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)

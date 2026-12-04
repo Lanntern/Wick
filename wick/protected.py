@@ -58,7 +58,7 @@ def cloud_only(st: os.stat_result) -> bool:
     return bool(getattr(st, "st_file_attributes", 0) & CLOUD_ONLY_ATTRS) or dataless(st)
 
 
-def is_hidden(entry: os.DirEntry) -> bool:
+def is_hidden(entry: os.DirEntry[str]) -> bool:
     """Hidden the way the system shows it: a dot name; Finder's hidden flag on a Mac (~/Library, where apps keep
     their data, has it); Windows' hidden or system attribute."""
     if entry.name.startswith("."):

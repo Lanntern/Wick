@@ -16,6 +16,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, cast
 
 from . import APP_NAME, cfa, journal, steps, tools, trash_restore
 from .fileops import (
@@ -339,7 +340,7 @@ def process_file(
 def _guarded(entry: FileEntry, fn) -> FileResult:
     """Shared error handling for the convert/metadata processors."""
     try:
-        return fn()
+        return cast("FileResult", fn())
     except tools.Cancelled:
         return FileResult(entry, CANCELLED, "Cancelled; original kept")
     except NotWorthIt as e:
@@ -480,7 +481,7 @@ def already_tried(entry: FileEntry, plan: Plan, s: Settings) -> bool:
 
     if entry.picked or not entry.mtime:          # (a file chosen by itself is always tried)
         return False
-    return index.lookup_value(TRIED, entry.path, entry.size, entry.mtime) == tried_key(s, plan)
+    return cast(bool, index.lookup_value(TRIED, entry.path, entry.size, entry.mtime) == tried_key(s, plan))
 
 
 def remember_tried(results: list[FileResult], plans: dict[Path, Plan], s: Settings) -> None:
@@ -847,7 +848,7 @@ def _remove_made_folder(folder: Path) -> str:
     return "Removed the pages (the original was never changed)"
 
 
-def cannot_undo(rec: journal.FileRecord, bin_index: dict) -> str:
+def cannot_undo(rec: journal.FileRecord, bin_index: dict[str, Any]) -> str:
     """Why ``rec`` can no longer be undone ("" if it can), given ``trash_restore.index(...)`` of its bin."""
     if rec.mode == "decompact":
         return "Use Compress Apps to compress this folder again"

@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import cast
 
 from . import __version__, journal, presets, tools
 from .engine import DONE, FAILED, FileResult, JobEvents, run_job, undo_run
@@ -465,4 +466,4 @@ def main(argv: list[str] | None = None) -> int:
         from .log import setup as setup_log
 
         setup_log()
-    return a.func(a)
+    return cast(int, a.func(a))

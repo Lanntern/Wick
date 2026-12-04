@@ -22,7 +22,7 @@ import math
 import re
 import struct
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .log import ignored
 
@@ -266,7 +266,7 @@ def _decimals(size: float) -> int:
 
 
 def _round_numbers(text: str, decimals: int) -> str:
-    def fix(m: re.Match) -> str:
+    def fix(m: re.Match[str]) -> str:
         s = m.group(0)
         if "e" in s or "E" in s:
             return s
@@ -299,7 +299,7 @@ def optimize_svg(data: bytes) -> bytes:
     _round_coordinates(root)
     _drop_layout_space(root)
     etree.cleanup_namespaces(root, top_nsmap={None: _SVG, "xlink": _XLINK} if root.nsmap.get("xlink") else None)
-    return etree.tostring(root, encoding="utf-8", xml_declaration=False)
+    return cast(bytes, etree.tostring(root, encoding="utf-8", xml_declaration=False))
 
 
 def _drop_editor_data(root) -> None:

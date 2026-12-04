@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QSettings, Qt, QThread, Signal
 from PySide6.QtGui import QColor, QFont
@@ -80,15 +80,15 @@ class Tool:
     tab: str
     description: str
     default_folders: Callable[[], list[Path]] | None      # None: this tool doesn't take folders
-    scan: Callable[[ToolSection, Callable, threading.Event], ScanResult]
+    scan: Callable[[ToolSection, Callable[..., Any], threading.Event], ScanResult]
     actions: list[tuple[str, str, str]]                    # (action id, button label, kind)
     folder_label: str = "Look in"
     options: Callable[[ToolSection], list[tuple[str, QWidget]]] = lambda _s: []
     note: str = ""
     available: Callable[[], str] = lambda: ""              # returns a reason when unavailable
     group_title: Callable[[str, list[Candidate]], str] = lambda g, _items: g
-    menu: Callable[[ToolSection, list[Candidate]], list] = lambda _s, _items: []   # extra right-click entries
-    extra: dict = field(default_factory=dict)
+    menu: Callable[[ToolSection, list[Candidate]], list[Any]] = lambda _s, _items: []   # extra right-click entries
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 def existing_folders(*names: str) -> list[Path]:
@@ -116,8 +116,8 @@ class ScanWorker(SectionWorker):
     def __init__(self, fn, parent=None):
         super().__init__(parent)
         self.fn = fn
-        self._pending: dict[str, list] = {}
-        self._seen: set[tuple] = set()
+        self._pending: dict[str, list[Any]] = {}
+        self._seen: set[tuple[Any, ...]] = set()
         self._sent = 0.0
         self._lock = threading.RLock()
 
@@ -214,9 +214,9 @@ class ToolSection(QWidget):
     app_algorithm: QComboBox
     app_skip: FileTypePicker
     app_old: QCheckBox
-    app_options: Callable[[Path], dict]
-    app_snapshot: Callable[..., dict]
-    app_scan_options: dict
+    app_options: Callable[[Path], dict[str, Any]]
+    app_snapshot: Callable[..., dict[str, Any]]
+    app_scan_options: dict[str, Any]
     takeout_albums: QComboBox
     takeout_edited: QComboBox
     kinds_btn: QPushButton
@@ -723,7 +723,7 @@ class ToolSection(QWidget):
             return
         paths = [it.data(C_NAME, ROLE_ITEM).path for it in items if not it.data(C_NAME, ROLE_ITEM).extra.get("docker")]
         checkable = [it for it in items if it.flags() & Qt.ItemFlag.ItemIsUserCheckable]
-        extra: list = []
+        extra: list[Any] = []
         if checkable and not self.busy():
             def check(state):
                 for it in checkable:

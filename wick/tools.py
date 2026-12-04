@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, Literal, cast, overload
 
 from .detected import detected
 from .log import log
@@ -36,9 +37,9 @@ _BELOW_NORMAL = 0x00004000  # Windows BELOW_NORMAL_PRIORITY_CLASS
 _CREATIONFLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 
 
-def _popen_kwargs() -> dict:
+def _popen_kwargs() -> dict[str, Any]:
     flags = _CREATIONFLAGS
-    kw: dict = {}
+    kw: dict[str, Any] = {}
     if LOW_PRIORITY:
         if sys.platform == "win32":
             flags |= _BELOW_NORMAL
@@ -79,7 +80,7 @@ def encoder_memory_limit() -> int:
     return int(max(2.0, total * 0.75) * 1024 ** 3) if total else 0
 
 
-def _considerate(proc: subprocess.Popen) -> None:
+def _considerate(proc: subprocess.Popen[Any]) -> None:
     """Windows: put a just-started encoder in the job object, and in low-priority mode also give it low disk
     and memory priority (so the computer stays responsive while it works), plus Windows' efficiency mode while
     Wick runs hidden in the tray (power.set_efficiency_mode). Best effort: never stops an encode."""
@@ -89,7 +90,7 @@ def _considerate(proc: subprocess.Popen) -> None:
         import ctypes
         from ctypes import wintypes
 
-        handle = wintypes.HANDLE(int(proc._handle))  # type: ignore[attr-defined]  # (the Windows process handle: not in the stubs)
+        handle = wintypes.HANDLE(int(proc._handle))  # type: ignore[attr-defined, unused-ignore]  # (the Windows process handle: not in the stubs)
         k = ctypes.windll.kernel32
         job = _windows_job()
         if job:
@@ -141,7 +142,7 @@ def total_memory_gb() -> float:
             st = MemoryStatus()
             st.dwLength = ctypes.sizeof(st)
             ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
-            return st.ullTotalPhys / 1024 ** 3
+            return cast(float, st.ullTotalPhys / 1024 ** 3)
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024 ** 3
     except (OSError, ValueError, AttributeError):
         return 0.0
@@ -278,14 +279,20 @@ def _log_run(cmd: list[str], seconds: float, code: int | None, stderr: str | byt
         log.info("%s took %.1fs", name, seconds)
 
 
+@overload
+def run(args: Sequence[str | os.PathLike[str]], *, cwd: str | os.PathLike[str] | None = None,
+        timeout: float | None = None, check: bool = True, text: Literal[True] = True) -> subprocess.CompletedProcess[str]: ...
+@overload
+def run(args: Sequence[str | os.PathLike[str]], *, cwd: str | os.PathLike[str] | None = None,
+        timeout: float | None = None, check: bool = True, text: Literal[False]) -> subprocess.CompletedProcess[bytes]: ...
 def run(
-    args: Sequence[str | os.PathLike],
+    args: Sequence[str | os.PathLike[str]],
     *,
-    cwd: str | os.PathLike | None = None,
+    cwd: str | os.PathLike[str] | None = None,
     timeout: float | None = None,
     check: bool = True,
     text: bool = True,
-) -> subprocess.CompletedProcess:
+) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
 
     cancel = getattr(_cancel_context, "event", None)
     if cancel is not None and cancel.is_set():
@@ -344,7 +351,7 @@ def _has_output(f) -> bool:
 
 
 def run_ffmpeg_progress(
-    args: Sequence[str | os.PathLike],
+    args: Sequence[str | os.PathLike[str]],
     duration: float | None,
     on_progress: Callable[[float], None] | None = None,
     cancel: threading.Event | None = None,

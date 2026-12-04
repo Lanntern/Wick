@@ -13,6 +13,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from .. import index, tools
 from ..formats import VIDEO_EXTS, plural
@@ -48,7 +49,7 @@ def _frame_hash(ffmpeg: str, path: Path, at: float) -> int | None:
     return bits
 
 
-def fingerprint(path: Path) -> dict | None:
+def fingerprint(path: Path) -> dict[str, Any] | None:
     """{"duration", "width", "height", "bit_rate", "codec", "hashes"} or None for unreadable videos."""
     from ..probe import probe_video
 
@@ -88,13 +89,13 @@ def codec_label(codec: str) -> str:
     return _CODECS.get(codec, codec.upper())
 
 
-def label(d: dict) -> str:
+def label(d: dict[str, Any]) -> str:
     res = f"{d['height']}p" if d.get("height") else ""
     rate = f"{d['bit_rate'] / 1e6:.1f} Mbps" if d.get("bit_rate") else ""
     return ", ".join(x for x in (res, codec_label(d.get("codec", "")), rate) if x)
 
 
-def _rank(d: dict, size: int) -> tuple:
+def _rank(d: dict[str, Any], size: int) -> tuple[Any, ...]:
     return (d["width"] * d["height"], d.get("bit_rate", 0), size)
 
 
@@ -137,9 +138,9 @@ def find_similar_videos(roots: list[Path], *, strictness: str = "very", min_size
     return result
 
 
-def _fingerprints(files: list, progress: ProgressFn | None, cancel: threading.Event | None) -> dict[int, dict]:
+def _fingerprints(files: list[Any], progress: ProgressFn | None, cancel: threading.Event | None) -> dict[int, dict[str, Any]]:
     """Each video's fingerprint: from the index when unchanged, else made now (several at a time)."""
-    prints: dict[int, dict] = {}
+    prints: dict[int, dict[str, Any]] = {}
     todo = []
     for i, (p, st) in enumerate(files):
         cached = index.lookup_value("vhash", p, st.st_size, st.st_mtime)
@@ -167,7 +168,7 @@ def _fingerprints(files: list, progress: ProgressFn | None, cancel: threading.Ev
     return prints
 
 
-def _copies(files: list, prints: dict[int, dict], members: list[int], group: str) -> list[Candidate]:
+def _copies(files: list[Any], prints: dict[int, dict[str, Any]], members: list[int], group: str) -> list[Candidate]:
     """One video's extra copies: everything but the one with the most pixels."""
     best = max(members, key=lambda i: _rank(prints[i], files[i][1].st_size))
     kp, kst = files[best]

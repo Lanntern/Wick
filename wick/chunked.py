@@ -227,7 +227,7 @@ class _SceneEncode:
             planned = plan_parts(info.duration, info.fps, scene_cuts(src, info, cancel))
             self.state = {"parts": planned, "starts": first_frames(src, info, planned), "q": {}, "done": []}
             self.save()
-        self.parts: list[tuple[float, float]] = [tuple(p) for p in self.state["parts"]]  # type: ignore[misc]
+        self.parts: list[tuple[float, float]] = [tuple(p) for p in self.state["parts"]]
         self.done: set[int] = {i for i in self.state.get("done", []) if _part_ok(self.folder, i)}
         self.resumed = len(self.done)
         self.workers, self.threads = part_workers(info, s)

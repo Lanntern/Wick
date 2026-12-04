@@ -14,6 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any, cast
 
 from .. import index
 from ..formats import HEIC, IMAGE_KINDS, classify, plural, register_heif
@@ -93,7 +94,7 @@ def inspect(path: Path, px: int = 256):
 
 def sharpness(path: Path) -> float:
     """Edge energy of a reduced copy: higher = sharper."""
-    return inspect(path)[0]
+    return cast(float, inspect(path)[0])
 
 
 def thumb(path: Path, px: int = 256):
@@ -242,7 +243,7 @@ def find_similar(roots: list[Path], *, strictness: str = "very", min_size: int =
     return result
 
 
-def _fingerprints(files: list, progress: ProgressFn | None, cancel: threading.Event | None
+def _fingerprints(files: list[Any], progress: ProgressFn | None, cancel: threading.Event | None
                   ) -> dict[int, tuple[int, int, int]]:
     """Each photo's look (a difference hash, with its size): from the index when unchanged, else read now."""
     from ..sandbox import similar_fingerprint
@@ -280,8 +281,8 @@ def _fingerprints(files: list, progress: ProgressFn | None, cancel: threading.Ev
     return prints
 
 
-def _pick_keepers(components: list[list[int]], files: list, prints: dict, limit: int, progress: ProgressFn | None,
-                  cancel: threading.Event | None):
+def _pick_keepers(components: list[list[int]], files: list[Any], prints: dict[int, tuple[int, int, int]], limit: int,
+                  progress: ProgressFn | None, cancel: threading.Event | None):
     """The photo to keep in each set, and whether each other one looks the same: one decode per photo (in
     parallel), sharpness picking the burst shot to keep and the thumbnail telling a re-save from a different
     shot. Sets are done in batches so thumbnails don't pile up. None if stopped."""
@@ -320,7 +321,7 @@ def _pick_keepers(components: list[list[int]], files: list, prints: dict, limit:
     return None if cancelled(cancel) else (sets, looks, sharp)
 
 
-def _look_alike(files: list, prints: dict, sharp: dict[int, float], i: int, best: int, same: bool,
+def _look_alike(files: list[Any], prints: dict[int, tuple[int, int, int]], sharp: dict[int, float], i: int, best: int, same: bool,
                 group: str) -> Candidate:
     """Photo ``i`` as a look-alike of ``best`` (the one that stays)."""
     kp, kst = files[best]

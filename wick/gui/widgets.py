@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Callable
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QDoubleValidator, QFont, QPainter, QPainterPath, QPen
@@ -64,7 +64,7 @@ class WrapLabel(QLabel):
         cache = self.__dict__.setdefault("_hfw", {})
         hit = cache.get(key)
         if hit is not None:
-            return hit
+            return cast(int, hit)
         rect = self.fontMetrics().boundingRect(
             0,
             0,
@@ -273,13 +273,13 @@ class FlowLayout(QLayout):
 
     def __init__(self, parent=None, spacing: int = Space.L, line_spacing: int = Space.S, inner: int = Space.S):
         super().__init__(parent)
-        self._items: list = []
-        self._groups: list[list] = []
+        self._items: list[Any] = []
+        self._groups: list[list[Any]] = []
         self._spacing, self._line_spacing, self._inner = spacing, line_spacing, inner
         # Sizes measured during one call from Qt (sizeHint, heightForWidth...), so each widget is asked once
         # rather than once per group and line. Not kept between calls: overriding invalidate() to clear it
         # would make Qt call into Python while tearing the window down, which crashes at exit.
-        self._cache: dict | None = None
+        self._cache: dict[str, Any] | None = None
         self.setContentsMargins(0, 0, 0, 0)
 
     def _measuring(self, fn, *args):
@@ -329,17 +329,17 @@ class FlowLayout(QLayout):
         return True
 
     def heightForWidth(self, width: int) -> int:
-        return self._measuring(self._layout, QRect(0, 0, width, 0), False)
+        return cast(int, self._measuring(self._layout, QRect(0, 0, width, 0), False))
 
     def setGeometry(self, rect) -> None:
         super().setGeometry(rect)
         self._measuring(self._layout, rect, True)
 
     def sizeHint(self) -> QSize:
-        return self._measuring(self._size, False)
+        return cast("QSize", self._measuring(self._size, False))
 
     def minimumSize(self) -> QSize:
-        return self._measuring(self._size, True)
+        return cast("QSize", self._measuring(self._size, True))
 
     def _size(self, minimum: bool) -> QSize:
         widths = [self._group_width(g) for g in self._visible_groups()]
@@ -347,25 +347,25 @@ class FlowLayout(QLayout):
         return QSize(w, self._layout(QRect(0, 0, w, 0), apply=False) if w else 0)
 
     # internals
-    def _visible_groups(self) -> list[list]:
+    def _visible_groups(self) -> list[list[Any]]:
         cache = self._cache if self._cache is not None else {}
         if "groups" not in cache:
             cache["groups"] = [vis for g in self._groups if (vis := [i for i in g if not i.isEmpty()])]
-        return cache["groups"]
+        return cast("list[list[Any]]", cache["groups"])
 
     def _hint(self, item) -> QSize:
         if self._cache is None:
-            return item.sizeHint()
+            return cast("QSize", item.sizeHint())
         hints = self._cache.setdefault("hints", {})
         if id(item) not in hints:
             hints[id(item)] = item.sizeHint()
-        return hints[id(item)]
+        return cast("QSize", hints[id(item)])
 
     def _group_width(self, group) -> int:
         return sum(self._hint(i).width() for i in group) + self._inner * (len(group) - 1)
 
     def _layout(self, rect, apply: bool) -> int:
-        lines: list[list] = [[]]
+        lines: list[list[Any]] = [[]]
         x = 0
         for g in self._visible_groups():
             gw = self._group_width(g)
@@ -388,10 +388,10 @@ class FlowLayout(QLayout):
                         x += sh.width() + self._inner
                     x += self._spacing - self._inner
             y += h + self._line_spacing
-        return max(0, y - rect.y() - self._line_spacing)
+        return cast(int, max(0, y - rect.y() - self._line_spacing))
 
 
-def hbox(*items, spacing: int = Space.S, margins: tuple = (0, 0, 0, 0)) -> QHBoxLayout:
+def hbox(*items, spacing: int = Space.S, margins: tuple[Any, ...] = (0, 0, 0, 0)) -> QHBoxLayout:
     h = QHBoxLayout()
     h.setSpacing(spacing)
     h.setContentsMargins(*margins)
@@ -1161,7 +1161,7 @@ def primary_button(dialog: QWidget) -> QPushButton:
 
 
 def dialog_buttons(
-    dialog, primary: tuple[str, object] | None = None, cancel: str | None = "Cancel", left: tuple = ()
+    dialog, primary: tuple[str, object] | None = None, cancel: str | None = "Cancel", left: tuple[Any, ...] = ()
 ) -> QHBoxLayout:
     """Every dialog's button row: extra actions on the left; then, on the right, the main action (styled as the
     primary button, Enter) and Cancel (Esc), in Windows' order. ``primary``: (label, slot); a label naming the

@@ -7,6 +7,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QKeySequence
@@ -87,7 +88,7 @@ class HistoryTab(Page):
         super().__init__("History")
         self.win = window
         self.undo_thread: UndoThread | None = None
-        self.blocked: dict = {}              # (run_id, original) -> why it can't be undone any more
+        self.blocked: dict[tuple[str, str], str] = {}              # (run_id, original) -> why it can't be undone any more
         self._bin_check: _BinCheck | None = None
         self._bin_checked = 0.0
 
@@ -211,7 +212,7 @@ class HistoryTab(Page):
         self._bin_check.done.connect(self._bin_checked_result)
         self._bin_check.start()
 
-    def _bin_checked_result(self, blocked: dict) -> None:
+    def _bin_checked_result(self, blocked: dict[tuple[str, str], str]) -> None:
         self.blocked = blocked
         self._mark_blocked()
 
@@ -345,7 +346,7 @@ class HistoryTab(Page):
         extra.append(("Delete from History", self.delete_selected))
         file_menu(self, paths, extra).exec(self.tree.viewport().mapToGlobal(pos))
 
-    def _selected_runs(self) -> list:
+    def _selected_runs(self) -> list[Any]:
         runs, seen = [], set()
         for item in self.tree.selectedItems():
             data = item.data(0, Qt.ItemDataRole.UserRole)
@@ -438,7 +439,7 @@ class HistoryTab(Page):
     def undo_selected(self) -> None:
         if self.undo_thread is not None and self.undo_thread.isRunning():
             return
-        by_run: dict[str, tuple[object, list]] = {}
+        by_run: dict[str, tuple[object, list[Any]]] = {}
         for item in self.tree.selectedItems():
             data = item.data(0, Qt.ItemDataRole.UserRole)
             if not data:

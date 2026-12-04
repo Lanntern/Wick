@@ -426,7 +426,7 @@ class _IconEngine(QIconEngine):
     """Draws the icon at exactly the size and display scaling it's shown at (Qt asks per screen: 100%, 150%,
     250%...), instead of stretching one pre-rendered pixmap. Colors per mode: normal, disabled, selected."""
 
-    def __init__(self, name: str, colors: dict, stroke: float = 1.8):
+    def __init__(self, name: str, colors: dict[QIcon.Mode, str], stroke: float = 1.8):
         super().__init__()
         self._name, self._colors, self._stroke = name, colors, stroke
 

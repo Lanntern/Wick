@@ -21,7 +21,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .. import index, tools
 from ..formats import AUDIO_EXTS, plural
@@ -154,7 +154,7 @@ def _norm(s: str) -> str:
     return re.sub(r"[^\w]+", " ", s).strip()
 
 
-def describe(path: Path) -> dict | None:
+def describe(path: Path) -> dict[str, Any] | None:
 
     info = probe_audio(path)
     if info is None or info.duration <= 0:
@@ -166,7 +166,7 @@ def describe(path: Path) -> dict | None:
             "album": t.get("album", ""), "tags": len(t)}
 
 
-def quality_label(d: dict, path: Path) -> str:
+def quality_label(d: dict[str, Any], path: Path) -> str:
 
     ext = path.suffix.lower()
     fmt = TYPE_NAMES.get(ext, ext.lstrip(".").upper())
@@ -177,7 +177,7 @@ def quality_label(d: dict, path: Path) -> str:
     return f"{fmt}, {round(d['bit_rate'] / 1000)} kbps" if d.get("bit_rate") else fmt
 
 
-def _rank(d: dict, size: int) -> tuple:
+def _rank(d: dict[str, Any], size: int) -> tuple[Any, ...]:
     """Which copy is best: lossless, then higher bitrate, then better tagged, then larger."""
     lossless = d["codec"] in LOSSLESS or d["codec"].startswith("pcm_")
     return (lossless, d.get("rate", 0) * d.get("bits", 0) if lossless else d.get("bit_rate", 0),
@@ -232,13 +232,13 @@ def _music_files(roots: list[Path], min_size: int, exclude: list[Path] | None, p
 
 
 def _listen(files: list[tuple[Path, os.stat_result]], by: str, progress: ProgressFn | None,
-            cancel: threading.Event | None) -> tuple[dict[int, dict], dict]:
+            cancel: threading.Event | None) -> tuple[dict[int, dict[str, Any]], dict[int, Any]]:
     """Each song's tags and length (and, by sound, its fingerprint): from the index when the file hasn't changed,
     else read now (several at a time) and remembered."""
     import numpy as np
 
-    infos: dict[int, dict] = {}
-    prints: dict[int, tuple] = {}
+    infos: dict[int, dict[str, Any]] = {}
+    prints: dict[int, tuple[Any, ...]] = {}
     todo = []
     for i, (p, st) in enumerate(files):
         cached = index.lookup_value("music", p, st.st_size, st.st_mtime)
@@ -280,7 +280,7 @@ def _listen(files: list[tuple[Path, os.stat_result]], by: str, progress: Progres
     return infos, prints
 
 
-def _join_by_sound(groups: Groups, ids: list[int], infos: dict[int, dict], prints: dict,
+def _join_by_sound(groups: Groups, ids: list[int], infos: dict[int, dict[str, Any]], prints: dict[int, Any],
                    cancel: threading.Event | None) -> bool:
     """Songs of about the same length that sound the same. False if stopped."""
     import numpy as np
@@ -303,7 +303,7 @@ def _join_by_sound(groups: Groups, ids: list[int], infos: dict[int, dict], print
     return True
 
 
-def _join_by_tags(groups: Groups, ids: list[int], infos: dict[int, dict]) -> None:
+def _join_by_tags(groups: Groups, ids: list[int], infos: dict[int, dict[str, Any]]) -> None:
     """Songs of about the same length with the same title and artist."""
     by_tag: dict[tuple[str, str], list[int]] = defaultdict(list)
     for i in ids:
@@ -316,7 +316,7 @@ def _join_by_tags(groups: Groups, ids: list[int], infos: dict[int, dict]) -> Non
                 groups.join(x, y)
 
 
-def _copies(files: list[tuple[Path, os.stat_result]], infos: dict[int, dict], members: list[int], group: str,
+def _copies(files: list[tuple[Path, os.stat_result]], infos: dict[int, dict[str, Any]], members: list[int], group: str,
             by: str) -> list[Candidate]:
     """One song's extra copies: everything but the best one."""
     best = max(members, key=lambda i: _rank(infos[i], files[i][1].st_size))

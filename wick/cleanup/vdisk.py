@@ -36,7 +36,7 @@ MIN_FILE = 2 * 1024 ** 3          # smaller disks aren't worth a WSL shutdown
 _NOWINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def _wsl(*args: str, timeout: float = 60) -> subprocess.CompletedProcess | None:
+def _wsl(*args: str, timeout: float = 60) -> subprocess.CompletedProcess[bytes] | None:
     try:
         return subprocess.run([tools.windows_program("wsl.exe"), *args], capture_output=True, timeout=timeout,
                               creationflags=_NOWINDOW)

@@ -7,6 +7,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
 
@@ -181,7 +182,7 @@ class FileTableModel(QAbstractTableModel):
             r.checked = checked
         self._changed_all()
 
-    def _selectable_rows(self) -> list:
+    def _selectable_rows(self) -> list[Any]:
         """Rows that can be selected: ones that would be compressed and haven't been yet."""
         return [r for r in self.rows if r.plan.convert and not (r.result and r.result.status == DONE)]
 

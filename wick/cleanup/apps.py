@@ -23,6 +23,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 from .. import powershell, walk, winapi
 from ..formats import plural
@@ -125,7 +126,7 @@ def _filetime(raw: bytes) -> float | None:
     ft = struct.unpack_from("<Q", raw, 60)[0]
     if ft <= 0:
         return None
-    return ft / 10_000_000 - 11_644_473_600
+    return cast("float | None", ft / 10_000_000 - 11_644_473_600)
 
 
 def last_run_times() -> dict[str, float]:

@@ -15,6 +15,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import cast
 
 from .macobjc import cls, nsstring, sel, send
 
@@ -32,7 +33,7 @@ class _State:
     def __init__(self) -> None:
         self.activity = None          # macOS: the NSProcessInfo activity token while work runs
         self.holders = 0
-        self.inhibitor: subprocess.Popen | None = None
+        self.inhibitor: subprocess.Popen[bytes] | None = None
         self.efficiency = False
 
 
@@ -296,9 +297,9 @@ def set_restart_after_update(on: bool, args: str = "--background") -> bool:
 
         k = ctypes.windll.kernel32
         if not on:
-            return k.UnregisterApplicationRestart() == 0
+            return cast(bool, k.UnregisterApplicationRestart() == 0)
         # RESTART_NO_CRASH | RESTART_NO_HANG | RESTART_NO_PATCH: only a reboot brings it back
-        return k.RegisterApplicationRestart(ctypes.c_wchar_p(args), 1 | 2 | 4) == 0
+        return cast(bool, k.RegisterApplicationRestart(ctypes.c_wchar_p(args), 1 | 2 | 4) == 0)
     except Exception:  # noqa: BLE001
         from wick.log import ignored
         ignored("power.set_restart_after_update")

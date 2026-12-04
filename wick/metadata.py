@@ -21,6 +21,7 @@ import struct
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .formats import JPEG, PNG, WEBP
 
@@ -37,9 +38,9 @@ class Meta:
     xmp: bytes | None = None
     icc: bytes | None = None
 
-    def pil_kwargs(self) -> dict:
+    def pil_kwargs(self) -> dict[str, Any]:
         """Keyword arguments for Pillow's ``save()``."""
-        kw: dict = {}
+        kw: dict[str, Any] = {}
         if self.exif:
             kw["exif"] = EXIF_HEADER + self.exif
         if self.icc:

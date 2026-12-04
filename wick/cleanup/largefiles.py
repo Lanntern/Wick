@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from ..formats import VIDEO_EXTS, human, plural
 from ..log import ignored
@@ -74,7 +75,7 @@ def _from_everything(roots: list[Path], min_size: int) -> list[tuple[Path, int, 
 
 
 def find_large_files(roots: list[Path], min_mb: float, kind: str = "all",
-                     progress: Callable | None = None, cancel: threading.Event | None = None) -> ScanResult:
+                     progress: Callable[..., Any] | None = None, cancel: threading.Event | None = None) -> ScanResult:
     min_size = max(1, int(min_mb * 1024 * 1024))
     found = None
     if sys.platform == "win32":

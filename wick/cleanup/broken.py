@@ -16,6 +16,7 @@ import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from .. import tools
 from ..formats import AUDIO, AUDIO_EXTS, AVIF, DOCUMENT, EXT_KIND, HEIC, IMAGE_KINDS, VIDEO, VIDEO_EXTS, sniff
@@ -235,7 +236,7 @@ def check_file(path: Path, size: int, thorough: bool = False) -> tuple[str, str]
     return None
 
 
-def find_broken(roots: list[Path], thorough: bool = False, progress: Callable | None = None,
+def find_broken(roots: list[Path], thorough: bool = False, progress: Callable[..., Any] | None = None,
                 cancel: threading.Event | None = None) -> ScanResult:
     files = []
     for p, st in walk_files(roots, cancel=cancel):

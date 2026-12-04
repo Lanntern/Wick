@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from .. import powershell, tools
 from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size
@@ -342,7 +343,7 @@ def undo_compact_os() -> str:
     return "Compact OS turned off"
 
 
-def run_system(keys: list[str], files: list[str] | tuple = ()) -> tuple[bool, str]:
+def run_system(keys: list[str], files: list[str] | tuple[Any, ...] = ()) -> tuple[bool, str]:
     """Run the batch elevated (one UAC prompt) and wait. (ok, message). It can't be stopped once it runs:
     Windows doesn't let Wick end a program running as administrator."""
     if not keys:

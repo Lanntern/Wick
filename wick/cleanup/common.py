@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .. import walk
 from ..protected import cloud_only, inside_library, is_hidden, is_library
@@ -29,7 +30,7 @@ def stream_results(callback):
         _scan_context.publish = previous
 
 
-def publish(tool: str, items: list) -> None:
+def publish(tool: str, items: list[Any]) -> None:
     callback = getattr(_scan_context, "publish", None)
     if callback is not None and items:
         callback(tool, list(items))
@@ -40,7 +41,7 @@ def publisher():
     return getattr(_scan_context, "publish", None) or (lambda _tool, _items: None)
 
 
-class _LiveItems(list):
+class _LiveItems(list[Any]):
     def __init__(self, values=(), *, tool=""):
         super().__init__(values)
         self.tool = tool
@@ -78,7 +79,7 @@ class Candidate:
     keeper: Path | None = None     # duplicates: the copy that stays
     warning: str = ""              # shown prominently; such items are never pre-selected
     group: str = ""                # items with the same group are shown together
-    extra: dict = field(default_factory=dict)
+    extra: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.title:
@@ -149,7 +150,7 @@ def _walk_files(roots: list[Path], *, skip_program_folders: bool = True, include
                into_packages: bool = False) -> Iterator[tuple[Path, os.stat_result]]:
     """All regular files under ``roots`` (no symlinks, no system/program folders, no cloud-only files)."""
 
-    def enter(c: os.DirEntry) -> bool:
+    def enter(c: os.DirEntry[str]) -> bool:
         if c.name.lower() in EXCLUDED_DIR_NAMES or (not include_hidden and is_hidden(c)):
             return False
         return into_packages or not is_library(c.name)   # (deleting inside an app's library breaks it)

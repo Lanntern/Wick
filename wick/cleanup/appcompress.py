@@ -17,6 +17,7 @@ import threading
 import time as _time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
 from .. import powershell, tools, walk
 from ..fileops import temp_name
@@ -61,7 +62,7 @@ def idle_seconds() -> float:
     info.cbSize = ctypes.sizeof(info)
     if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
         return 0
-    return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
+    return cast(float, ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000)
 
 
 def algorithm(value: str) -> str:
@@ -76,11 +77,11 @@ def exclusions(value) -> set[str]:
     return {"." + str(v).strip().lower().lstrip(".*") for v in values if str(v).strip().lstrip(".*")}
 
 
-def compression_records(include_undone: bool = False) -> dict:
+def compression_records(include_undone: bool = False) -> dict[str, Any]:
     """Oldest measured pre-compression size and latest active settings, from local History."""
     from .. import journal
 
-    records: dict[str, dict] = {}
+    records: dict[str, dict[str, Any]] = {}
     for run in sorted(journal.list_runs(), key=lambda r: r.started):
         for rec in sorted(run.files, key=lambda r: r.trashed_at):
             if rec.mode != "compact":
@@ -132,7 +133,7 @@ def size_on_disk(path: Path) -> int:
             return path.stat().st_size
         except OSError:
             return 0
-    return (high.value << 32) + low
+    return cast(int, (high.value << 32) + low)
 
 
 # A game that streams its files with DirectStorage reads them straight from the drive (and decompresses on
@@ -141,7 +142,7 @@ _DIRECTSTORAGE = {"dstorage.dll", "dstoragecore.dll"}
 
 
 def measure(folder: Path, cancel: threading.Event | None = None, seen: set[str] | None = None,
-            by_extension: dict | None = None) -> tuple[int, int, int]:
+            by_extension: dict[str, Any] | None = None) -> tuple[int, int, int]:
     """(logical bytes, bytes on disk, file count). ``seen`` collects lower-case file names (to look for
     tell-tale files such as DirectStorage's)."""
     from .common import cloud_only
@@ -285,7 +286,7 @@ def default_folders() -> list[Path]:
 
 def find_compressible(folders: list[Path], progress: ProgressFn | None = None,
                       cancel: threading.Event | None = None, algorithm_name: str = DEFAULT_ALGORITHM,
-                      skip_extensions=DEFAULT_SKIP, per_folder: dict | None = None, sample: bool = False) -> ScanResult:
+                      skip_extensions=DEFAULT_SKIP, per_folder: dict[str, Any] | None = None, sample: bool = False) -> ScanResult:
     result = ScanResult("appcompress")
     if not supported():
         result.notes.append("App compression uses NTFS and is only available on Windows.")
@@ -308,7 +309,7 @@ def find_compressible(folders: list[Path], progress: ProgressFn | None = None,
             result.notes.append(f"{folder}: choose individual game/app folders, not an entire drive.")
             continue
         names: set[str] = set()
-        extensions: dict = {}
+        extensions: dict[str, Any] = {}
         logical, disk, count = measure(folder, cancel, names, extensions)
         if cancelled(cancel):
             result.cancelled = True
@@ -321,7 +322,8 @@ def find_compressible(folders: list[Path], progress: ProgressFn | None = None,
         skipped = sorted(exclusions(settings.get("skip_extensions", skip_extensions)))
         skipped_logical = sum(extensions.get(ext, (0, 0))[0] for ext in skipped)
         skipped_disk = sum(extensions.get(ext, (0, 0))[1] for ext in skipped)
-        public = community.get(game_results.steam_id(folder), {})
+        steam_id = game_results.steam_id(folder)
+        public = community.get(steam_id, {}) if steam_id is not None else {}
         public_mode = public.get("modes", {}).get(selected_algorithm)
         ratio = public_mode["ratio"] if public_mode else ALGORITHMS[selected_algorithm][2]
         estimate_source = (f"community estimate ({public_mode['samples']} samples)"
@@ -594,7 +596,7 @@ def uncompressed_snapshot(folder: Path, skip_extensions=(), cancel=None) -> tupl
 
 
 def recompress_updated(min_bytes: int = 200 * 1024 * 1024, progress: Callable[[str], None] | None = None,
-                       cancel: threading.Event | None = None, preferences: dict | None = None
+                       cancel: threading.Event | None = None, preferences: dict[str, Any] | None = None
                        ) -> tuple[list[tuple[Path, int]], list[str]]:
     """Compress again the games this app compressed that an update has since added files to. Skips games
     that are running, use DirectStorage, or need administrator rights (no prompts in the background).

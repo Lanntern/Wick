@@ -11,6 +11,7 @@ from __future__ import annotations
 import ctypes
 import sys
 from contextlib import contextmanager
+from typing import Any
 
 IS_WINDOWS = sys.platform == "win32"
 _combase = None
@@ -78,7 +79,7 @@ def activate(class_name: str):
     return Com(out)
 
 
-def call_out(com, slot: int, argtypes: tuple = (), *args):
+def call_out(com, slot: int, argtypes: tuple[Any, ...] = (), *args):
     """Call a method whose last parameter receives an interface pointer; returns that interface."""
     from .jumplist import Com
 

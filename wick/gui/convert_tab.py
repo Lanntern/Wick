@@ -7,7 +7,7 @@ import os
 import threading
 import time as _time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from PySide6.QtCore import Qt, QThread
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QSpinBox, QWidget
@@ -412,16 +412,16 @@ class ConvertTab(FileJobPage):
     def _key(e: FileEntry) -> str:
         return os.path.normcase(str(e.path))
 
-    _quick_out: dict | None = None
+    _quick_out: dict[str, Any] | None = None
 
     def _output(self) -> str:
         """Where results go: the page's choice, or what Explorer's menu asked for (next to the originals, or a
         preset's own choice)."""
         if self._quick_out is not None:
             return str(self._quick_out.get("output_mode", "beside"))
-        return self.output.currentData()
+        return cast(str, self.output.currentData())
 
-    def _page_output(self) -> dict:
+    def _page_output(self) -> dict[str, Any]:
         """The page's choices about where results go (what a preset keeps besides the formats)."""
         mode = self.output.currentData()
         return {"output_mode": mode, "output_suffix": self.suffix.text() or "_converted",
@@ -584,14 +584,14 @@ class ConvertTab(FileJobPage):
             self.overrides[self._key(e)] = make(self.opts_for(e))
         self.refresh_rows()
 
-    def menu_entries(self, entries: list[FileEntry]) -> list:
+    def menu_entries(self, entries: list[FileEntry]) -> list[Any]:
         from .convert_settings import ConvertSettingsDialog, kind_group
 
         groups = {kind_group(e.kind) for e in entries}
-        out: list = []
+        out: list[Any] = []
         if len(groups) == 1:
             group = groups.pop()
-            all_targets: dict[str, dict] = {"video": convert.VIDEO_TARGETS, "audio": convert.AUDIO_TARGETS,
+            all_targets: dict[str, dict[str, Any]] = {"video": convert.VIDEO_TARGETS, "audio": convert.AUDIO_TARGETS,
                                             "documents": convert.DOCUMENT_TARGETS, "fonts": convert.FONT_TARGETS,
                                             "comics": {"pdf": ("PDF, a page per picture", ".pdf")},
                                             "archives": convert.ARCHIVE_TARGETS,
@@ -647,7 +647,7 @@ class ConvertTab(FileJobPage):
             out.append(("Use the Page's Settings", reset))
         return out
 
-    def _turn_menu(self, entries: list[FileEntry], field: str) -> list:
+    def _turn_menu(self, entries: list[FileEntry], field: str) -> list[Any]:
         """Turn or flip these files, adding up as you'd expect (Right twice is upside down; a mirror after a turn
         mirrors what you see). They keep their format unless one was chosen for them."""
         def change(turn: int = 0, flip: str = "") -> None:
@@ -672,7 +672,7 @@ class ConvertTab(FileJobPage):
                 None, ("Mirror", lambda: change(flip="h")), ("Flip Upside Down", lambda: change(flip="v"))]
 
     # ---- PDFs
-    def _pdf_menu(self, entries: list[FileEntry]) -> list:
+    def _pdf_menu(self, entries: list[FileEntry]) -> list[Any]:
         def own(target: str, password: str = "") -> None:
             self._set_own(entries, lambda o: dataclasses.replace(o, pdf_target=target, pdf_password=password))
 

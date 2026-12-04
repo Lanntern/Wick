@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -93,7 +94,7 @@ def _delete_tree(root, key: str) -> None:
         pass
 
 
-def _convert_items(kind: str, presets: dict | None = None) -> list[tuple[str, list[str]]]:
+def _convert_items(kind: str, presets: dict[str, Any] | None = None) -> list[tuple[str, list[str]]]:
     """(label, extra arguments) for the "Convert with Wick" submenu of one kind of file: the usual formats,
     your Convert presets that convert this kind, then Other Format…"""
     from . import convert_presets
@@ -220,7 +221,7 @@ def file_types_registered() -> bool:
 
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications") as k:
-            return winreg.QueryValueEx(k, APP_NAME)[0] == _CAPABILITIES
+            return cast(bool, winreg.QueryValueEx(k, APP_NAME)[0] == _CAPABILITIES)
     except OSError:
         return False
 
