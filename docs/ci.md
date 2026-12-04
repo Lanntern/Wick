@@ -2,6 +2,14 @@
 
 The required job names stay `lint`, `linux` and `windows`. Both platforms run the full test suite.
 New PR pushes cancel superseded runs; packaging runs on main, version tags and manual dispatch only.
+macOS runs as its own check (`macos.yml`), and inside this workflow only for version tags.
+
+## Test coverage
+
+Linux and Windows both measure which lines the tests run. The `coverage` job combines the two (each system's
+own code counts: the Recycle Bin, NTFS compression and jump lists only run on Windows), puts the table in its
+summary, keeps the HTML report as an artifact, and fails below the floor in `pyproject.toml`. Each system's
+own share is in its job summary. Mac-only code shows as not run.
 
 ## Where time is saved
 

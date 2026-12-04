@@ -175,20 +175,21 @@ jobs:
           --timeout=300 --timeout-method=thread -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=True
           --junitxml=test-results/gui.xml --cov --cov-append --cov-report= --cov-fail-under=0
           tests/gui tests/test_layout.py tests/test_style.py
-      # Both runs measured together (settings in pyproject.toml): the total in the job summary, the full report
-      # as an artifact, and a failure if it drops below the floor.
+      # Both runs measured together (settings in pyproject.toml): the Linux share in the job summary. The coverage
+      # job adds Windows' and holds the total to the floor.
       - name: Test coverage
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |
-          python -m coverage html -q -d coverage-html --fail-under=0
-          { echo "### Test coverage (Linux)"; echo; python -m coverage report --format=markdown --skip-covered --fail-under=0; } >> "$GITHUB_STEP_SUMMARY"
-          python -m coverage report --format=total
-      - name: Keep the coverage report
+          { echo "### Test coverage (Linux only)"; echo; python -m coverage report --format=total --fail-under=0 | sed 's/$/ %/'; } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p coverage-data && cp .coverage coverage-data/.coverage.linux
+      - name: Keep the coverage data
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-linux
-          path: coverage-html
+          name: coverage-data-linux
+          path: coverage-data
+          include-hidden-files: true
+          retention-days: 7
       - name: Keep test reports
         if: always()
         uses: actions/upload-artifact@v7
@@ -264,7 +265,7 @@ jobs:
         run: >-
           python -u -m pytest -v -ra --durations=25
           --timeout=300 --timeout-method=thread -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=True
-          --junitxml=test-results/gui.xml
+          --junitxml=test-results/gui.xml --cov --cov-report= --cov-fail-under=0
           tests/gui tests/test_layout.py tests/test_style.py
       - name: Wait for Everything's index
         id: everything
@@ -284,8 +285,24 @@ jobs:
         run: >-
           python -u -m pytest -v -ra --durations=25
           --timeout=300 --timeout-method=thread -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=True
-          --junitxml=test-results/core.xml -n auto --dist loadgroup
+          --junitxml=test-results/core.xml -n auto --dist loadgroup --cov --cov-append --cov-report= --cov-fail-under=0
           --ignore=tests/gui --ignore=tests/test_layout.py --ignore=tests/test_style.py
+      - name: Test coverage
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $total = python -m coverage report --format=total --fail-under=0
+          "### Test coverage (Windows only)`n`n$total %" >> $env:GITHUB_STEP_SUMMARY
+          New-Item -ItemType Directory -Force coverage-data | Out-Null
+          Copy-Item .coverage coverage-data/.coverage.windows
+      - name: Keep the coverage data
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-data-windows
+          path: coverage-data
+          include-hidden-files: true
+          retention-days: 7
       - name: Keep test reports
         if: always()
         uses: actions/upload-artifact@v7
@@ -302,6 +319,38 @@ jobs:
           path: ${{ runner.temp }}/window-shots
           if-no-files-found: ignore
           retention-days: 7
+
+  # Linux and Windows coverage together: each system's own code counts (the Recycle Bin, NTFS compression, jump
+  # lists... are only run on Windows). The total goes in the summary and is held to the floor in pyproject.toml.
+  coverage:
+    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.windows.result == 'success' }}
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install coverage (the version the tests used)
+        run: python -m pip install -r .github/requirements-test.txt
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-data-*
+          path: coverage-data
+          merge-multiple: true
+      - name: Combined coverage
+        run: |
+          python -m coverage combine coverage-data
+          python -m coverage html -q -d coverage-html --fail-under=0
+          { echo "### Test coverage (Linux and Windows)"; echo; python -m coverage report --format=markdown --skip-covered --fail-under=0; } >> "$GITHUB_STEP_SUMMARY"
+          python -m coverage report --format=total
+      - name: Keep the coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage-html
 
   # macOS: in its own check (macos.yml) for pull requests and main, so a Mac runner GitHub doesn't provide
   # (none free, or the account's macOS minutes used up) doesn't mark these runs as failed. Version tags run it
