@@ -446,7 +446,6 @@ def test_tasks_can_be_stopped_from_the_tasks_panel(win):
 
 def test_background_errors_are_shown_and_quitting_never_destroys_a_running_task(win, monkeypatch):
     import threading
-    import time
 
     from PySide6.QtCore import QObject, QThread
 
@@ -470,9 +469,11 @@ def test_background_errors_are_shown_and_quitting_never_destroys_a_running_task(
         def run(self):
             self.cancel.wait(20)
 
-    class Stubborn(QThread):
+    release = threading.Event()
+
+    class Stubborn(QThread):                                          # ignores being asked to stop
         def run(self):
-            time.sleep(1.5)
+            release.wait(20)
 
     polite, stubborn = Polite(holder), Stubborn(holder)
     polite.start()
@@ -481,6 +482,7 @@ def test_background_errors_are_shown_and_quitting_never_destroys_a_running_task(
     assert not polite.isRunning() and polite.cancel.is_set()          # asked, and stopped in time
     assert left == [stubborn] and stubborn.parent() is None           # kept alive, not destroyed with its owner
     del holder
+    release.set()
     stubborn.wait(5000)
     resilience._stuck.remove(stubborn)
 

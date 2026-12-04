@@ -525,7 +525,6 @@ def test_app_compression_again_after_an_update(tmp_path):
     item = appcompress.Candidate(folder, 0, title="Game", is_dir=True)
     outcomes, _ = actions.apply([item], actions.COMPACT, "appcompress", tmp_path)
     assert outcomes[0].ok
-    time.sleep(1.1)
     for i in range(10):                                               # an update brings new files
         _write(folder / f"update{i}.txt", (b"new compressible data " * 8192))
     done, notes = appcompress.recompress_updated(min_bytes=100_000)

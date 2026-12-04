@@ -84,14 +84,12 @@ def test_photos_and_videos_overlap_when_the_card_encodes(tmp_path, monkeypatch):
     from wick.scanner import FileEntry
 
     monkeypatch.setattr(engine, "schedule", lambda s, paths, i, v: engine.Schedule(1, 1, True))
-    running, overlapped = set(), []
+    both = threading.Barrier(2, timeout=20)
+    overlapped = []
 
     def processor(entry, plan, s, writer, cancel, progress):
-        running.add(entry.kind)
-        time.sleep(0.2)
-        if len(running) > 1:
-            overlapped.append(True)
-        running.discard(entry.kind)
+        both.wait()                         # passes only while the photo and the video run at the same time
+        overlapped.append(entry.kind)
         return engine.FileResult(entry, engine.SKIPPED, "test")
 
     items = []
@@ -100,7 +98,7 @@ def test_photos_and_videos_overlap_when_the_card_encodes(tmp_path, monkeypatch):
         p.write_bytes(b"x")
         items.append((FileEntry(p, 1, kind, 0), Plan(True, "x", "", ".x")))
     results, _ = engine.run_job(items, Settings(), tmp_path, processor=processor)
-    assert len(results) == 2 and overlapped
+    assert len(results) == 2 and sorted(overlapped) == sorted((JPEG, VIDEO))
 
 
 def test_a_file_that_wouldnt_shrink_is_skipped_next_time(tmp_path, monkeypatch):

@@ -126,6 +126,9 @@ The lint job checks most of these; the rest are here so a change doesn't have to
 - **Tests never open a real dialog.** Anything that waits for an answer (`exec()`, `QFileDialog.get...`,
   `QMessageBox`, Windows' message box) is answered "cancel" and fails the test that opened it; replace the dialog
   in the test first (`monkeypatch.setattr(SomeDialog, "exec", ...)`).
+- **Tests wait for a condition, not a fixed time:** an event, a barrier, or a loop with a deadline
+  (`_wait` in `tests/gui/conftest.py`). A sleep that hopes something has happened is slow on a fast machine and
+  flaky on a busy CI runner. Sleeps that stand in for work, or keep a child process alive, are fine.
 - **Folder walks** go through `wick/walk.py`, so links, junctions and unreadable folders are handled the same way
   everywhere.
 
