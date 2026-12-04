@@ -58,8 +58,8 @@ target-version = "py311"
 extend-exclude = ["wick/_ssimulacra2.py"]   # vendored (BSD), kept as published
 
 [tool.ruff.lint]
-# Bugs first: pyflakes, pycodestyle errors, bugbear, pylint errors.
-select = ["E4", "E7", "E9", "E501", "F", "B", "BLE", "ARG", "S", "PLE", "W6", "C901", "I", "UP"]
+# Bugs first: pyflakes, pycodestyle errors, bugbear, pylint errors. No print() in the app (T20): the log instead.
+select = ["E4", "E7", "E9", "E501", "F", "B", "BLE", "ARG", "S", "T20", "PLE", "W6", "C901", "I", "UP"]
 ignore = ["S101", "S603"]   # (why: above [tool.ruff.lint.per-file-ignores])
 
 [tool.ruff.lint.isort]
@@ -74,9 +74,11 @@ max-complexity = 20
 [tool.ruff.lint.per-file-ignores]
 "wick/gui/style.py" = ["E501"]                # icon paths and stylesheet text
 "wick/gui/file_model.py" = ["B008"]           # Qt's own QModelIndex() default argument idiom
-"tests/**" = ["ARG", "S"]                      # (also: test data, temporary paths, fake keys)
-"packaging/**" = ["S607"]                     # build steps run hdiutil, codesign, brew... from PATH on CI
-"scripts/**" = ["S607"]                           # fixtures asked for their effect; fakes keep the real signatures
+"tests/**" = ["ARG", "S", "T20"]               # fixtures asked for their effect; fakes keep the real signatures;
+                                              # test data, temporary paths and fake keys
+"packaging/**" = ["S607", "T20"]              # build steps run hdiutil, codesign, brew... from PATH on CI
+"scripts/**" = ["S607", "T20"]                # (and print what they do)
+"wick/cli.py" = ["T20"]                       # the command line prints its answers
 
 [tool.vulture]
 # Unused code (CI's lint job). Qt and pytest call these names themselves; the allow-list holds the rest.

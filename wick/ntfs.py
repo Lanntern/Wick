@@ -457,7 +457,9 @@ def listing_for(roots: list[Path], keep: Callable[[str], bool], tmp_dir: Path, c
 def main(argv: list[str]) -> int:
     """``--ntfs-dump C: out.tsv.gz root\\parts ...`` (run as administrator by listing_for)."""
     if len(argv) < 3 or argv[0] != "--ntfs-dump":
-        print("usage: python -m wick.ntfs --ntfs-dump C: OUT [ROOT ...]", file=sys.stderr)
+        from .log import log
+
+        log.error("The drive scan helper needs: --ntfs-dump C: OUT [ROOT ...]")
         return 2
 
     drive, out = argv[1], Path(argv[2])
@@ -465,8 +467,10 @@ def main(argv: list[str]) -> int:
     try:
         with open_volume(drive) as f:
             dump(f, roots, lambda n: classify(Path(n)) is not None or n.lower().endswith(".jxl"), out)
-    except Exception as e:  # noqa: BLE001
-        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+    except Exception:  # noqa: BLE001 - reported to Wick by the exit code; the details go to the log
+        from .log import log
+
+        log.exception("The drive scan helper couldn't read %s", drive)
         return 1
     return 0
 
