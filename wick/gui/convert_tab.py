@@ -504,6 +504,17 @@ class ConvertTab(FileJobPage):
 
         integration.refresh_context_menu()
 
+    def _remember_options(self, o) -> None:
+        """Keep the choices that live in Convert Settings (not on the page's own controls) as the defaults."""
+        for k in self._EXTRA:
+            self.qs.setValue(f"convert/{k}", getattr(o, k))
+        self.qs.setValue("convert/ico_sizes", ",".join(map(str, o.ico_sizes)))
+        self.qs.setValue("convert/pdf_dpi", o.pdf_dpi)
+        self.qs.setValue("convert/pdf_page", o.pdf_page)
+        self.qs.setValue("convert/font_latin", o.font_latin)
+        self.qs.setValue("convert/comic", o.comic_target)
+        self._archive_target = o.archive_target            # (not remembered: it's never a default)
+
     def apply_preset(self, name: str) -> bool:
         """Put a preset's choices on the page."""
         from . import convert_presets
@@ -512,14 +523,7 @@ class ConvertTab(FileJobPage):
         if preset is None:
             return False
         o, out = convert_presets.options(preset), preset.get("output") or {}
-        for k in self._EXTRA:
-            self.qs.setValue(f"convert/{k}", getattr(o, k))
-        self.qs.setValue("convert/ico_sizes", ",".join(map(str, o.ico_sizes)))
-        self.qs.setValue("convert/pdf_dpi", o.pdf_dpi)
-        self.qs.setValue("convert/pdf_page", o.pdf_page)
-        self.qs.setValue("convert/font_latin", o.font_latin)
-        self.qs.setValue("convert/comic", o.comic_target)
-        self._archive_target = o.archive_target
+        self._remember_options(o)
         widgets = [(self.image_target, o.image_target), (self.video_target, o.video_target),
                    (self.audio_target, o.audio_target), (self.document_target, o.document_target),
                    (self.pdf_target, o.pdf_target), (self.font_target, o.font_target),
@@ -557,14 +561,7 @@ class ConvertTab(FileJobPage):
         if dlg.exec() != dlg.DialogCode.Accepted:
             return
         o = dlg.result_options()
-        for k in self._EXTRA:
-            self.qs.setValue(f"convert/{k}", getattr(o, k))
-        self.qs.setValue("convert/ico_sizes", ",".join(map(str, o.ico_sizes)))
-        self.qs.setValue("convert/pdf_dpi", o.pdf_dpi)
-        self.qs.setValue("convert/pdf_page", o.pdf_page)
-        self.qs.setValue("convert/font_latin", o.font_latin)
-        self.qs.setValue("convert/comic", o.comic_target)
-        self._archive_target = o.archive_target            # (not remembered: it's never a default)
+        self._remember_options(o)
         for combo, value in ((self.image_target, o.image_target), (self.video_target, o.video_target),
                              (self.audio_target, o.audio_target), (self.document_target, o.document_target),
                              (self.pdf_target, o.pdf_target), (self.font_target, o.font_target)):

@@ -10,7 +10,7 @@ from typing import Any
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QAbstractItemView, QFrame, QMenu, QTreeWidget
+from PySide6.QtWidgets import QMenu, QTreeWidget
 
 from .. import journal, pending, report, trash_restore
 from .. import log as applog
@@ -24,6 +24,7 @@ from .filelist import (
     SortItem,
     child_items,
     file_menu,
+    file_tree,
     filling,
     keyboard_list,
     make_sortable,
@@ -125,17 +126,9 @@ class HistoryTab(Page):
         self.body.addLayout(hbox(self.tile_total, self.tile_runs, self.tile_files, spacing=Space.L))
 
         card = Card(padding=0, spacing=0, inset=True)
-        self.tree = QTreeWidget()
-        self.tree.setAccessibleName("Past runs")
-        self.tree.setHeaderLabels(["Run / file", "Folder", "Files", "Saved", "Details"])
-        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setFrameShape(QFrame.Shape.NoFrame)
-        self.tree.setUniformRowHeights(True)
+        self.tree = file_tree("Past runs", ["Run / file", "Folder", "Files", "Saved", "Details"], flat=False,
+                              fixed_rows=False)
         self.tree.setIndentation(Space.L + Space.XS)
-        h = self.tree.header()
-        h.setStretchLastSection(True)
-        h.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.tree.setColumnWidth(0, 240)
         self.tree.setColumnWidth(1, 220)
         self.tree.setColumnWidth(2, 64)

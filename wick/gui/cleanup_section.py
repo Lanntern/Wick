@@ -14,14 +14,11 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import QSettings, Qt, QThread, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QFrame,
     QHBoxLayout,
     QPushButton,
     QSpinBox,
-    QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -40,6 +37,7 @@ from .filelist import (
     child_items,
     click_to_check,
     file_menu,
+    file_tree,
     filling,
     keyboard_list,
     make_sortable,
@@ -48,7 +46,7 @@ from .filelist import (
     top_items,
 )
 from .settings_panel import BIN_NAME
-from .style import Size, Space, Type, tokens, ui_font
+from .style import Space, Type, tokens, ui_font
 from .thumbs import HoverPreviewer
 from .widgets import (
     Card,
@@ -315,19 +313,10 @@ class ToolSection(QWidget):
         summary_row.addWidget(self.summary, 1)
         summary_row.addWidget(self.hide_unsuggested, 0, Qt.AlignmentFlag.AlignVCenter)
         results.lay.addLayout(summary_row)
-        self.tree = QTreeWidget()
-        self.tree.setAccessibleName(f"{tool.tab} results")
-        self.tree.setHeaderLabels(["Name", "Location", "Current size", "Before compression", "Est. saving",
-                                   "Estimate", "Algorithm", "Status", "Notes"] if tool.key == "appcompress" else
-                                  ["Name", "Location", "Size", "Details"])
-        self.tree.setFrameShape(QFrame.Shape.NoFrame)
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setUniformRowHeights(True)
-        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setStyleSheet(f"QTreeView::item {{ height: {Size.ROW}px; }}")
-        h = self.tree.header()
-        h.setStretchLastSection(True)
-        h.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.tree = file_tree(f"{tool.tab} results",
+                              ["Name", "Location", "Current size", "Before compression", "Est. saving", "Estimate",
+                               "Algorithm", "Status", "Notes"] if tool.key == "appcompress" else
+                              ["Name", "Location", "Size", "Details"], flat=False)
         self.tree.setColumnWidth(C_NAME, 280)
         self.tree.setColumnWidth(C_WHERE, 240)
         self.tree.setColumnWidth(C_SIZE, 120 if tool.key == "appcompress" else 96)
@@ -911,16 +900,7 @@ class ToolSection(QWidget):
             for c in items:
                 c.extra.update(takeout_out=out, albums=self.takeout_albums.currentData(),
                                edited=self.takeout_edited.currentData())
-            root = Path(out)
-            self.worker = _Apply(items, action_id, self.tool.key, root, self)
-            self.worker.step.connect(self._applied_one)
-            self.worker.line.connect(lambda line: self.status.setText(line[-100:]) if line.strip() else None)
-            self.worker.done.connect(self._applied)
-            self.worker.failed.connect(self._stopped)
-            self.worker.finished.connect(self._finished)
-            self._set_busy(True, "Merging…")
-            self.bar.setRange(0, 0)
-            self.worker.start()
+            self._start_apply(items, action_id, Path(out), "Merging…", 0)    # (0: no count, a moving bar)
             return
         if action_id == actions.RENAME:
             q = (f"Rename {plural(n, 'file')} to match what {'they are' if n != 1 else 'it is'}?",
@@ -1005,15 +985,17 @@ class ToolSection(QWidget):
                  "Move to " + BIN_NAME)
         if q is not None and not ask(self, *q):
             return
-        root = self.folders[0] if self.folders else Path.home()
+        self._start_apply(items, action_id, self.folders[0] if self.folders else Path.home(), "Working…", n)
+
+    def _start_apply(self, items, action_id: str, root: Path, busy_text: str, steps: int) -> None:
         self.worker = _Apply(items, action_id, self.tool.key, root, self)
         self.worker.step.connect(self._applied_one)
         self.worker.line.connect(lambda line: self.status.setText(line[-100:]) if line.strip() else None)
         self.worker.done.connect(self._applied)
         self.worker.failed.connect(self._stopped)
         self.worker.finished.connect(self._finished)
-        self._set_busy(True, "Working…")
-        self.bar.setRange(0, n)
+        self._set_busy(True, busy_text)
+        self.bar.setRange(0, steps)
         self.worker.start()
 
     def _applied_one(self, outcome, done: int, _total: int) -> None:

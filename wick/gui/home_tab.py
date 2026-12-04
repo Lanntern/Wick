@@ -10,7 +10,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import QAbstractItemView, QFrame, QHBoxLayout, QTreeWidget, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from .. import overview
 from ..fileops import BIN_NAME
@@ -24,6 +24,7 @@ from .filelist import (
     click_to_check,
     created_time,
     file_menu,
+    file_tree,
     filling,
     format_date,
     keyboard_list,
@@ -34,7 +35,7 @@ from .filelist import (
     top_items,
 )
 from .space_card import SpaceCard
-from .style import Size, Space, Type, safe_filter
+from .style import Space, Type, safe_filter
 from .thumbs import HoverPreviewer
 from .widgets import (
     CARD_INSET,
@@ -165,17 +166,9 @@ class HomeTab(Page):
                          secondary=True, wrap=True)
         self.hint.setContentsMargins(Space.L, Space.S, Space.L, Space.S)
         card.lay.addWidget(self.hint)
-        self.tree = QTreeWidget()
-        self.tree.setAccessibleName("Top savings, ranked by expected saving and confidence")
-        self.tree.setHeaderLabels(["File", "Type", "Details", "Size", "Saves", "Confidence", "Created", "Modified", "Why"])
-        self.tree.setRootIsDecorated(False)
-        self.tree.setFrameShape(QFrame.Shape.NoFrame)
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setUniformRowHeights(True)
-        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setStyleSheet(f"QTreeView::item {{ height: {Size.ROW}px; }}")
+        self.tree = file_tree("Top savings, ranked by expected saving and confidence",
+                              ["File", "Type", "Details", "Size", "Saves", "Confidence", "Created", "Modified", "Why"])
         self.tree.setItemDelegateForColumn(C_CONF, StatusDelegate(self.tree))
-        self.tree.header().setStretchLastSection(True)
         for col, w in ((C_FILE, 240), (C_TYPE, 80), (C_INFO, 220), (C_SIZE, 90), (C_SAVE, 120), (C_CONF, 120)):
             self.tree.setColumnWidth(col, w)
         self.tree.itemChanged.connect(lambda *_: self._update_send())

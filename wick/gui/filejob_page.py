@@ -10,12 +10,8 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
-    QFileDialog,
-    QFrame,
     QStackedWidget,
-    QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -34,6 +30,7 @@ from .filelist import (
     click_to_check,
     created_time,
     file_menu,
+    file_tree,
     filling,
     format_date,
     keyboard_list,
@@ -45,7 +42,7 @@ from .filelist import (
 )
 from .jobstatus import JobStatus, PauseControl
 from .settings_panel import BIN_NAME
-from .style import Size, Space, Type, tokens
+from .style import Space, Type, tokens
 from .thumbs import HoverPreviewer
 from .widgets import PROGRESS_ROLE, STATUS_ROLE, Card, DropZone, FlowLayout, Page, StatusDelegate, button, hbox, set_compact, text
 from .workers import JobThread, ScanThread
@@ -129,17 +126,8 @@ class FileJobPage(Page):
         self.summary.setTextFormat(Qt.TextFormat.RichText)
         self.summary.setContentsMargins(Space.L, Space.M, Space.L, Space.S)
         card.lay.addWidget(self.summary)
-        self.tree = QTreeWidget()
-        self.tree.setAccessibleName(f"{title} files")
-        self.tree.setHeaderLabels(self.COLUMNS)
-        self.tree.setRootIsDecorated(False)
-        self.tree.setFrameShape(QFrame.Shape.NoFrame)
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setUniformRowHeights(True)
-        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setStyleSheet(f"QTreeView::item {{ height: {Size.ROW}px; }}")
+        self.tree = file_tree(f"{title} files", self.COLUMNS)
         self.tree.setItemDelegateForColumn(self.STATUS_COL, StatusDelegate(self.tree))
-        self.tree.header().setStretchLastSection(True)
         self.tree.setColumnWidth(0, 260)
         for i in range(1, len(self.COLUMNS) - 1):
             self.tree.setColumnWidth(i, 150)
@@ -213,27 +201,17 @@ class FileJobPage(Page):
                 self.paths.append(Path(p))
         self.scan()
 
-    def _last_dir(self) -> str:
-        from .folders import last_browse_dir
-
-        return last_browse_dir(self.win.qsettings if hasattr(self, "win") else None)
-
-    def _remember_dir(self, picked: str) -> None:
-        from .folders import remember_browse_dir
-
-        remember_browse_dir(self.win.qsettings if hasattr(self, "win") else None, picked)
-
     def browse_files(self) -> None:
-        files, _ = QFileDialog.getOpenFileNames(self, "Add files", self._last_dir())
-        if files:
-            self._remember_dir(files[0])
+        from .folders import pick_files
+
+        if files := pick_files(self):
             self.add_paths(files)
 
     def browse_folder(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Add a folder", self._last_dir())
-        if d:
-            self._remember_dir(d)
-            self.add_paths([d])
+        from .folders import pick_folder
+
+        if folder := pick_folder(self):
+            self.add_paths([folder])
 
     def clear(self) -> None:
         if self.busy():

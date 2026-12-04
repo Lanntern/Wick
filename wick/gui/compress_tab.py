@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
-    QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -417,31 +416,19 @@ class CompressTab(QWidget):
                 self.start_scan()
 
     def browse_folder(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Add a folder", self._last_dir())
-        if d:
-            self._remember_dir(d)
-            self.add_paths([d])
+        from .folders import pick_folder
 
-    def _last_dir(self) -> str:
-        from .folders import last_browse_dir
-
-        return last_browse_dir(self.win.qsettings if hasattr(self, "win") else None)
-
-    def _remember_dir(self, picked: str) -> None:
-        from .folders import remember_browse_dir
-
-        remember_browse_dir(self.win.qsettings if hasattr(self, "win") else None, picked)
+        if folder := pick_folder(self):
+            self.add_paths([folder])
 
     def browse_files(self) -> None:
+        from .folders import pick_files
+
         exts = (
             "*.jpg *.jpeg *.jfif *.png *.apng *.gif *.webp *.tif *.tiff *.bmp *.heic *.heif *.avif "
             "*.mp4 *.m4v *.mov *.mkv *.webm *.avi *.wmv *.flv *.mpg *.mpeg *.ts *.m2ts *.mts *.3gp"
         )
-        files, _ = QFileDialog.getOpenFileNames(
-            self, "Add files", self._last_dir(), f"Images and videos ({exts});;All files (*)"
-        )
-        if files:
-            self._remember_dir(files[0])
+        if files := pick_files(self, f"Images and videos ({exts});;All files (*)"):
             self.add_paths(files)
 
     def type_path(self) -> None:

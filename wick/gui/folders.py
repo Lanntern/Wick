@@ -29,6 +29,31 @@ def remember_browse_dir(qs, picked: str) -> None:
         qs.setValue("browse/last_dir", picked if os.path.isdir(picked) else os.path.dirname(picked))
 
 
+def _settings_of(page):
+    win = getattr(page, "win", None)
+    return win.qsettings if win is not None else None
+
+
+def pick_folder(page) -> str | None:
+    """Add Folder on a page: starts where the last Add Folder / Add Files was, and remembers the choice."""
+    from PySide6.QtWidgets import QFileDialog
+
+    picked = QFileDialog.getExistingDirectory(page, "Add a folder", last_browse_dir(_settings_of(page)))
+    if picked:
+        remember_browse_dir(_settings_of(page), picked)
+    return picked or None
+
+
+def pick_files(page, kinds: str = "") -> list[str]:
+    """Add Files on a page (``kinds``: a file dialog filter), starting and remembering as ``pick_folder``."""
+    from PySide6.QtWidgets import QFileDialog
+
+    files, _ = QFileDialog.getOpenFileNames(page, "Add files", last_browse_dir(_settings_of(page)), kinds)
+    if files:
+        remember_browse_dir(_settings_of(page), files[0])
+    return files
+
+
 def summary(paths, label=str):
     paths = list(paths)
     if not paths:

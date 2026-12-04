@@ -568,6 +568,29 @@ def keyboard_list(view, open_menu: Callable[..., Any]) -> None:
 # ---------------------------------------------------------------- context menu
 
 
+def file_tree(name: str, columns: list[str], *, flat: bool = True, fixed_rows: bool = True) -> QTreeWidget:
+    """A list as the pages show one: no frame, alternating rows of one height, several rows selectable, the last
+    column stretched, headings on the left. ``flat``: no expand arrows. ``fixed_rows``: every row Size.ROW high."""
+    from PySide6.QtWidgets import QAbstractItemView, QFrame
+
+    from .style import Size
+
+    tree = QTreeWidget()
+    tree.setAccessibleName(name)
+    tree.setHeaderLabels(columns)
+    if flat:
+        tree.setRootIsDecorated(False)
+    tree.setFrameShape(QFrame.Shape.NoFrame)
+    tree.setAlternatingRowColors(True)
+    tree.setUniformRowHeights(True)
+    tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+    if fixed_rows:
+        tree.setStyleSheet(f"QTreeView::item {{ height: {Size.ROW}px; }}")
+    tree.header().setStretchLastSection(True)
+    tree.header().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    return tree
+
+
 def open_file(path: Path) -> None:
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
