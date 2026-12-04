@@ -12,7 +12,7 @@ from ..journal import FileRecord
 from ..plan import Plan
 from ..scanner import FileEntry, scan
 from ..settings import Settings
-from ..video import available_encoders
+from ..video_encoders import available_encoders
 
 
 class ScanThread(QThread):

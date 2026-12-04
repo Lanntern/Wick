@@ -511,7 +511,8 @@ def schedule(s: Settings, paths: list[Path], has_images: bool, has_videos: bool)
     encodes them: a processor encoder already uses every core.
     """
     from . import drives
-    from .video import choose_encoder, codec_for, is_gpu, parallel_videos
+    from .video import codec_for, parallel_videos
+    from .video_encoders import choose_encoder, is_gpu
 
     images = default_workers(s)
     notes = []

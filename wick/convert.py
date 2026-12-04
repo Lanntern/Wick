@@ -780,7 +780,8 @@ def _verify(ctx: Ctx, frames: int) -> None:
 def video_args(src: Path, dst: Path, info: VideoInfo, target: str, s: Settings) -> list[str]:
     """``s.video_max_height`` and ``s.video_max_fps`` limit the size and frame rate (Convert's per-file
     settings); otherwise the picture is kept as it is."""
-    from .video import build_args, choose_encoder, encoder_works, metadata_args
+    from .video import build_args, metadata_args
+    from .video_encoders import choose_encoder, encoder_works
 
     _label, _ext, codec = VIDEO_TARGETS[target]
     if codec in ("av1", "hevc"):
@@ -822,16 +823,8 @@ def video_args(src: Path, dst: Path, info: VideoInfo, target: str, s: Settings) 
 def convert_video(src: Path, info: VideoInfo, target: str, s: Settings,
                   on_progress: Callable[[float], None] | None = None,
                   cancel: threading.Event | None = None) -> Path:
-    from .video import (
-        build_args,
-        check_quality_budget,
-        choose_encoder,
-        measure,
-        measures_quality,
-        smart_quality,
-        source_rate_limit,
-        verify_video,
-    )
+    from .video import build_args, check_quality_budget, measure, measures_quality, smart_quality, source_rate_limit, verify_video
+    from .video_encoders import choose_encoder
 
     out = temp_name(src.parent, VIDEO_TARGETS[target][1])
     try:
@@ -866,7 +859,7 @@ MAX_WEBP_FRAMES_BYTES = 1_500_000_000     # decoded frames held for Pillow's Web
 
 def _ffmpeg_has_webp() -> bool:
     """Whether this ffmpeg can write animated WebP (Homebrew's macOS build, for one, leaves libwebp out)."""
-    from .video import encoder_works
+    from .video_encoders import encoder_works
 
     return encoder_works("libwebp_anim")
 

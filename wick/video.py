@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import json
-import os
 import re
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +16,7 @@ from typing import Any
 
 from . import audio as audio_mod
 from . import steps, tools
+from . import video_encoders as encoders
 from .audio import SPEECH_KBPS
 from .detected import detected
 from .fileops import remove_quietly, temp_name
@@ -29,227 +27,19 @@ from .plan import Plan
 from .probe import NOT_MEASURED, AudioInfo, StreamInfo, VideoInfo, detect_cadence, is_camera_original, probe_video
 from .settings import VideoSettings, my_languages
 
-# GPU encoders, tried in this order: NVIDIA (NVENC), Intel (Quick Sync), AMD (AMF), Apple (VideoToolbox: Macs have
-# no AV1 encoder). Each is used only if a short test encode with its real settings works on this computer
-# (encoder_works); otherwise the next, then the CPU.
-GPU_ENCODERS = {"av1": ("av1_nvenc", "av1_qsv", "av1_amf"),
-                "hevc": ("hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_videotoolbox")}
-CPU_ENCODERS = {"av1": "libsvtav1", "hevc": "libx265"}
-
-# Constant-quality values per encoder for high / balanced / small. NVENC: CQ; Quick Sync: ICQ (1-51); AMF: a
-# constant QP (HEVC 0-51; AV1 0-255, so about four times the others' numbers); VideoToolbox: quality 1-100
-# (higher is better); CPU: CRF.
-_QUALITY = {
-    "av1_nvenc": {"high": 26, "balanced": 32, "small": 38},
-    "hevc_nvenc": {"high": 22, "balanced": 27, "small": 32},
-    "av1_qsv": {"high": 24, "balanced": 30, "small": 36},
-    "hevc_qsv": {"high": 22, "balanced": 26, "small": 30},
-    "av1_amf": {"high": 100, "balanced": 124, "small": 148},
-    "hevc_amf": {"high": 22, "balanced": 26, "small": 30},
-    # VideoToolbox's constant quality (Apple silicon): 1-100, higher is better.
-    "hevc_videotoolbox": {"high": 72, "balanced": 64, "small": 56},
-    "libsvtav1": {"high": 26, "balanced": 32, "small": 38},
-    "libx265": {"high": 20, "balanced": 24, "small": 28},
-}
-
-
-def is_gpu(encoder: str) -> bool:
-    return encoder.endswith(("_nvenc", "_qsv", "_amf", "_videotoolbox"))
-
-
-def quality_label(encoder: str) -> str:
-    """How each encoder names its quality number ("CRF 24", "CQ 27"...)."""
-    return {"_nvenc": "CQ", "_qsv": "ICQ", "_amf": "QP", "_videotoolbox": "quality"}.get(
-        encoder[encoder.rfind("_"):], "CRF")
-
-
-NVENC_BASIC = ("-preset", "p6", "-tune", "hq")
-# Best first; the first one this GPU and ffmpeg accept is used (ultra high quality: RTX 40 and later, ffmpeg 7.1+
-# for HEVC and newer for AV1; a deeper preset and look-ahead everywhere else they work).
-NVENC_TUNINGS = (("-preset", "p7", "-tune", "uhq", "-rc-lookahead", "32"),
-                 ("-preset", "p7", "-tune", "hq", "-rc-lookahead", "32"))
-SPLIT_FROM_PIXELS = 3840 * 2160 * 0.9   # 4K and up: both encoders of a two-encoder GPU work on each frame
-
-
-@detected
-def nvenc_tuning(encoder: str) -> tuple[str, ...]:
-    """The best NVENC settings this computer takes (each tried once with a tiny encode)."""
-    ffmpeg = tools.find_tool("ffmpeg")
-    for tuning in NVENC_TUNINGS:
-        if ffmpeg and _test_encode(ffmpeg, encoder, tuning):
-            return tuning
-    return NVENC_BASIC
-
-
-@detected
-def nvenc_split(encoder: str) -> bool:
-    """Whether split-frame encoding works here (GPUs with two or more encoders, recent drivers): tried once
-    with a 4K frame, the size it's used for."""
-    ffmpeg = tools.find_tool("ffmpeg")
-    if not ffmpeg:
-        return False
-    return _test_encode(ffmpeg, encoder, (*nvenc_tuning(encoder), "-split_encode_mode", "forced"), size="3840x2160")
-
-
-def _nvenc_args(encoder: str, pixels: int = 0) -> list[str]:
-    split = ["-split_encode_mode", "forced"] if pixels >= SPLIT_FROM_PIXELS and nvenc_split(encoder) else []
-    return [*nvenc_tuning(encoder), *split]
-
-
-# Extra settings tried one by one on top of the tuning; each is kept if this GPU and driver accept it.
-# NVENC: a full-resolution first pass, temporal AQ (more bits where motion hides less), B-frames as references.
-NVENC_EXTRAS: tuple[tuple[str, ...], ...] = (("-multipass", "fullres"), ("-temporal-aq", "1"),
-                                             ("-b_ref_mode", "middle"))
-# Quick Sync: look-ahead with the extended rate control (LA-ICQ: bits go where they're seen).
-QSV_EXTRAS: tuple[tuple[str, ...], ...] = (("-extbrc", "1", "-look_ahead_depth", "40"),)
-
-
-@detected
-def gpu_extras(encoder: str) -> tuple[str, ...]:
-    """The extra settings (NVENC_EXTRAS, QSV_EXTRAS) this GPU takes, each tried once with a tiny encode."""
-    ffmpeg = tools.find_tool("ffmpeg")
-    if not ffmpeg:
-        return ()
-    kept: list[str] = []
-    if encoder.endswith("_nvenc"):
-        base = nvenc_tuning(encoder)
-        for extra in NVENC_EXTRAS:
-            if _test_encode(ffmpeg, encoder, (*base, *kept, *extra)):
-                kept += extra
-    elif encoder.endswith("_qsv"):
-        for extra in QSV_EXTRAS:
-            if _test_encode(ffmpeg, encoder, (*kept, *extra)):
-                kept += extra
-    return tuple(kept)
-
-
-# AMF: quality-defined VBR with pre-analysis and variance-based AQ spends bits where they're seen, unlike a
-# constant QP for every frame. Its quality level (1-51, higher is better) has no fixed relation to a QP, so each
-# QP Wick would use is matched once to the level that gives the same size on a short test clip.
-AMF_EXTRAS: tuple[tuple[str, ...], ...] = (("-preanalysis", "1", "-vbaq", "1"), ("-preanalysis", "1"), ())
-_TEST_CLIP = "testsrc2=s=640x360:r=30:d=1,noise=alls=12:allf=t"
-
-
-def _clip_size(ffmpeg: str, encoder: str, args: list[str]) -> int | None:
-    """Bytes ``encoder`` makes of a short test clip with ``args`` (None if it refused)."""
-    try:
-        proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-i", _TEST_CLIP,
-                          "-c:v", encoder, *args, "-pix_fmt", "nv12", "-f", "nut", "-"],
-                         timeout=120, check=False, text=False)
-    except Exception:  # noqa: BLE001
-        from wick.log import ignored
-        ignored("video._clip_size")
-        return None
-    return len(proc.stdout) if proc.returncode == 0 and proc.stdout else None
-
-
-def _qvbr(level: int, extras: tuple[str, ...]) -> list[str]:
-    return ["-quality", "quality", "-rc", "qvbr", "-qvbr_quality_level", str(level), *extras]
-
-
-@detected
-def amf_extras(encoder: str) -> tuple[str, ...] | None:
-    """The pre-analysis settings this AMD GPU takes with QVBR, or None if it doesn't do QVBR."""
-    ffmpeg = tools.find_tool("ffmpeg")
-    for extras in AMF_EXTRAS:
-        if ffmpeg and _clip_size(ffmpeg, encoder, _qvbr(30, extras)):
-            return extras
-    return None
-
-
-@detected
-def amf_qvbr_level(encoder: str, qp: int) -> int | None:
-    """The QVBR level that makes about the same size as constant QP ``qp`` on the test clip (None: use the QP)."""
-    ffmpeg = tools.find_tool("ffmpeg")
-    extras = amf_extras(encoder)
-    if not ffmpeg or extras is None:
-        return None
-    target = _clip_size(ffmpeg, encoder, ["-quality", "quality", "-rc", "cqp", "-qp_i", str(qp), "-qp_p", str(qp)])
-    low, high = _clip_size(ffmpeg, encoder, _qvbr(1, extras)), _clip_size(ffmpeg, encoder, _qvbr(51, extras))
-    if not target or not low or not high or high <= low:
-        return None                       # (not the expected direction: don't guess)
-    lo, hi = 1, 51
-    while hi - lo > 1:
-        mid = (lo + hi) // 2
-        size = _clip_size(ffmpeg, encoder, _qvbr(mid, extras))
-        if size is None:
-            return None
-        if size < target:
-            lo = mid
-        else:
-            hi = mid
-    return lo
-
-
-@detected
-def svt_tuning() -> str:
-    """SVT-AV1's visual-quality tuning (instead of its default, which aims at the PSNR number) and variance boost
-    (protects dark and flat areas), where the bundled build has them; tried once."""
-    ffmpeg = tools.find_tool("ffmpeg")
-    for params in ("tune=0:enable-variance-boost=1", "tune=0"):
-        if ffmpeg and _test_encode(ffmpeg, "libsvtav1", ("-svtav1-params", params)):
-            return params
-    return ""
-
-
-def _gpu_quality_args(encoder: str, q: int, tuned: bool = True, pixels: int = 0) -> list[str]:
-    """Constant-quality settings for a GPU encoder (``tuned=False``: the basic ones its availability test uses)."""
-    if encoder.endswith("_nvenc"):
-        tuning = [*_nvenc_args(encoder, pixels), *gpu_extras(encoder)] if tuned else list(NVENC_BASIC)
-        return [*tuning, "-rc", "vbr", "-cq", str(q), "-b:v", "0", "-spatial-aq", "1"]
-    if encoder.endswith("_qsv"):
-        return ["-preset", "slower", "-global_quality", str(q), *(gpu_extras(encoder) if tuned else ())]
-    if encoder.endswith("_videotoolbox"):
-        # Constant quality, hardware only (a software fallback would be slower than x265), B-frames on.
-        return ["-q:v", str(q), "-allow_sw", "0", "-realtime", "0", "-prio_speed", "0"]
-    level = amf_qvbr_level(encoder, q) if tuned else None
-    if level is not None:
-        return _qvbr(level, amf_extras(encoder) or ())
-    return ["-quality", "quality", "-rc", "cqp", "-qp_i", str(q), "-qp_p", str(q)]       # AMF
-
-
-def _gpu_rate_args(encoder: str, kbps: int, pixels: int = 0) -> list[str]:
-    """Average-bitrate settings for a GPU encoder (a size limit)."""
-    rate = ["-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.5)}k", "-bufsize", f"{kbps * 2}k"]
-    if encoder.endswith("_nvenc"):
-        return [*_nvenc_args(encoder, pixels), "-rc", "vbr", "-multipass", "fullres", *rate, "-spatial-aq", "1"]
-    if encoder.endswith("_qsv"):
-        return ["-preset", "slower", *rate]
-    if encoder.endswith("_videotoolbox"):
-        return ["-b:v", f"{kbps}k", "-allow_sw", "0", "-realtime", "0", "-prio_speed", "0"]
-    return ["-quality", "quality", "-rc", "vbr_peak", *rate]
-
 # Audio codecs that can be copied into MP4 as-is; anything else becomes AAC.
 _MP4_AUDIO_OK = {"aac", "mp3", "ac3", "eac3", "alac", "opus", "flac"}
 _TEXT_SUBS = {"mov_text", "subrip", "srt", "ass", "ssa", "webvtt", "text"}
 
 
-_ENCODER_CACHE_DAYS = 7
 HW_DECODE = True    # decode sources on the GPU where possible (falls back to the CPU per file)
-SVT_PROBE_PRESET = 10   # quick encodes for choosing the quality scene by scene (the final encode uses svt_preset)
 
-
-def svt_preset(s: VideoSettings) -> int:
-    """SVT-AV1's preset for a final encode: 6, or 5 when the person chose slower encodes for smaller files."""
-    return 5 if s.video_effort == "slow" else 6
 
 # Film grain: the noise level (standard deviation, 8-bit scale) in flat areas -> SVT-AV1 film-grain level. Below
 # the first step the video counts as clean (digital cameras, animation, screen recordings).
 GRAIN_STEPS = ((1.6, 0), (2.5, 6), (3.5, 10), (5.0, 14), (float("inf"), 18))
 BANDING_GRAIN = 4       # "banding": a light grain on clean videos, nothing removed first (not one of GRAIN_STEPS)
 GRAIN_SAMPLES = 6
-CRF_MAX = {"av1_nvenc": 63, "libsvtav1": 63, "hevc_nvenc": 51, "libx265": 51, "av1_qsv": 51, "hevc_qsv": 51,
-           "av1_amf": 255, "hevc_amf": 51, "hevc_videotoolbox": 100}
-
-
-def encoder_quality(s: VideoSettings, encoder: str) -> int:
-    """The constant-quality value for ``encoder`` (Custom: the user's own, within the encoder's range)."""
-    if s.video_quality == "custom":
-        if encoder.endswith("_videotoolbox"):     # (its scale runs the other way: CRF 24 is about quality 64)
-            return max(1, min(100, round(112 - 2 * s.video_crf)))
-        value = s.video_crf * 4 if encoder == "av1_amf" else s.video_crf    # (AMF's AV1 scale is 0-255)
-        return max(1, min(CRF_MAX.get(encoder, 51), value))
-    return _QUALITY[encoder]["balanced" if s.video_quality == "identical" else s.video_quality]
 
 
 def measures_quality(s: VideoSettings) -> bool:
@@ -282,99 +72,6 @@ def check_quality_budget(score, info: VideoInfo, s: VideoSettings, encoder: str)
         raise NotWorthIt("Result misses the requested video quality within the bitrate budget; original kept")
 
 
-def _encoder_cache(ffmpeg: str) -> tuple[Path, str, dict[str, Any]]:
-    """Saved test results for this exact ffmpeg build (so each launch doesn't re-test the GPU)."""
-
-    from .journal import data_dir
-
-    path = data_dir() / "encoders.json"
-    try:
-        st = os.stat(ffmpeg)
-        stamp = f"{ffmpeg}|{st.st_size}|{int(st.st_mtime)}"
-    except OSError:
-        stamp = ffmpeg
-    try:
-        data = json.loads(path.read_text("utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    return path, stamp, data
-
-
-@detected
-def encoder_works(encoder: str) -> bool:
-    """Try a tiny test encode; NVENC is only usable with a supported NVIDIA GPU + driver.
-    Results are remembered for a week per ffmpeg build (a GPU that stops working still falls back to the
-    CPU encoder on Auto)."""
-
-    ffmpeg = tools.find_tool("ffmpeg")
-    if not ffmpeg:
-        return False
-    path, stamp, data = _encoder_cache(ffmpeg)
-    hit = data.get(stamp, {}).get(encoder)
-    if hit is not None and time.time() - hit[1] < _ENCODER_CACHE_DAYS * 86400:
-        return bool(hit[0])
-    ok = _test_encode(ffmpeg, encoder)
-    data.setdefault(stamp, {})[encoder] = [ok, time.time()]
-    try:
-        path.write_text(json.dumps({stamp: data[stamp]}), "utf-8")   # keep only the current build's results
-    except OSError:
-        pass
-    return ok
-
-
-def _test_encode(ffmpeg: str, encoder: str, options: tuple[str, ...] | None = None, size: str = "320x240") -> bool:
-    """A short test encode with the settings jobs use (so a driver that rejects one of them counts as
-    unavailable, rather than failing every video later). ``options``: try these encoder settings instead (an
-    optional extra, e.g. a newer tuning: the basic ones decide whether the encoder is usable at all)."""
-    extra: list[str] = []
-    if is_gpu(encoder):
-        if options is not None and encoder.endswith("_nvenc"):
-            extra = [*options, "-rc", "vbr", "-cq", "30", "-b:v", "0"]
-        elif encoder in _QUALITY:
-            extra = [*_gpu_quality_args(encoder, _QUALITY[encoder]["balanced"], tuned=False), *(options or ())]
-        extra += ["-pix_fmt", "yuv420p" if encoder.endswith("_nvenc") else "nv12"]
-    elif options is not None:
-        extra = [*options, "-crf", "40", "-preset", "12"]
-    try:
-        proc = tools.run(
-            [ffmpeg, "-hide_banner", "-nostdin", "-v", "warning" if options is not None else "error", "-f", "lavfi",
-             "-i", f"color=black:s={size}:r=30:d=0.2", "-c:v", encoder, *extra, "-f", "null", "-"],
-            timeout=120, check=False,
-        )
-        # (SVT-AV1 only warns about settings it doesn't know, and carries on without them.)
-        rejected = re.search(r"Error parsing option|Unrecognized option|Unknown option|not supported",
-                             proc.stderr or "", re.I)
-        return proc.returncode == 0 and not (options is not None and rejected)
-    except Exception:  # noqa: BLE001 - logged; an encoder that can't be tried isn't offered
-        from wick.log import ignored
-        ignored("video._test_encode")
-        return False
-
-
-def available_encoders() -> dict[str, bool]:
-    gpus = [e for family in GPU_ENCODERS.values() for e in family]
-    return {e: encoder_works(e) for e in (*gpus, *CPU_ENCODERS.values())}
-
-
-def choose_encoder(codec: str, preference: str) -> str:
-    cpu = CPU_ENCODERS[codec]
-    if preference == "cpu":
-        return cpu
-    for gpu in GPU_ENCODERS[codec]:
-        if encoder_works(gpu):
-            return gpu
-    if preference == "gpu":
-        newer = codec == "av1"
-        if sys.platform == "darwin":
-            raise RuntimeError(f"Macs can't encode {codec.upper()} in hardware. Pick HEVC, or Auto or CPU.")
-        raise RuntimeError(
-            f"No GPU can encode {codec.upper()} here (NVIDIA{' RTX 40 series or newer' if newer else ''}, "
-            f"Intel{' Arc or Core Ultra' if newer else ''} or AMD{' RX 7000 or newer' if newer else ''}, "
-            "with a recent driver). Pick Auto or CPU."
-        )
-    return cpu
-
-
 LOCATION_KEYS = ("location", "location-eng", "com.apple.quicktime.location.ISO6709")
 DEVICE_KEYS = ("make", "model", "com.apple.quicktime.make", "com.apple.quicktime.model",
                "com.apple.quicktime.software", "com.android.manufacturer", "com.android.model", "encoder",
@@ -403,7 +100,7 @@ def parallel_videos(s: VideoSettings) -> int:
     if s.video_jobs:
         return s.video_jobs
     try:
-        return 2 if choose_encoder(codec_for(None, s), s.video_encoder).endswith("_nvenc") else 1
+        return 2 if encoders.choose_encoder(codec_for(None, s), s.video_encoder).endswith("_nvenc") else 1
     except Exception:  # noqa: BLE001
         from wick.log import ignored
         ignored("video.parallel_videos")
@@ -420,7 +117,7 @@ def codec_for(info: VideoInfo | None, s: VideoSettings) -> str:
         return "hevc"
     # A Mac has no AV1 encoder in hardware: HEVC on Apple's media engine is many times faster than AV1 on the
     # processor, at a modestly larger size. (The processor's AV1 when "Processor" is chosen.)
-    if sys.platform == "darwin" and s.video_encoder != "cpu" and encoder_works("hevc_videotoolbox"):
+    if sys.platform == "darwin" and s.video_encoder != "cpu" and encoders.encoder_works("hevc_videotoolbox"):
         return "hevc"
     return "av1"
 
@@ -763,7 +460,7 @@ def build_args(src: Path, dst: Path, info: VideoInfo, s: VideoSettings, encoder:
     tools)."""
     mp4 = is_mp4(dst.suffix)
     if q is None and not remux:
-        q = encoder_quality(s, encoder)
+        q = encoders.encoder_quality(s, encoder)
     args, picture_input = _input_args(src, segment, progress, hw_decode, video_from,
                                       fonts.covers if fonts is not None and not segment else {})
     keep_audio, mapped = _mapped_streams(info, s, mp4, segment, fonts)
@@ -874,7 +571,7 @@ def _rate_args(info: VideoInfo, s: VideoSettings, encoder: str, q: int | None, f
     pixels = out_w * out_h
     cap = source_rate_limit(info, s, encoder) if fit is None else 0
     denoise = int(grain != BANDING_GRAIN)       # (the banding grain goes on top: nothing is removed first)
-    svt = ":".join(p for p in (svt_tuning() if encoder == "libsvtav1" else "",
+    svt = ":".join(p for p in (encoders.svt_tuning() if encoder == "libsvtav1" else "",
                                "scm=1" if info.screen and encoder == "libsvtav1" else "",
                                hdr10 if encoder == "libsvtav1" else "",
                                f"film-grain={grain}:film-grain-denoise={denoise}" if grain and encoder == "libsvtav1"
@@ -888,22 +585,22 @@ def _rate_args(info: VideoInfo, s: VideoSettings, encoder: str, q: int | None, f
     if fit is not None:                  # a size limit: an average bitrate instead of a constant quality
         kbps = fit[0]
         rate = ["-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.5)}k", "-bufsize", f"{kbps * 2}k"]
-        if is_gpu(encoder):
-            args += _gpu_rate_args(encoder, kbps, pixels)
+        if encoders.is_gpu(encoder):
+            args += encoders.gpu_rate_args(encoder, kbps, pixels)
             pix = gpu_pix
         elif encoder == "libsvtav1":
-            args += ["-preset", str(svt_preset(s)), "-b:v", f"{kbps}k"]
+            args += ["-preset", str(encoders.svt_preset(s)), "-b:v", f"{kbps}k"]
             if svt:
                 args += ["-svtav1-params", svt]
             pix = "yuv420p10le"
         else:
             args += ["-preset", s.video_effort, *rate, "-x265-params", x265]
             pix = "yuv420p10le" if ten_bit else "yuv420p"
-    elif is_gpu(encoder):
-        args += _gpu_quality_args(encoder, q if q is not None else encoder_quality(s, encoder), pixels=pixels)
+    elif encoders.is_gpu(encoder):
+        args += encoders.gpu_quality_args(encoder, q if q is not None else encoders.encoder_quality(s, encoder), pixels=pixels)
         pix = gpu_pix
     elif encoder == "libsvtav1":
-        args += ["-crf", str(q), "-preset", str(SVT_PROBE_PRESET if probe else svt_preset(s))]
+        args += ["-crf", str(q), "-preset", str(encoders.SVT_PROBE_PRESET if probe else encoders.svt_preset(s))]
         if svt:
             args += ["-svtav1-params", svt]
         pix = "yuv420p10le"
@@ -953,7 +650,7 @@ def settings_tag(s: VideoSettings, video: str, grain: int = 0, fonts=None) -> st
 
     parts = [__version__, video]
     if video.startswith("libsvtav1"):
-        parts.append(f"preset {svt_preset(s)}")
+        parts.append(f"preset {encoders.svt_preset(s)}")
     elif video.startswith("libx265"):
         parts.append(f"preset {s.video_effort}")
     if grain:
@@ -1183,7 +880,7 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
     def attempt(q: int):
         scores = []
         for number, (start, length) in enumerate(segments, 1):
-            steps.report(f"Testing {quality_label(encoder)} {q}: sample {number} of {len(segments)}")
+            steps.report(f"Testing {encoders.quality_label(encoder)} {q}: sample {number} of {len(segments)}")
             if cancel is not None and cancel.is_set():
                 raise tools.Cancelled()
             sample = temp_name(src.parent, ".mkv", "-sample")
@@ -1205,10 +902,10 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
             grain = 0
             chosen = quality.search(ladder, attempt)
             if chosen is not None:
-                return chosen[0], f"{quality_label(encoder)} {chosen[0]} (grain kept)"
+                return chosen[0], f"{encoders.quality_label(encoder)} {chosen[0]} (grain kept)"
     finally:
         remove_quietly(*samples)
-    name = quality_label(encoder)
+    name = encoders.quality_label(encoder)
     if chosen is None:
         if source_rate_limit(info, s, encoder):
             raise NotWorthIt("Requested video quality cannot be reached within the source bitrate budget; original kept")
@@ -1292,7 +989,7 @@ def preview_video(src: Path, info: VideoInfo, s: VideoSettings, cancel: threadin
     from . import quality
 
     codec = codec_for(info, s)
-    encoder = choose_encoder(codec, s.video_encoder)
+    encoder = encoders.choose_encoder(codec, s.video_encoder)
     if s.video_crop_bars:
         bars = detect_bars(src, info, cancel)
         if bars:
@@ -1301,7 +998,7 @@ def preview_video(src: Path, info: VideoInfo, s: VideoSettings, cancel: threadin
     if measures_quality(s):
         q, note = smart_quality(src, info, s, encoder, cancel)
     elif s.video_quality != "custom":           # (Custom's value is in the description already)
-        note = f"{quality_label(encoder)} {encoder_quality(s, encoder)}"
+        note = f"{encoders.quality_label(encoder)} {encoders.encoder_quality(s, encoder)}"
     length = min(PREVIEW_SECONDS, info.duration)
     if start is None:
         start = info.duration / 2 - length / 2
@@ -1313,9 +1010,9 @@ def preview_video(src: Path, info: VideoInfo, s: VideoSettings, cancel: threadin
             tools.run(build_args(src, sample, info, s, encoder, q, segment=(start, length), progress=False),
                       timeout=1800)
         except tools.ToolError:
-            if s.video_encoder != "auto" or encoder == CPU_ENCODERS[codec]:
+            if s.video_encoder != "auto" or encoder == encoders.CPU_ENCODERS[codec]:
                 raise
-            encoder, q, note = CPU_ENCODERS[codec], None, ""
+            encoder, q, note = encoders.CPU_ENCODERS[codec], None, ""
             tools.run(build_args(src, sample, info, s, encoder, segment=(start, length), progress=False),
                       timeout=1800)
         if cancel is not None and cancel.is_set():
@@ -1421,7 +1118,7 @@ def _convert(src: Path, info: VideoInfo, plan: Plan, s: VideoSettings, fonts, on
     codec = codec_for(info, s)
     if codec == "av1" and out.suffix.lower() == ".mov":
         codec = "hevc"                     # (QuickTime files can't hold AV1: a Live Photo's clip stays a .mov)
-    encoder = choose_encoder(codec, s.video_encoder)
+    encoder = encoders.choose_encoder(codec, s.video_encoder)
     if s.video_crop_bars:
         steps.report("Looking for black bars")
         bars = detect_bars(src, info, cancel)
@@ -1552,7 +1249,7 @@ class _VideoEncode:
             except tools.ToolError:
                 # Some sources exceed GPU limits (e.g. > 8K, unusual formats). On Auto,
                 # retry on the CPU; on an explicit GPU choice, report the failure.
-                if self.s.video_encoder != "auto" or self.encoder == CPU_ENCODERS[self.codec]:
+                if self.s.video_encoder != "auto" or self.encoder == encoders.CPU_ENCODERS[self.codec]:
                     raise
                 self._encode_on_the_processor()
             return self.finish(self.encoder)
@@ -1578,7 +1275,7 @@ class _VideoEncode:
 
     def _encode_on_the_processor(self) -> None:
         remove_quietly(self.out)
-        self.encoder, self.notes = CPU_ENCODERS[self.codec], []   # the measured choice was for the GPU encoder
+        self.encoder, self.notes = encoders.CPU_ENCODERS[self.codec], []   # the measured choice was for the GPU encoder
         self.q, self.grain = None, 0
         if measures_quality(self.s):
             self.q, choice = smart_quality(self.src, self.info, self.s, self.encoder, self.cancel)
@@ -1624,10 +1321,10 @@ def _encode_to_fit(src: Path, out: Path, info: VideoInfo, plan: Plan, s: VideoSe
                 tools.run_ffmpeg_progress(build_args(src, out, info, s, encoder, fit=fit, fonts=fonts), info.duration,
                                           on_progress, cancel)
             except tools.ToolError:
-                if s.video_encoder != "auto" or encoder == CPU_ENCODERS[codec]:
+                if s.video_encoder != "auto" or encoder == encoders.CPU_ENCODERS[codec]:
                     raise
                 remove_quietly(out)
-                encoder = CPU_ENCODERS[codec]
+                encoder = encoders.CPU_ENCODERS[codec]
                 tools.run_ffmpeg_progress(build_args(src, out, info, s, encoder, fit=fit, fonts=fonts), info.duration,
                                           on_progress, cancel)
             got = out.stat().st_size

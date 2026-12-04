@@ -27,7 +27,7 @@ from .. import presets
 from ..compat import jxl_note
 from ..fileops import BIN_NAME  # noqa: F401  (others import it from here too)
 from ..settings import Settings
-from ..video import GPU_ENCODERS
+from ..video_encoders import GPU_ENCODERS
 from .dialogs import ask, inform
 from .language_dialog import LanguageDialog
 from .style import Size, Space, Type, text_scale

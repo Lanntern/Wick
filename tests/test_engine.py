@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from wick import journal
+from wick import journal, video_encoders
 from wick.engine import DONE, SKIPPED, run_job, undo_run
 from wick.plan import plan_entry
 from wick.scanner import scan
@@ -131,10 +131,9 @@ def test_video_roundtrip(media_dir, codec):
 @needs_ffmpeg
 def test_mac_media_engine_encodes_hevc(media_dir):
     """A real encode on Apple's media engine (VideoToolbox), where there is one: the macOS CI job."""
-    from wick import video
     from wick.probe import probe_video
 
-    if not video.encoder_works("hevc_videotoolbox"):
+    if not video_encoders.encoder_works("hevc_videotoolbox"):
         pytest.skip("no VideoToolbox HEVC encoder here")
     ffmpeg("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=3", "-c:v", "libx264", "-crf", "10", "clip.mp4",
            cwd=media_dir)

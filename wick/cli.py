@@ -34,7 +34,7 @@ from .settings import (
     VIDEO_QUALITIES,
     Settings,
 )
-from .video import available_encoders
+from .video_encoders import available_encoders
 
 
 def _add_settings_args(p: argparse.ArgumentParser) -> None:

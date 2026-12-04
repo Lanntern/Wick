@@ -4,7 +4,7 @@ once on slow drives and while a game is in front."""
 import threading
 import time
 
-from wick import drives, engine
+from wick import drives, engine, video_encoders
 from wick.settings import Settings
 
 
@@ -35,10 +35,10 @@ def test_slow_drives_and_graphics_cards_change_the_schedule(tmp_path, monkeypatc
     monkeypatch.setattr(Settings, "image_workers", lambda self: self.workers or 8)
     monkeypatch.setattr(video, "parallel_videos", lambda s: 1)
     monkeypatch.setattr(drives, "slow", lambda paths: "")
-    monkeypatch.setattr(video, "choose_encoder", lambda codec, pref: "libsvtav1")
+    monkeypatch.setattr(video_encoders, "choose_encoder", lambda codec, pref: "libsvtav1")
     plan = engine.schedule(Settings(), [tmp_path], True, True)
     assert (plan.image_workers, plan.overlap) == (8, False)
-    monkeypatch.setattr(video, "choose_encoder", lambda codec, pref: "av1_nvenc")
+    monkeypatch.setattr(video_encoders, "choose_encoder", lambda codec, pref: "av1_nvenc")
     plan = engine.schedule(Settings(), [tmp_path], True, True)
     assert (plan.image_workers, plan.overlap) == (7, True)
     assert not engine.schedule(Settings(), [tmp_path], True, False).overlap

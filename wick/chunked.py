@@ -33,7 +33,8 @@ from .formats import plural
 from .probe import VideoInfo, probe_video
 from .scanner import PARTS_PREFIX
 from .settings import VideoSettings
-from .video import drops_repeats, has_filter, is_gpu
+from .video import drops_repeats, has_filter
+from .video_encoders import is_gpu
 
 PARTS_VERSION = 2
 PARTS_KEEP_DAYS = 14
@@ -254,7 +255,8 @@ class _SceneEncode:
     def choose(self, i: int) -> tuple[int, int]:
         """(quality setting, grain level) for part ``i``. A part whose target can't be reached with grain
         re-created (some textures don't survive the denoising) is encoded with its grain kept instead."""
-        from .video import SMART_STEPS, encoder_quality
+        from .video import SMART_STEPS
+        from .video_encoders import encoder_quality
 
         if not self.smart:
             return encoder_quality(self.s, self.encoder), self.grain
@@ -391,7 +393,7 @@ class _SceneEncode:
         if kept:
             notes.append(f"grain kept in {plural(kept, 'part')} (needed for the quality target)")
         if self.smart and self.state["q"]:
-            from .video import quality_label
+            from .video_encoders import quality_label
 
             qs = [int(v) for v in self.state["q"].values()]
             notes.append(f"{quality_label(self.encoder)} {min(qs)}–{max(qs)} by scene" if min(qs) != max(qs)
