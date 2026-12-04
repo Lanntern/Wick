@@ -536,16 +536,18 @@ def test_app_compression_again_after_an_update(tmp_path):
 def test_windows_cleanup_script_uses_windows_tools():
     from wick.cleanup import winclean
 
-    ps = winclean.script(["windows_old", "update_cleanup", "delivery_optimization", "memory_dumps"])
-    assert "Previous Installations" in ps and "System error memory dump files" in ps
-    assert f"cleanmgr.exe -ArgumentList '/sagerun:{winclean.SAGESET}'" in ps
+    ps = winclean.script()
+    assert "if ($keys -contains 'windows_old') { $handlers += @('Previous Installations') }" in ps
+    assert "System error memory dump files" in ps and "Device Driver Packages" in ps
+    assert f"cleanmgr.exe -ArgumentList '/sagerun:{winclean.SAGESET}'" in ps and "if ($handlers.Count)" in ps
     assert ps.count("Remove-ItemProperty") == ps.count("Set-ItemProperty")      # Disk Cleanup left as it was
-    assert "/StartComponentCleanup" in ps and "/ResetBase" not in ps             # updates stay uninstallable
-    assert "Delete-DeliveryOptimizationCache" in ps
-    assert not __import__("re").search(r"Remove-Item(?!Property)|\brd\b|del ", ps)  # nothing deleted by hand
-    assert "cleanmgr" not in winclean.script(["update_cleanup"])
-    more = winclean.script(["old_drivers", "compact_os"])
-    assert "Device Driver Packages" in more and "/compactos:always" in more
+    assert "if ($keys -contains 'update_cleanup')" in ps and "/StartComponentCleanup" in ps
+    assert "/ResetBase" not in ps                                               # updates stay uninstallable
+    assert "if ($keys -contains 'delivery_optimization') { Delete-DeliveryOptimizationCache" in ps
+    assert "if ($keys -contains 'compact_os')" in ps and "/compactos:always" in ps
+    # Nothing deleted by hand, apart from leftover installer packages (each checked again)
+    removed = __import__("re").findall(r"Remove-Item(?!Property)|\brd\b|del ", ps)
+    assert removed == ["Remove-Item"] and "-LiteralPath $f" in ps.split("Remove-Item ")[1][:20]
 
 
 def test_old_driver_versions_are_measured(tmp_path, monkeypatch):

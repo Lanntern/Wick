@@ -102,3 +102,22 @@ def test_no_error_is_swallowed_without_a_trace():
             if names & {"Exception", "BaseException", "<bare>"} and not _handles(node):
                 found.append(f"{path.relative_to(WICK.parent)}:{node.lineno}")
     assert not found, "\n".join(found)
+
+
+def test_powershell_is_only_started_by_wick_powershell():
+    """PowerShell, and above all anything run as administrator, goes through wick/powershell.py: fixed scripts,
+    with what varies passed as checked data (a script file in %TEMP% run as administrator could be swapped
+    for other code first)."""
+    found = []
+    for path in sorted(WICK.rglob("*.py")):
+        if path.name == "powershell.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            first = node.elts[0] if isinstance(node, ast.List) and node.elts else None
+            starts_powershell = (isinstance(first, ast.Constant) and isinstance(first.value, str)
+                                 and first.value.lower().startswith("powershell"))
+            elevates = (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                        and "-verb runas" in node.value.lower())
+            if starts_powershell or elevates:
+                found.append(f"{path.relative_to(WICK.parent)}:{node.lineno}")
+    assert not found, "use wick.powershell:\n" + "\n".join(found)

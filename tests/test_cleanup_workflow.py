@@ -1,6 +1,5 @@
 """Streaming scans, shared inventories and app/game controls; never compress a real installed app."""
 
-import json
 import os
 import subprocess
 import tempfile
@@ -146,32 +145,20 @@ class AppCompressionTests(unittest.TestCase):
             self.assertTrue(any("Access denied" in line for line in lines))
 
     def test_elevated_helper_uses_data_only_and_one_prompt(self):
+        from tests.test_powershell import elevated_calls
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve() / "Game's files"
             root.mkdir()
             (root / "file.bin").write_bytes(b"x")
-            created = []
-            real_mkstemp = tempfile.mkstemp
-
-            def capture(**kwargs):
-                fd, name = real_mkstemp(**kwargs)
-                created.append(Path(name))
-                return fd, name
-
-            def invoke(args, **kwargs):
-                data = json.loads(created[-1].read_text(encoding="utf-8-sig"))
-                self.assertEqual(len(data["batches"]), 1)
-                self.assertIn(str(root / "file.bin"), data["batches"][0])
-                self.assertIn("-Verb RunAs -WindowStyle Hidden", args[-1])
-                self.assertNotIn("ExecutionPolicy", args[-1])
-                self.assertEqual(created[-1].suffix, ".json")
-                return subprocess.CompletedProcess(args, 0, "", "")
-
-            with patch.object(appcompress, "volume_type", return_value="NTFS"), \
-                    patch.object(tempfile, "mkstemp", side_effect=capture), patch.object(tools, "run", side_effect=invoke) as run:
+            with patch.object(appcompress, "volume_type", return_value="NTFS"), elevated_calls() as calls:
                 self.assertEqual(appcompress.run_compact(root, elevate=True), 0)
-                self.assertEqual(run.call_count, 1)
-            self.assertFalse(created[-1].exists())
+            self.assertEqual(len(calls), 1)                               # one administrator prompt
+            script, data = calls[0]
+            self.assertEqual(len(data["batches"]), 1)
+            self.assertIn(str(root / "file.bin"), data["batches"][0])
+            self.assertIn("compact.exe", script)
+            self.assertNotIn(str(root), script)                           # the files are data, not code
 
     def test_partial_compression_is_reported_and_undo_recorded(self):
         writer = SimpleNamespace(add=Mock())

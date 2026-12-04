@@ -109,6 +109,9 @@ The lint job checks most of these; the rest are here so a change doesn't have to
   picture, video and audio code takes the view of it for its area (`ImageSettings`, `VideoSettings`,
   `AudioSettings` in `wick/settings.py`); a new setting it reads goes in that view too, and mypy points out the
   rest.
+- **PowerShell** runs through `wick/powershell.py`. Work as administrator is a fixed script (`run_elevated`), with
+  what varies (items, file paths) passed as data the script checks: never a script file written for the moment,
+  which something else could change before Windows runs it as administrator. `tests/test_code_rules.py` checks.
 - **Errors:** catch the error you expect (`OSError`, `sqlite3.Error`, `tools.ToolError`...). A catch-all
   (`except Exception`) is for code that reads untrusted files or third-party libraries that can raise anything;
   it carries `# noqa: BLE001 - why`, and writes the error to the log (`log.ignored("where")`), re-raises, or

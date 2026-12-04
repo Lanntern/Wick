@@ -40,10 +40,9 @@ def test_installer_orphans_are_only_unlisted_old_packages():
 
 
 def test_the_removal_script_rechecks_every_path():
-    script = winclean.script(["installer_orphans"], [r"C:\Windows\Installer\o'k.msp"])
-    assert "'C:\\Windows\\Installer\\o''k.msp'" in script
+    script = winclean.script()
+    assert "if ($keys -contains 'installer_orphans')" in script     # (only when chosen)
     assert "Split-Path -Parent $f) -eq $installer" in script and "\\.ms[ip]$" in script
-    assert "installer" not in winclean.script(["memory_dumps"], [r"C:\x.msi"]).lower()
 
 
 def test_raw_and_jpeg_pairs(tmp_path):

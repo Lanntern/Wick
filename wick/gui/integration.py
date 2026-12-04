@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-from .. import APP_NAME, formats, presets
+from .. import APP_NAME, formats, powershell, presets
 
 IS_WINDOWS = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
@@ -323,28 +323,13 @@ def _modern_menu_files() -> tuple[Path, Path] | None:
     return (base, pkg) if pkg.is_file() and (base / "shell" / "WickShell.dll").is_file() else None
 
 
-def _ps_literal(text) -> str:
-    return "'" + str(text).replace("'", "''") + "'"
-
-
 def _powershell(script: str, wait: bool) -> bool:
     """Run a PowerShell script hidden; ``wait`` for it (True if it succeeded), or start it and return True.
-    The script is passed as plain text on standard input (readable by anything inspecting it, unlike an encoded
-    command). Bypass is needed here: the Appx cmdlets load module files, which Windows' default policy blocks."""
-
-    exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    text = "$ErrorActionPreference = 'Stop'\n" + script + "\n"
-    args = [str(exe), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-"]
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    The Appx cmdlets load module files, which Windows' default policy blocks (module_policy)."""
     try:
         if wait:
-            return subprocess.run(args, input=text, capture_output=True, text=True, timeout=120,
-                                  creationflags=flags).returncode == 0
-        p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             text=True, creationflags=flags)
-        assert p.stdin is not None
-        p.stdin.write(text)
-        p.stdin.close()
+            return powershell.run(script, module_policy=True).returncode == 0
+        powershell.start(script, module_policy=True)
         return True
     except (OSError, subprocess.SubprocessError):
         return False
@@ -374,11 +359,11 @@ def install_modern_menu(wait: bool = False) -> bool:
     marker = f"{__version__}|{base}"
     if _modern_marker() == marker:
         return True
-    script = (f"Add-AppxPackage -Path {_ps_literal(pkg)} -ExternalLocation {_ps_literal(base)} -AllowUnsigned "
+    script = (f"Add-AppxPackage -Path {powershell.quote(pkg)} -ExternalLocation {powershell.quote(base)} -AllowUnsigned "
               f"-ForceUpdateFromAnyVersion\n"
-              f"New-Item -Force -Path {_ps_literal('HKCU:' + chr(92) + _MODERN_MARKER)} | Out-Null\n"
-              f"Set-ItemProperty -Path {_ps_literal('HKCU:' + chr(92) + _MODERN_MARKER)} -Name Registered "
-              f"-Value {_ps_literal(marker)}")
+              f"New-Item -Force -Path {powershell.quote('HKCU:' + chr(92) + _MODERN_MARKER)} | Out-Null\n"
+              f"Set-ItemProperty -Path {powershell.quote('HKCU:' + chr(92) + _MODERN_MARKER)} -Name Registered "
+              f"-Value {powershell.quote(marker)}")
     return _powershell(script, wait)
 
 
@@ -386,9 +371,9 @@ def uninstall_modern_menu(wait: bool = False) -> bool:
     """Take Wick out of Windows 11's main menu for this user (the classic menu is handled separately)."""
     if not IS_WINDOWS or not _modern_marker():
         return False
-    script = (f"Get-AppxPackage -Name {_ps_literal(MODERN_PACKAGE)} | Remove-AppxPackage\n"
+    script = (f"Get-AppxPackage -Name {powershell.quote(MODERN_PACKAGE)} | Remove-AppxPackage\n"
               f"Remove-Item -Force -ErrorAction SilentlyContinue -Path "
-              f"{_ps_literal('HKCU:' + chr(92) + _MODERN_MARKER)}")
+              f"{powershell.quote('HKCU:' + chr(92) + _MODERN_MARKER)}")
     return _powershell(script, wait)
 
 

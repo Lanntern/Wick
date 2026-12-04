@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import walk, winapi
+from .. import powershell, walk, winapi
 from ..formats import plural
 from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size
 
@@ -366,10 +366,7 @@ def _running_folders() -> set[str]:
         return set()
 
     try:
-        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                              "Get-Process | Where-Object Path | ForEach-Object { $_.Path }"],
-                             capture_output=True, text=True, timeout=30,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        out = powershell.run("Get-Process | Where-Object Path | ForEach-Object { $_.Path }", timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return set()
     return {str(Path(line.strip()).parent).lower() for line in out.splitlines() if line.strip()}

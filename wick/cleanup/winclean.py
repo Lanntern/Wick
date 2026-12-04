@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from ..fileops import remove_quietly, temp_name
+from .. import powershell
 from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size
 
 IS_WINDOWS = sys.platform == "win32"
@@ -132,9 +132,7 @@ def compact_os_state() -> bool | None:
 def _delivery_cache_size() -> int:
     """Delivery Optimization reports its own cache size (its folder is readable only by the service)."""
     try:
-        out = subprocess.run(["powershell", "-NoProfile", "-Command",
-                              "(Get-DeliveryOptimizationPerfSnap).CacheSizeBytes"], capture_output=True, text=True,
-                             timeout=30, creationflags=_NOWINDOW).stdout.strip()
+        out = powershell.run("(Get-DeliveryOptimizationPerfSnap).CacheSizeBytes", timeout=30).stdout.strip()
         return int(out.splitlines()[-1]) if out else 0
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return 0
@@ -298,45 +296,48 @@ def find(progress: ProgressFn | None = None, cancel: threading.Event | None = No
     return result
 
 
-def script(keys: list[str], files: list[str] | tuple = ()) -> str:
-    """The PowerShell that removes the chosen system items, run once with administrator rights. ``files``: the
-    leftover installer packages, each checked again to be an .msi or .msp right in Windows' installer folder."""
-    lines = ["$ErrorActionPreference = 'Continue'"]
-    if "installer_orphans" in keys and files:
-        quoted = ",".join("'" + str(f).replace("'", "''") + "'" for f in files)
-        lines += ["$installer = Join-Path $env:SystemRoot 'Installer'",
-                  f"foreach ($f in @({quoted})) {{",
-                  "  if ((Split-Path -Parent $f) -eq $installer -and $f -match '\\.ms[ip]$') {",
-                  "    Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } }"]
-    handlers = [h for k in keys for h in SYSTEM_ITEMS.get(k, ("", "", []))[2]]
-    if handlers:
-        base = r"HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches"
-        flag = f"StateFlags{SAGESET:04d}"
-        for h in handlers:
-            lines.append(f"if (Test-Path '{base}\\{h}') {{ Set-ItemProperty -Path '{base}\\{h}' -Name {flag} "
-                         f"-Value 2 -Type DWord }}")
-        lines.append(f"Start-Process -FilePath cleanmgr.exe -ArgumentList '/sagerun:{SAGESET}' -Wait")
-        for h in handlers:   # leave Disk Cleanup's settings as they were
-            lines.append(f"if (Test-Path '{base}\\{h}') {{ Remove-ItemProperty -Path '{base}\\{h}' -Name {flag} "
-                         f"-ErrorAction SilentlyContinue }}")
-    if "update_cleanup" in keys:
-        lines.append("Start-Process -FilePath dism.exe -ArgumentList '/Online','/Cleanup-Image',"
-                     "'/StartComponentCleanup' -Wait -WindowStyle Hidden")
-    if "delivery_optimization" in keys:
-        lines.append("Delete-DeliveryOptimizationCache -Force -ErrorAction SilentlyContinue")
-    if "compact_os" in keys:
-        lines.append("Start-Process -FilePath compact.exe -ArgumentList '/compactos:always' -Wait -WindowStyle Hidden")
+def script() -> str:
+    """The PowerShell that removes the chosen system items, run once with administrator rights. It's fixed code:
+    what was chosen comes in ``$data`` (``keys``, and ``files`` for leftover installer packages), and only the
+    actions below can run. Each installer package is checked again to be an .msi or .msp right in Windows'
+    installer folder."""
+    base = r"HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches"
+    flag = f"StateFlags{SAGESET:04d}"
+    lines = ["$keys = @($data.keys)",
+             "if ($keys -contains 'installer_orphans') {",
+             "  $installer = Join-Path $env:SystemRoot 'Installer'",
+             "  foreach ($f in @($data.files)) {",
+             "    if ($f -is [string] -and (Split-Path -Parent $f) -eq $installer -and $f -match '\\.ms[ip]$') {",
+             "      Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } }",
+             "$handlers = @()"]
+    for key, (_title, _what, handlers) in SYSTEM_ITEMS.items():
+        if handlers:
+            names = ", ".join(powershell.quote(h) for h in handlers)
+            lines.append(f"if ($keys -contains {powershell.quote(key)}) {{ $handlers += @({names}) }}")
+    lines += [f"$base = {powershell.quote(base)}",
+              "if ($handlers.Count) {",
+              "  foreach ($h in $handlers) { $k = Join-Path $base $h",
+              f"    if (Test-Path -LiteralPath $k) {{ Set-ItemProperty -LiteralPath $k -Name {flag} -Value 2 -Type DWord }} }}",
+              f"  Start-Process -FilePath cleanmgr.exe -ArgumentList '/sagerun:{SAGESET}' -Wait",
+              "  foreach ($h in $handlers) { $k = Join-Path $base $h   # (Disk Cleanup's settings left as they were)",
+              f"    if (Test-Path -LiteralPath $k) {{ Remove-ItemProperty -LiteralPath $k -Name {flag} "
+              "-ErrorAction SilentlyContinue } } }",
+              "if ($keys -contains 'update_cleanup') { Start-Process -FilePath dism.exe -ArgumentList "
+              "'/Online','/Cleanup-Image','/StartComponentCleanup' -Wait -WindowStyle Hidden }",
+              "if ($keys -contains 'delivery_optimization') { "
+              "Delete-DeliveryOptimizationCache -Force -ErrorAction SilentlyContinue }",
+              "if ($keys -contains 'compact_os') { Start-Process -FilePath compact.exe -ArgumentList "
+              "'/compactos:always' -Wait -WindowStyle Hidden }"]
     return "\n".join(lines)
 
 
 def undo_compact_os() -> str:
     """Turn Compact OS off again (one administrator prompt)."""
-    cmd = ["powershell", "-NoProfile", "-Command",
-           "$p = Start-Process -FilePath compact.exe -ArgumentList '/compactos:never' -Verb RunAs -WindowStyle Hidden "
-           "-Wait -PassThru; exit $p.ExitCode"]
-    proc = subprocess.run(cmd, creationflags=_NOWINDOW, capture_output=True, text=True)
+    proc = powershell.run_elevated("$p = Start-Process -FilePath compact.exe -ArgumentList '/compactos:never' "
+                                   "-WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode")
     if proc.returncode != 0:
-        raise RuntimeError("compact /compactos:never didn't finish (was the administrator prompt declined?)")
+        raise RuntimeError(powershell.DECLINED if powershell.declined(proc)
+                           else "compact /compactos:never didn't finish")
     return "Compact OS turned off"
 
 
@@ -345,22 +346,13 @@ def run_system(keys: list[str], files: list[str] | tuple = ()) -> tuple[bool, st
     Windows doesn't let Wick end a program running as administrator."""
     if not keys:
         return True, ""
-
-    ps1 = temp_name(Path(_env("TEMP") or "."), ".ps1", "-winclean")
-    ps1.write_text(script(keys, files), encoding="utf-8-sig")
-    try:
-        cmd = ["powershell", "-NoProfile", "-Command",
-               "$p = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass',"
-               f"'-File','{ps1}' -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode"]
-        proc = subprocess.run(cmd, creationflags=_NOWINDOW, capture_output=True, text=True)
-        if proc.returncode != 0:
-            msg = (proc.stderr or "").strip().splitlines()
-            if any("canceled by the user" in m.lower() or "cancelled" in m.lower() for m in msg):
-                return False, "The administrator prompt was declined"
-            return False, (msg[-1] if msg else f"Windows' cleanup ended with code {proc.returncode}")[:200]
-        return True, "Removed by Windows"
-    finally:
-        remove_quietly(ps1)
+    proc = powershell.run_elevated(script(), {"keys": list(keys), "files": [str(f) for f in files]})
+    if proc.returncode != 0:
+        if powershell.declined(proc):
+            return False, powershell.DECLINED
+        msg = (proc.stderr or "").strip().splitlines()
+        return False, (msg[-1] if msg else f"Windows' cleanup ended with code {proc.returncode}")[:200]
+    return True, "Removed by Windows"
 
 
 __all__ = ["find", "run_system", "script", "supported", "SYSTEM_ITEMS", "orphans_of", "registered_packages"]
