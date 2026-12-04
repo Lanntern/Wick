@@ -98,7 +98,7 @@ def identical_channels(src: Path, info: AudioInfo, exact: bool) -> bool:
     if info.channels != 2:
         return False
     ffmpeg = tools.require("ffmpeg")
-    proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-i", str(src), "-map", f"0:{info.audio_index}",
+    proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, "-i", str(src), "-map", f"0:{info.audio_index}",
                       "-af", "pan=mono|c0=c0-c1,astats=metadata=0:measure_perchannel=none:measure_overall=Peak_level",
                       "-f", "null", "-"], timeout=1800, check=False)
     m = re.search(r"Peak level dB:\s*(-?inf|-?[0-9.]+)", proc.stderr)
@@ -147,7 +147,7 @@ def _cover_bytes(src: Path, info: AudioInfo, index: int | None = None) -> bytes:
     if index < 0 or codec not in ("mjpeg", "png"):
         return b""
     ffmpeg = tools.require("ffmpeg")
-    proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(src), "-map",
+    proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(src), "-map",
                       f"0:{index}", "-c", "copy", "-f", "image2pipe", "-"], timeout=120, text=False,
                      check=False)
     return (proc.stdout or b"") if proc.returncode == 0 else b""
@@ -223,7 +223,7 @@ def build_args(src: Path, dst: Path, info: AudioInfo, s: AudioSettings, fmt: str
     ``pictures``: from small_pictures (every picture copied when None). ``speech``: mono, at the speech
     bitrate. Opus keeps only the front cover (in ``meta``)."""
     ffmpeg = tools.require("ffmpeg")
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1", "-nostats",
+    args = [ffmpeg, *tools.FFMPEG_JOB,
             "-i", str(src)]
     if meta is not None:
         args += ["-i", str(meta)]
@@ -290,7 +290,7 @@ def is_speech(src: Path, info: AudioInfo) -> bool:
     rate = 16000
     verdicts = []
     for at in (0.2, 0.5, 0.8):
-        p = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{info.duration * at:.1f}", "-t",
+        p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{info.duration * at:.1f}", "-t",
                        "30", "-i", str(src), "-map", f"0:{info.audio_index}", "-ac", "2", "-ar", str(rate), "-f",
                        "s16le", "-"], timeout=120, check=False, text=False)
         pcm = np.frombuffer(p.stdout or b"", dtype="<i2").astype(np.float32)
@@ -334,7 +334,7 @@ def upsampled_from(src: Path, info: AudioInfo) -> int:
     n = 16384
     power = np.zeros(n // 2 + 1)
     for at in (0.25, 0.5, 0.75):
-        p = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{info.duration * at:.1f}", "-t",
+        p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{info.duration * at:.1f}", "-t",
                        "10", "-i", str(src), "-map", f"0:{info.audio_index}", "-ac", "1", "-f", "f32le", "-"],
                       timeout=120, check=False, text=False)
         pcm = np.frombuffer(p.stdout or b"", dtype="<f4")
@@ -442,7 +442,7 @@ def trim_padding(src: Path, dst: Path) -> int:
 def pcm_md5(path: Path, stream: str, mono: bool = False) -> str:
     """MD5 of the decoded audio as 32-bit samples (comparable across WAV, FLAC, ALAC...)."""
     ffmpeg = tools.require("ffmpeg")
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(path), "-map", stream]
+    args = [ffmpeg, *tools.FFMPEG_QUIET, "-i", str(path), "-map", stream]
     if mono:
         args += ["-af", "pan=mono|c0=c0"]
     out = tools.run(args + ["-c:a", "pcm_s32le", "-f", "md5", "-"], timeout=3600).stdout
@@ -468,7 +468,7 @@ def verify_audio(src: Path, info: AudioInfo, out: Path, fmt: str, mono: bool, ex
             raise VerificationFailed("decoded audio differs from the original")
         return
     ffmpeg = tools.require("ffmpeg")
-    proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(out), "-map",
+    proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(out), "-map",
                       f"0:{got.audio_index}", "-f", "null", "-"], timeout=3600, check=False)
     if proc.returncode != 0 or proc.stderr.strip():
         raise VerificationFailed("result doesn't decode cleanly")
@@ -553,7 +553,7 @@ def _shrink_art(src: Path, info: AudioInfo, plan: Plan, on_progress, cancel) -> 
     out = temp_name(src.parent, src.suffix)
     ffmpeg = tools.require("ffmpeg")
     pic_in, pic_out = _picture_args(pictures, 1)
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1", "-nostats",
+    args = [ffmpeg, *tools.FFMPEG_JOB,
             "-i", str(src), *pic_in, "-map", f"0:{info.audio_index}", *pic_out, "-c:a", "copy",
             "-map_metadata", "0"]
     if src.suffix.lower() == ".mp3":

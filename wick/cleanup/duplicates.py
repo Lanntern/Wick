@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from ..formats import plural
 from .common import Candidate, ProgressFn, ScanResult, cancelled, walk_files
-from .similar import format_pair, live_companion
+from .similar import add_live_companion, format_pair
 
 PARTIAL = 64 * 1024
 HASH_READERS = 4               # files read and hashed at once on SSDs (one on hard drives: see drives.readers)
@@ -206,14 +206,7 @@ def switch_keeper(items: list[Candidate], new_keeper: Path) -> list[Candidate]:
             detail = "Similar to the copy that stays"
             if format_pair(path, new_keeper):
                 detail = f"The same photo saved as {path.suffix[1:].upper()} and {new_keeper.suffix[1:].upper()}"
-            mov = live_companion(path, new_keeper)
-            if mov is not None:
-                try:
-                    size += mov.stat().st_size
-                    extra["companions"] = [str(mov)]
-                    detail += f". Live Photo: its video ({mov.name}) goes with it"
-                except OSError:
-                    pass
+            size, detail = add_live_companion(path, new_keeper, size, extra, detail)
         out.append(Candidate(path=path, size=size, keeper=new_keeper, group=c.group, detail=detail,
                              selected=c.selected, extra=extra))
     return out

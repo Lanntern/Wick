@@ -58,7 +58,7 @@ def scene_cuts(src: Path, info: VideoInfo, cancel: threading.Event | None = None
     if not has_filter("scdet"):
         return []
     ffmpeg = tools.require("ffmpeg")
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-v", "info", "-i", str(src), "-map", f"0:{info.main_video_index}",
+    args = [ffmpeg, *tools.FFMPEG_BASE, "-v", "info", "-i", str(src), "-map", f"0:{info.main_video_index}",
             "-an", "-sn", "-dn", "-vf", f"scale=-2:180,scdet=threshold={SCENE_THRESHOLD}", "-f", "null", "-"]
     if cancel is not None and cancel.is_set():
         raise tools.Cancelled()
@@ -380,7 +380,7 @@ class _SceneEncode:
             for i in range(n)), "utf-8")
         joined = self.folder / "joined.mkv"
         ffmpeg = tools.require("ffmpeg")
-        tools.run([ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i",
+        tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-y", "-f", "concat", "-safe", "0", "-i",
                    str(listing), "-c", "copy", str(joined)], timeout=3600)
         steps.report("Adding the soundtrack, subtitles and chapters")
         tools.run_ffmpeg_progress(build_args(self.src, out, self.info, self.s, self.encoder, video_from=joined,

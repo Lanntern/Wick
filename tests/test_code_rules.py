@@ -121,3 +121,16 @@ def test_powershell_is_only_started_by_wick_powershell():
             if starts_powershell or elevates:
                 found.append(f"{path.relative_to(WICK.parent)}:{node.lineno}")
     assert not found, "use wick.powershell:\n" + "\n".join(found)
+
+
+def test_ffmpeg_is_started_with_the_shared_options():
+    """Every ffmpeg command starts from tools.FFMPEG_BASE / FFMPEG_QUIET / FFMPEG_JOB, so all of them read no
+    keyboard input and print the same way (asking ffmpeg for its filter list or an encoder's help is fine)."""
+    found = []
+    for path in sorted(WICK.rglob("*.py")):
+        if path.name == "tools.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and node.value == "-nostdin":
+                found.append(f"{path.relative_to(WICK.parent)}:{node.lineno}")
+    assert not found, "use tools.FFMPEG_QUIET (or FFMPEG_BASE / FFMPEG_JOB):\n" + "\n".join(found)

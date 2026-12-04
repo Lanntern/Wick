@@ -71,23 +71,19 @@ def _to_qimage(hbitmap, max_px: int, gdi32):
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QImage
 
+    from .com import bitmap_header
+
     class Bitmap(ctypes.Structure):
         _fields_ = [("bmType", ctypes.c_long), ("bmWidth", ctypes.c_long), ("bmHeight", ctypes.c_long),
                     ("bmWidthBytes", ctypes.c_long), ("bmPlanes", wintypes.WORD), ("bmBitsPixel", wintypes.WORD),
                     ("bmBits", ctypes.c_void_p)]
 
-    class BitmapInfoHeader(ctypes.Structure):
-        _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
-                    ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
-                    ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long),
-                    ("biYPelsPerMeter", ctypes.c_long), ("biClrUsed", wintypes.DWORD),
-                    ("biClrImportant", wintypes.DWORD)]
 
     bm = Bitmap()
     if not gdi32.GetObjectW(hbitmap, ctypes.sizeof(bm), ctypes.byref(bm)) or bm.bmWidth <= 0 or bm.bmHeight <= 0:
         return None
     w, h = bm.bmWidth, abs(bm.bmHeight)
-    header = BitmapInfoHeader(ctypes.sizeof(BitmapInfoHeader), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+    header = bitmap_header(w, h)
     buf = ctypes.create_string_buffer(w * h * 4)
     user32 = ctypes.windll.user32
     get_dc = user32.GetDC

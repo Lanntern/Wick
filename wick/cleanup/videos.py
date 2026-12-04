@@ -27,7 +27,7 @@ _VERSION = 1
 def _frame_hash(ffmpeg: str, path: Path, at: float) -> int | None:
     """dHash of the frame at ``at`` seconds; -1 for a nearly uniform frame; None if it can't be read."""
     try:
-        p = tools.run([ffmpeg, "-nostdin", "-v", "error", "-ss", f"{at:.3f}", "-i", str(path), "-map", "0:v:0",
+        p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{at:.3f}", "-i", str(path), "-map", "0:v:0",
                        "-frames:v", "1", "-vf", "scale=9:8:flags=area,format=gray", "-f", "rawvideo", "-"],
                       timeout=60, check=False, text=False)
     except Exception:  # noqa: BLE001

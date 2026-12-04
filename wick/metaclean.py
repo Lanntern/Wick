@@ -177,28 +177,11 @@ def summarize(path: Path) -> MetaSummary:
 
 # ---------------------------------------------------------------- JPEG XL boxes
 
-def _jxl_box_list(data: bytes) -> list[tuple[bytes, bytes]]:
-    if data[:12] != b"\x00\x00\x00\x0cJXL \r\n\x87\n":
-        return []
-    boxes, i = [], 12
-    while i + 8 <= len(data):
-        (size,) = struct.unpack(">I", data[i:i + 4])
-        btype, header = data[i + 4:i + 8], 8
-        if size == 1:
-            (size,) = struct.unpack(">Q", data[i + 8:i + 16])
-            header = 16
-        elif size == 0:
-            size = len(data) - i
-        boxes.append((btype, data[i + header:i + size]))
-        i += size
-    return boxes
-
-
 def _jxl_boxes(data: bytes) -> tuple[bytes | None, bytes | None, bool]:
     """(exif, xmp, has_jpeg_reconstruction)."""
     exif = xmp = None
     jbrd = False
-    for btype, payload in _jxl_box_list(data):
+    for btype, payload in md.jxl_box_list(data):
         if btype == b"Exif" and len(payload) > 4:
             exif = payload[4:]
         elif btype == b"xml ":
@@ -236,7 +219,7 @@ def _payload(data: bytes, kind: str) -> bytes:
             i += 8 + size + (size & 1)
         return b"".join(out)
     if kind == JXL:
-        return b"".join(p for t, p in _jxl_box_list(data) if t in (b"jxlc", b"jxlp", b"jbrd")) or data
+        return b"".join(p for t, p in md.jxl_box_list(data) if t in (b"jxlc", b"jxlp", b"jbrd")) or data
     return b""
 
 
@@ -271,7 +254,7 @@ def clean(path: Path, policy: str, info=None) -> Path:
             from .video import metadata_args
 
             info = info or probe_video(staged)
-            args = [tools.require("ffmpeg"), "-hide_banner", "-nostdin", "-y", "-v", "error", "-i", str(staged),
+            args = [tools.require("ffmpeg"), *tools.FFMPEG_QUIET, "-y", "-i", str(staged),
                     "-map", "0", "-c", "copy", "-map_chapters", "0", *metadata_args(policy, info)]
             if out.suffix in (".mp4", ".m4v", ".mov"):
                 args += ["-movflags", "+faststart"]

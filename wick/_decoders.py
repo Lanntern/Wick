@@ -210,7 +210,7 @@ def thumbnail(path: str, kind: str, max_px: int):
                  [["-ss", "1", "-i", path], ["-i", path]])        # (a very short clip: its first frame)
         data = b""
         for inp in tries:
-            proc = tools.run([ffmpeg, "-v", "error", "-nostdin", *inp, "-frames:v", "1", "-vf", scale,
+            proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, *inp, "-frames:v", "1", "-vf", scale,
                               "-f", "image2pipe", "-c:v", "png", "-"], timeout=20, check=False, text=False)
             data = proc.stdout or b""
             if proc.returncode == 0 and data:

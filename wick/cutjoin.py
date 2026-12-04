@@ -21,7 +21,6 @@ from . import tools
 from .images import VerificationFailed
 from .probe import probe_audio, probe_video
 
-_BASE = ["-hide_banner", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1", "-nostats"]
 _MP4 = {".mp4", ".m4v", ".mov", ".m4a", ".3gp"}
 
 
@@ -52,11 +51,11 @@ def trim(src: Path, start: float, end: float, dest: Path, exact: bool = False,
             codec = ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1"]
         audio = ["-c:a", "libopus", "-b:a", "160k"] if dest.suffix.lower() == ".webm" else \
             ["-c:a", "aac", "-b:a", "192k"]
-        args = [ffmpeg, *_BASE, "-i", str(src), "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-map", "0:v:0",
+        args = [ffmpeg, *tools.FFMPEG_JOB, "-i", str(src), "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-map", "0:v:0",
                 "-map", "0:a?", "-map_metadata", "0", *codec, "-pix_fmt", "yuv420p", *audio, *_faststart(dest),
                 str(dest)]
     else:
-        args = [ffmpeg, *_BASE, "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{length:.3f}", "-map", "0",
+        args = [ffmpeg, *tools.FFMPEG_JOB, "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{length:.3f}", "-map", "0",
                 "-map_metadata", "0", "-c", "copy", "-avoid_negative_ts", "make_zero", *_faststart(dest),
                 str(dest)]
     tools.run_ffmpeg_progress(args, length, on_progress, cancel)
@@ -106,7 +105,7 @@ def join(paths: list[Path], dest: Path, reencode: bool = False,
                 f.write("file '" + str(p.resolve()).replace("'", "'\\''") + "'\n")
             listing = Path(f.name)
         try:
-            tools.run_ffmpeg_progress([ffmpeg, *_BASE, "-f", "concat", "-safe", "0", "-i", str(listing), "-map", "0",
+            tools.run_ffmpeg_progress([ffmpeg, *tools.FFMPEG_JOB, "-f", "concat", "-safe", "0", "-i", str(listing), "-map", "0",
                                        "-c", "copy", *_faststart(dest), str(dest)], total, on_progress, cancel)
         finally:
             listing.unlink(missing_ok=True)
@@ -142,7 +141,7 @@ def join(paths: list[Path], dest: Path, reencode: bool = False,
         else:
             codec = ["-c:v", "libx264", "-crf", "18", "-preset", "medium"] + \
                 (["-c:a", "aac", "-b:a", "192k"] if sound else [])
-        tools.run_ffmpeg_progress([ffmpeg, *_BASE, *inputs, "-filter_complex", graph, *maps, *codec,
+        tools.run_ffmpeg_progress([ffmpeg, *tools.FFMPEG_JOB, *inputs, "-filter_complex", graph, *maps, *codec,
                                    *_faststart(dest), str(dest)], total, on_progress, cancel)
     got = duration_of(dest)
     if abs(got - total) > max(1.0, total * 0.02):

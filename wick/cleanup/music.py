@@ -52,7 +52,7 @@ def decode(path: Path, seconds: int = SECONDS) -> np.ndarray | None:
     if not ffmpeg:
         return None
     try:
-        p = tools.run([ffmpeg, "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a:0", "-t", str(seconds),
+        p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(path), "-map", "0:a:0", "-t", str(seconds),
                        "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"], timeout=120, check=False, text=False)
     except Exception:  # noqa: BLE001 - timeouts, missing ffmpeg
         from wick.log import ignored

@@ -204,12 +204,16 @@ def folder_size(path: Path, cancel: threading.Event | None = None) -> tuple[int,
     return total, count
 
 
-def newest_mtime(path: Path, skip_names: set[str] | frozenset[str] = frozenset(), limit: int = 20000) -> float:
-    """Most recent modification time inside ``path`` (bounded walk; skips heavy dependency folders)."""
+def newest_mtime(path: Path, skip_names: set[str] | frozenset[str] = frozenset(), limit: int = 20000,
+                 skip_hidden: bool = True) -> float:
+    """Most recent modification time inside ``path``, looking at up to about ``limit`` entries (enough to tell a
+    folder in use). Leaves out folders named in ``skip_names`` (heavy dependency folders) and, with
+    ``skip_hidden``, dot folders."""
 
     newest = 0.0
     seen = 0
-    for folder in walk.folders([path], enter=lambda e: e.name not in skip_names and not e.name.startswith(".")):
+    for folder in walk.folders([path], enter=lambda e: e.name not in skip_names
+                               and not (skip_hidden and e.name.startswith("."))):
         for e in folder.entries:
             seen += 1
             try:

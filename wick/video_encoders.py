@@ -131,7 +131,7 @@ _TEST_CLIP = "testsrc2=s=640x360:r=30:d=1,noise=alls=12:allf=t"
 def _clip_size(ffmpeg: str, encoder: str, args: list[str]) -> int | None:
     """Bytes ``encoder`` makes of a short test clip with ``args`` (None if it refused)."""
     try:
-        proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-i", _TEST_CLIP,
+        proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-f", "lavfi", "-i", _TEST_CLIP,
                           "-c:v", encoder, *args, "-pix_fmt", "nv12", "-f", "nut", "-"],
                          timeout=120, check=False, text=False)
     except Exception:  # noqa: BLE001
@@ -298,7 +298,7 @@ def _test_encode(ffmpeg: str, encoder: str, options: tuple[str, ...] | None = No
         extra = [*options, "-crf", "40", "-preset", "12"]
     try:
         proc = tools.run(
-            [ffmpeg, "-hide_banner", "-nostdin", "-v", "warning" if options is not None else "error", "-f", "lavfi",
+            [ffmpeg, *tools.FFMPEG_BASE, "-v", "warning" if options is not None else "error", "-f", "lavfi",
              "-i", f"color=black:s={size}:r=30:d=0.2", "-c:v", encoder, *extra, "-f", "null", "-"],
             timeout=120, check=False,
         )

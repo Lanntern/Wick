@@ -40,7 +40,7 @@ def _photos(folder: Path, n: int) -> None:
 def _videos(folder: Path, n: int, seconds: int = 12) -> None:
     ffmpeg = tools.require("ffmpeg")
     for i in range(n):
-        tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
+        tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-y", "-f", "lavfi", "-i",
                    f"testsrc2=s=1920x1080:r=30:d={seconds},noise=alls={8 + i * 3}:allf=t", "-c:v", "libx264",
                    "-preset", "veryfast", "-crf", "18", str(folder / f"clip_{i}.mp4")], timeout=600)
 

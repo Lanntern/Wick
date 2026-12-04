@@ -119,6 +119,20 @@ def live_companion(path: Path, keeper: Path) -> Path | None:
     return None
 
 
+def add_live_companion(path: Path, keeper: Path, size: int, extra: dict[str, object], detail: str) -> tuple[int, str]:
+    """When ``path`` is a Live Photo still that goes, its video goes with it: listed in ``extra``, counted in the
+    size and said in the detail. Returns the (size, detail) to show."""
+    mov = live_companion(path, keeper)
+    if mov is not None:
+        try:
+            size += mov.stat().st_size
+            extra["companions"] = [str(mov)]
+            detail += f". Live Photo: its video ({mov.name}) goes with it"
+        except OSError:
+            pass
+    return size, detail
+
+
 def _distance(a: int, b: int) -> int:
     return (a ^ b).bit_count()
 
@@ -299,14 +313,7 @@ def _look_alike(files: list[Any], prints: dict[int, tuple[int, int, int]], sharp
     extra: dict[str, object] = {"same_volume": st.st_dev == kst.st_dev, "mtime_ns": st.st_mtime_ns,
                                 "distance": _distance(prints[i][0], prints[best][0])}
     size = st.st_size
-    mov = live_companion(p, kp)
-    if mov is not None:
-        try:
-            size += mov.stat().st_size
-            extra["companions"] = [str(mov)]
-            detail += f". Live Photo: its video ({mov.name}) goes with it"
-        except OSError:
-            pass
+    size, detail = add_live_companion(p, kp, size, extra, detail)
     return Candidate(path=p, size=size, keeper=kp, group=group, detail=detail,
                      selected=same and (smaller or st.st_size <= kst.st_size),   # only obvious copies pre-selected
                      extra=extra)

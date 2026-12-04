@@ -45,18 +45,14 @@ def _hicon(name: str, size: int, light_taskbar: bool):
 
     from PySide6.QtGui import QImage
 
+    from .com import bitmap_header
+
 
     img = icon_pixmap(name, "#202020" if light_taskbar else "#FFFFFF", size, 1.0, 2.0).toImage() \
         .convertToFormat(QImage.Format.Format_ARGB32)
     w, h = img.width(), img.height()
     bits = bytes(img.constBits())[: w * h * 4]           # BGRA, top-down
 
-    class BitmapInfoHeader(ctypes.Structure):
-        _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
-                    ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
-                    ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long),
-                    ("biYPelsPerMeter", ctypes.c_long), ("biClrUsed", wintypes.DWORD),
-                    ("biClrImportant", wintypes.DWORD)]
 
     class IconInfo(ctypes.Structure):
         _fields_ = [("fIcon", wintypes.BOOL), ("xHotspot", wintypes.DWORD), ("yHotspot", wintypes.DWORD),
@@ -66,7 +62,7 @@ def _hicon(name: str, size: int, light_taskbar: bool):
     gdi.CreateDIBSection.restype = wintypes.HBITMAP
     gdi.CreateBitmap.restype = wintypes.HBITMAP
     user.CreateIconIndirect.restype = wintypes.HICON
-    header = BitmapInfoHeader(ctypes.sizeof(BitmapInfoHeader), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+    header = bitmap_header(w, h)
     pixels = ctypes.c_void_p()
     color = gdi.CreateDIBSection(None, ctypes.byref(header), 0, ctypes.byref(pixels), None, 0)
     if not color:

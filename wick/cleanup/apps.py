@@ -25,9 +25,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from .. import powershell, walk, winapi
+from .. import powershell, winapi
 from ..formats import plural
-from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size
+from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size, newest_mtime
 
 IS_WINDOWS = sys.platform == "win32"
 UNUSED_DAYS = 180                 # "not opened in months"
@@ -344,21 +344,9 @@ def leftovers_of(app: App, others: list[App]) -> list[Path]:
 # ------------------------------------------------------------------------------------------ leftovers of removed apps
 
 
-def _newest_change(path: Path, limit: int = 2000) -> float:
-    """The latest modified time in a folder (looking at up to ``limit`` entries: enough to tell a used folder)."""
-
-    newest = path.stat().st_mtime
-    seen = 0
-    for folder in walk.folders([path]):
-        for e in folder.entries:
-            seen += 1
-            try:
-                newest = max(newest, e.stat(follow_symlinks=False).st_mtime)
-            except OSError:
-                continue
-        if seen >= limit:
-            break
-    return newest
+def _newest_change(path: Path) -> float:
+    """The latest modified time of a folder or anything in it (up to 2,000 entries: enough to tell a used folder)."""
+    return max(path.stat().st_mtime, newest_mtime(path, limit=2000, skip_hidden=False))
 
 
 def _running_folders() -> set[str]:

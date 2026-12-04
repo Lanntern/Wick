@@ -37,7 +37,19 @@ from .formats import (
     read_jxl_info,
     register_heif,
 )
-from .images import Ctx, VerificationFailed, decoded_path, filtered_meta, load_frames, load_static, open_image
+from .images import (
+    Ctx,
+    VerificationFailed,
+    building,
+    check_picture,
+    decode_fully,
+    decoded_path,
+    filtered_meta,
+    finish,
+    load_frames,
+    load_static,
+    open_image,
+)
 from .log import ignored
 from .plan import Plan
 from .probe import VideoInfo, probe_audio, probe_video
@@ -333,7 +345,7 @@ def convert_image(src: Path, kind: str, info, target: str, opts: ConvertOptions,
         register_heif()
     plan = Plan(True, target_ext=ext, route="convert", lossless=bool(opts.lossless and lossless_ok))
     ctx = Ctx(src, kind, info, plan, s, temp_name(src.parent, ext))
-    try:
+    with building(ctx):
         ctx.staged = ctx.tmp(src.suffix.lower(), "-in")
         link_or_copy(src, ctx.staged)
         if kind == JXL:
@@ -376,16 +388,7 @@ def convert_image(src: Path, kind: str, info, target: str, opts: ConvertOptions,
             if img.mode in ("I;16", "I", "F") and target not in ("png", "tiff", "jxl"):
                 img = img.convert("RGB")
             _save_static(img, target, ctx, opts, meta)
-        if not ctx.out.exists() or ctx.out.stat().st_size == 0:
-            raise RuntimeError("The encoder produced no output")
-        steps.report("Checking the result")
-        _verify(ctx, frames=len(frames) if animated else 1)
-        return ctx.out
-    except BaseException:
-        remove_quietly(ctx.out)
-        raise
-    finally:
-        remove_quietly(*ctx.temps)
+        return finish(ctx, lambda: _verify(ctx, frames=len(frames) if animated else 1))
 
 
 def _rebuild_jpeg(ctx: Ctx, s: Settings) -> bool:
@@ -550,7 +553,7 @@ def turn_video(src: Path, opts: ConvertOptions, cancel: threading.Event | None =
     ccw = ccw - 360 if ccw > 180 else ccw
     out = temp_name(src.parent, src.suffix.lower())
     ffmpeg = tools.require("ffmpeg")
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-display_rotation:v:0", str(ccw)]
+    args = [ffmpeg, *tools.FFMPEG_QUIET, "-y", "-display_rotation:v:0", str(ccw)]
     if opts.flip == "h":
         args += ["-display_hflip:v:0"]
     elif opts.flip == "v":
@@ -759,20 +762,8 @@ def _save_animated(frames, durations, loop, target: str, ctx: Ctx, opts: Convert
 
 def _verify(ctx: Ctx, frames: int) -> None:
     assert ctx.info is not None, "read before converting"
-    path = decoded_path(ctx, ctx.out)
-    w, h = ctx.plan.resize or (ctx.info.width, ctx.info.height)
-    try:
-        with open_image(path) as im:
-            size = im.size
-            n = getattr(im, "n_frames", 1)
-            im.seek(n - 1)
-            im.load()
-    except Exception as e:  # noqa: BLE001
-        raise VerificationFailed(f"The result can't be opened ({e})") from e
-    if tuple(size) not in ((w, h), (h, w)):
-        raise VerificationFailed(f"The result is {size[0]}×{size[1]}, expected {w}×{h}")
-    if frames > 1 and n != frames:
-        raise VerificationFailed(f"The result has {n} frames, expected {frames}")
+    want = ctx.plan.resize or (ctx.info.width, ctx.info.height)
+    check_picture(decoded_path(ctx, ctx.out), want, frames, turned=True)
 
 
 # ================================================================ videos
@@ -788,7 +779,7 @@ def video_args(src: Path, dst: Path, info: VideoInfo, target: str, s: Settings) 
         s2 = Settings.from_dict({**s.to_dict(), "video_codec": codec})
         return build_args(src, dst, info, s2, choose_encoder(codec, s.video_encoder))
     ffmpeg = tools.require("ffmpeg")
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1", "-nostats",
+    args = [ffmpeg, *tools.FFMPEG_JOB,
             "-i", str(src), "-map", f"0:{info.main_video_index}", "-map", "0:a?"]
     args += metadata_args(s.metadata, info)
     if codec == "h264":
@@ -892,14 +883,13 @@ def video_to_animation(src: Path, info: VideoInfo, target: str, opts: ConvertOpt
     """A video as a GIF (its own 256-color palette, made for this video) or an animated WebP. Unless chosen
     otherwise: at most 480 pixels on the short side and 15 (GIF) or 24 (WebP) frames a second."""
 
-    from PIL import Image
 
     sized = dataclasses.replace(s, video_max_height=opts.video_height or ANIMATION_HEIGHT)
     w, h = sized.video_target_size(info.width, info.height)
     fps = min(opts.video_fps or ANIMATION_FPS[target], info.fps or 30)
     out = temp_name(src.parent, VIDEO_TARGETS[target][1])
     ffmpeg = tools.require("ffmpeg")
-    base = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1", "-nostats",
+    base = [ffmpeg, *tools.FFMPEG_JOB,
             "-i", str(src), "-an", "-sn", "-map_metadata", "-1"]
     scale = f"fps={fps:g},scale={w}:{h}:flags=lanczos"
     turn = {"h": ",hflip", "v": ",vflip"}.get(opts.flip, "") + \
@@ -921,13 +911,7 @@ def video_to_animation(src: Path, info: VideoInfo, target: str, opts: ConvertOpt
         else:
             tools.run_ffmpeg_progress(args, info.duration, on_progress, cancel)
         steps.report("Checking the result")
-        try:
-            with Image.open(out) as im:
-                frames, size = getattr(im, "n_frames", 1), im.size
-                im.seek(frames - 1)
-                im.load()
-        except Exception as e:  # noqa: BLE001
-            raise VerificationFailed(f"The result can't be opened ({e})") from e
+        size, frames = decode_fully(out)
         if size != (w, h):
             raise VerificationFailed(f"The result is {size[0]}×{size[1]}, expected {w}×{h}")
         if info.duration * fps >= 2 and frames < 2:
@@ -966,9 +950,8 @@ def animation_to_video(src: Path, opts: ConvertOptions, on_progress: Callable[[f
                      compress_level=1)
         ffmpeg = tools.require("ffmpeg")
         total = sum(durations) / 1000
-        tools.run_ffmpeg_progress([ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1",
-                                   "-nostats", "-i", str(apng), "-fps_mode", "vfr", "-c:v", "libx264", "-crf", "20",
-                                   "-preset", "medium", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)],
+        tools.run_ffmpeg_progress([ffmpeg, *tools.FFMPEG_JOB, "-i", str(apng), "-fps_mode", "vfr", "-c:v", "libx264",
+                                   "-crf", "20", "-preset", "medium", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)],
                                   total, on_progress, cancel)
         steps.report("Checking the result")
         got = probe_video(out)
@@ -1002,8 +985,7 @@ def extract_audio(src: Path, target: str, opts: ConvertOptions, s: Settings,
         ffmpeg = tools.require("ffmpeg")
         try:
             steps.report("Copying the sound out")
-            tools.run_ffmpeg_progress([ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-progress",
-                                       "pipe:1", "-nostats", "-i", str(src), "-map", f"0:{info.audio_index}",
+            tools.run_ffmpeg_progress([ffmpeg, *tools.FFMPEG_JOB, "-i", str(src), "-map", f"0:{info.audio_index}",
                                        "-map_metadata", "0", "-vn", "-sn", "-dn", "-c:a", "copy",
                                        *(["-movflags", "+faststart"] if fmt == "aac" else []), str(out)],
                                       info.duration, on_progress, cancel)
@@ -1263,9 +1245,8 @@ def convert_audio(src: Path, info, target: str, s: Settings,
     out = temp_name(src.parent, ".wav")
     try:
         change = (["-ac", str(channels)] if channels else []) + (["-ar", str(rate)] if rate else [])
-        tools.run_ffmpeg_progress([ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error", "-progress", "pipe:1",
-                                   "-nostats", "-i", str(src), "-map", f"0:{info.audio_index}", "-map_metadata", "0",
-                                   *change, "-c:a", codec, str(out)], info.duration, on_progress, cancel)
+        tools.run_ffmpeg_progress([ffmpeg, *tools.FFMPEG_JOB, "-i", str(src), "-map", f"0:{info.audio_index}",
+                                   "-map_metadata", "0", *change, "-c:a", codec, str(out)], info.duration, on_progress, cancel)
         exact = audio.is_lossless(info.codec) and info.bits <= 24 and not audio.flac_problem(info, plain) \
             and not change
         audio.verify_audio(src, info, out, "wav", False, exact, channels=channels)

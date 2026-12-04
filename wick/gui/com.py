@@ -1,12 +1,14 @@
 """COM interfaces from plain ctypes (Windows only): a GUID, an interface pointer whose methods are called by
 vtable slot, and creating an object. Used for the jump list, taskbar progress, thumbnails and (through
-winrt.py) Windows Runtime classes. Slot numbers come from the interfaces' published definitions."""
+winrt.py) Windows Runtime classes. Slot numbers come from the interfaces' published definitions. Also the one
+bitmap header the icon and thumbnail code share."""
 
 from __future__ import annotations
 
 import ctypes
 import sys
 import uuid
+from ctypes import wintypes
 from typing import Any, cast
 
 CLSCTX_INPROC_SERVER = 1
@@ -79,3 +81,16 @@ def create_instance(clsid: str, iid: str) -> Com:
 
 
 __all__ = ["GUID", "Com", "create_instance", "CLSCTX_INPROC_SERVER"]
+
+
+class BitmapInfoHeader(ctypes.Structure):
+    _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
+                ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long),
+                ("biYPelsPerMeter", ctypes.c_long), ("biClrUsed", wintypes.DWORD),
+                ("biClrImportant", wintypes.DWORD)]
+
+
+def bitmap_header(width: int, height: int) -> BitmapInfoHeader:
+    """A 32-bit top-down bitmap of this size (BGRA rows from the top), as CreateDIBSection and GetDIBits take it."""
+    return BitmapInfoHeader(ctypes.sizeof(BitmapInfoHeader), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)

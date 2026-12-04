@@ -327,6 +327,24 @@ def _box(btype: bytes, payload: bytes) -> bytes:
     return struct.pack(">I", 8 + len(payload)) + btype + payload
 
 
+def jxl_box_list(data: bytes) -> list[tuple[bytes, bytes]]:
+    """The boxes of a JPEG XL container, as (type, payload); [] for a bare codestream or anything else."""
+    if data[:12] != _JXL_SIG:
+        return []
+    boxes, i = [], 12
+    while i + 8 <= len(data):
+        (size,) = struct.unpack(">I", data[i:i + 4])
+        btype, header = data[i + 4:i + 8], 8
+        if size == 1:
+            (size,) = struct.unpack(">Q", data[i + 8:i + 16])
+            header = 16
+        elif size == 0:                    # (the last box: to the end of the file)
+            size = len(data) - i
+        boxes.append((btype, data[i + header:i + size]))
+        i += size
+    return boxes
+
+
 def jxl_write_meta(data: bytes, meta: Meta) -> bytes:
     """Put EXIF/XMP boxes into a JPEG XL file (wrapping a bare codestream in a container)."""
     if data[:2] == b"\xff\x0a":  # bare codestream
@@ -334,18 +352,7 @@ def jxl_write_meta(data: bytes, meta: Meta) -> bytes:
             return data
         boxes = [(b"ftyp", b"jxl \x00\x00\x00\x00jxl "), (b"jxlc", data)]
     elif data[:12] == _JXL_SIG:
-        boxes, i = [], 12
-        while i + 8 <= len(data):
-            (size,) = struct.unpack(">I", data[i:i + 4])
-            btype = data[i + 4:i + 8]
-            header = 8
-            if size == 1:
-                (size,) = struct.unpack(">Q", data[i + 8:i + 16])
-                header = 16
-            elif size == 0:
-                size = len(data) - i
-            boxes.append((btype, data[i + header:i + size]))
-            i += size
+        boxes = jxl_box_list(data)
     else:
         raise ValueError("not a JPEG XL file")
 

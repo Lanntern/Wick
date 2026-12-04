@@ -180,7 +180,7 @@ class FontPlan:
 
 def _subtitle_text(src: Path, index: int) -> str:
     ffmpeg = tools.require("ffmpeg")
-    p = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(src), "-map", f"0:{index}",
+    p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(src), "-map", f"0:{index}",
                    "-c", "copy", "-f", "ass", "-"], timeout=300, check=False, text=False)
     if p.returncode != 0:
         raise RuntimeError(f"couldn't read subtitle track {index}")
@@ -197,7 +197,7 @@ def _dump(src: Path, fonts: list[StreamInfo], folder: Path) -> dict[int, Path]:
     """The attachments as files, named by stream index (the names inside the video aren't trusted)."""
     ffmpeg = tools.require("ffmpeg")
     out = {st.index: folder / f"att{st.index}{_safe_ext(st)}" for st in fonts}
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-y"]
+    args = [ffmpeg, *tools.FFMPEG_QUIET, "-y"]
     for index, path in out.items():
         args += [f"-dump_attachment:{index}", str(path)]
     args += ["-i", str(src), "-t", "0", "-f", "null", "-"]
@@ -227,7 +227,7 @@ def mp4_covers(src: Path, info: VideoInfo, folder: Path) -> FontPlan | None:
     for st in info.streams:
         if not (st.attached_pic and st.codec in ("mjpeg", "png")):
             continue
-        p = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(src), "-map", f"0:{st.index}",
+        p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(src), "-map", f"0:{st.index}",
                        "-c", "copy", "-f", "image2pipe", "-"], timeout=120, check=False, text=False)
         data = p.stdout or b""
         if p.returncode != 0 or not data:

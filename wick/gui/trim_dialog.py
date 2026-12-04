@@ -55,7 +55,7 @@ class _Frame(QThread):
         if not ffmpeg:
             return
         try:
-            p = tools.run([ffmpeg, "-nostdin", "-v", "error", "-ss", f"{self.at:.2f}", "-i", str(self.path),
+            p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{self.at:.2f}", "-i", str(self.path),
                            "-frames:v", "1", "-vf", "scale=480:-2", "-f", "image2pipe", "-c:v", "png", "-"],
                           timeout=30, check=False, text=False)
         except Exception:  # noqa: BLE001 - no picture: the times still work

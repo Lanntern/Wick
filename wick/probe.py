@@ -298,7 +298,7 @@ def detect_cadence(path: Path, info: VideoInfo, seconds: float = 3.0) -> int:
     for hw in ((["-hwaccel", "auto"],) if _hw_decode_ok else ()) + ([],):
         try:
             ffmpeg = tools.require("ffmpeg")
-            proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", *hw,
+            proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, *hw,
                               "-ss", f"{start:.2f}", "-t", f"{seconds:.2f}", "-i", str(path),
                               "-map", f"0:{info.main_video_index}", "-an", "-sn", "-vf",
                               "scale=192:-2:flags=fast_bilinear,format=gray,tblend=all_mode=difference,signalstats,"

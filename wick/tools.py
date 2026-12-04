@@ -350,6 +350,13 @@ def _has_output(f) -> bool:
         return False
 
 
+# How Wick starts ffmpeg: no banner, never reading the keyboard; QUIET adds "errors only"; JOB is an encode whose
+# output may be replaced and whose progress run_ffmpeg_progress reads from stdout.
+FFMPEG_BASE = ("-hide_banner", "-nostdin")
+FFMPEG_QUIET = (*FFMPEG_BASE, "-v", "error")
+FFMPEG_JOB = (*FFMPEG_BASE, "-y", "-v", "error", "-progress", "pipe:1", "-nostats")
+
+
 def run_ffmpeg_progress(
     args: Sequence[str | os.PathLike[str]],
     duration: float | None,

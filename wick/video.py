@@ -209,7 +209,7 @@ def find_duplicate_subtitles(src: Path, info: VideoInfo) -> None:
                     key=lambda t: (t.codec not in ("ass", "ssa"), t.index))
     ffmpeg = tools.require("ffmpeg")
     for t in tracks:
-        p = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(src), "-map", f"0:{t.index}",
+        p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(src), "-map", f"0:{t.index}",
                        "-f", "srt", "-"], timeout=300, check=False)
         if p.returncode != 0 or not (p.stdout or "").strip():
             continue
@@ -254,7 +254,7 @@ def analyse_audio(src: Path, info: VideoInfo, s: VideoSettings, mp4: bool) -> No
 
 def _silent(src: Path, index: int) -> bool:
     ffmpeg = tools.require("ffmpeg")
-    p = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-i", str(src), "-map", f"0:{index}", "-af", "volumedetect",
+    p = tools.run([ffmpeg, *tools.FFMPEG_BASE, "-i", str(src), "-map", f"0:{index}", "-af", "volumedetect",
                    "-f", "null", "-"], timeout=3600, check=False)
     m = re.search(r"max_volume:\s*(-?inf|-?[0-9.]+) dB", p.stderr or "")
     return p.returncode == 0 and m is not None and (m.group(1).endswith("inf") or float(m.group(1)) <= -60.0)
@@ -346,7 +346,7 @@ def detect_bars(src: Path, info: VideoInfo, cancel: threading.Event | None = Non
     for at in points:
         if cancel is not None and cancel.is_set():
             raise tools.Cancelled()
-        proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-ss", f"{at:.2f}", "-i", str(src), "-t", "2",
+        proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, "-ss", f"{at:.2f}", "-i", str(src), "-t", "2",
                           "-map", f"0:{info.main_video_index}", "-vf", "cropdetect=limit=0.094:round=2:reset=0",
                           "-f", "null", "-"], timeout=300, check=False)
         crops = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", proc.stderr or "")
@@ -407,7 +407,7 @@ def noise_sigma(src: Path, info: VideoInfo, cancel: threading.Event | None = Non
         if cancel is not None and cancel.is_set():
             raise tools.Cancelled()
         at = info.duration * (0.15 + 0.7 * i / max(1, GRAIN_SAMPLES - 1))
-        proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{at:.3f}", "-i", str(src),
+        proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{at:.3f}", "-i", str(src),
                           "-map", f"0:{info.main_video_index}", "-frames:v", "1",
                           "-vf", f"crop={w}:{h},format=gray", "-f", "rawvideo", "-"], timeout=300, check=False,
                          text=False)
@@ -516,7 +516,7 @@ def _input_args(src: Path, segment, progress: bool, hw_decode: bool, video_from:
                 pictures: dict[int, Any]) -> tuple[list[str], dict[int, int]]:
     """ffmpeg and its inputs: the source (or a part of it), the already-encoded video, smaller cover pictures.
     Also, for each cover stream, the input it now comes from."""
-    args = [tools.require("ffmpeg"), "-hide_banner", "-nostdin", "-y", "-v", "error"]
+    args = [tools.require("ffmpeg"), *tools.FFMPEG_QUIET, "-y"]
     if progress:
         args += ["-progress", "pipe:1", "-nostats"]
     if hw_decode:
@@ -708,7 +708,7 @@ def screen_recording(src: Path, info: VideoInfo, cancel: threading.Event | None 
         if cancel is not None and cancel.is_set():
             raise tools.Cancelled()
         w, h = info.width, info.height
-        p = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{info.duration * at:.2f}", "-i",
+        p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{info.duration * at:.2f}", "-i",
                        str(src), "-map", f"0:{info.main_video_index}", "-frames:v", "1", "-f", "rawvideo",
                        "-pix_fmt", "gray", "-"], timeout=120, check=False, text=False)
         frame = np.frombuffer(p.stdout or b"", dtype=np.uint8)
@@ -963,7 +963,7 @@ _DEFAULT_AUDIO_BPS = 160_000  # when the source audio bitrate isn't known
 
 def _frame_png(path: Path, at: float, stream: str, vf: str = "") -> bytes:
     ffmpeg = tools.require("ffmpeg")
-    proc = tools.run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{max(0.0, at):.3f}", "-i",
+    proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{max(0.0, at):.3f}", "-i",
                       str(path), "-map", stream, *(["-vf", vf] if vf else []), "-frames:v", "1", "-f", "image2pipe",
                       "-c:v", "png", "-"], timeout=300, text=False)
     if not proc.stdout:
@@ -975,7 +975,7 @@ def _frame_sequence(path: Path, stream: str, folder: Path, prefix: str, count: i
                     start: float | None = None, vf: str = "") -> list[Path]:
     """``count`` evenly spaced frames (PNG files) from the first ``length`` seconds (after ``start``)."""
     ffmpeg = tools.require("ffmpeg")
-    args = [ffmpeg, "-hide_banner", "-nostdin", "-v", "error"]
+    args = [ffmpeg, *tools.FFMPEG_QUIET]
     if start is not None:
         args += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}"]
     chain = ",".join(x for x in (vf, f"fps={count / length:.6f}") if x)
@@ -1397,7 +1397,7 @@ def _decode_check(path: Path, seek: list[str]) -> tuple[int, list[str]]:
     """Decode 3 s of the first video track (``-t 3``: the start, ``-sseof -3``: the end): the exit code and what
     FFmpeg reported at error level."""
     pre, post = (seek, []) if seek[0] == "-sseof" else ([], seek)
-    proc = tools.run([tools.require("ffmpeg"), "-hide_banner", "-nostdin", "-v", "error", *pre, "-i", str(path),
+    proc = tools.run([tools.require("ffmpeg"), *tools.FFMPEG_QUIET, *pre, "-i", str(path),
                       *post, "-map", "0:v:0", "-f", "null", "-"], timeout=300, check=False)
     return proc.returncode, [line.strip() for line in (proc.stderr or "").splitlines() if line.strip()]
 
