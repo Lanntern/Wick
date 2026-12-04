@@ -5,6 +5,7 @@ read as well (CI runs as administrator).
 """
 
 import gzip
+import logging
 import os
 import shutil
 import tempfile
@@ -85,13 +86,22 @@ def test_not_ntfs_is_refused(tmp_path):
         ntfs.Volume(fh)
 
 
-def _read_real_drive(folder: str, at_least: int) -> None:
-    """Read the file table of the drive ``folder`` is on, through Windows, and find a file made just now."""
+def _read_real_drive(folder: str, at_least: int, record_property) -> None:
+    """Read the file table of the drive ``folder`` is on, through Windows, and find a file made just now. How many
+    records and how long go into the test results (CI keeps them: the reading speed on a real drive)."""
+    import time
+
     with tempfile.NamedTemporaryFile(dir=folder, suffix=".jpg", delete=False) as t:
         t.write(b"x" * 12345)
     try:
+        started = time.perf_counter()
         with ntfs.open_volume(ntfs.drive_of(Path(t.name))) as f:
             tree = ntfs.read_tree(f)
+        seconds = time.perf_counter() - started
+        record_property("ntfs_records", len(tree.nodes))
+        record_property("ntfs_seconds", round(seconds, 2))
+        logging.getLogger(__name__).warning("NTFS: %d records in %.1f s (%.1f µs each)", len(tree.nodes), seconds,
+                                            seconds / max(1, len(tree.nodes)) * 1e6)
         parts = list(Path(os.path.realpath(t.name)).parts[1:])
         found = tree.find(parts)
         assert found is not None and tree.nodes[found].size == 12345
@@ -101,19 +111,19 @@ def _read_real_drive(folder: str, at_least: int) -> None:
 
 
 @pytest.mark.skipif(os.name != "nt" or not ntfs.is_admin(), reason="needs Windows, as administrator")
-def test_a_real_ntfs_drive():
+def test_a_real_ntfs_drive(record_property):
     """CI makes a small NTFS drive and sets WICK_NTFS_DIR: the same reading as below, in seconds."""
     folder = os.environ.get("WICK_NTFS_DIR")
     if not folder or not os.path.isdir(folder):
         pytest.skip("needs a small NTFS drive (WICK_NTFS_DIR)")
-    _read_real_drive(folder, at_least=10)
+    _read_real_drive(folder, at_least=10, record_property=record_property)
 
 
 @pytest.mark.runs_long       # (about 90 s on CI's runner: started first, so the other workers finish around it)
 @pytest.mark.skipif(os.name != "nt" or not ntfs.is_admin(), reason="needs Windows, as administrator")
-def test_the_real_system_drive():
+def test_the_real_system_drive(record_property):
     """C:'s whole file table (millions of records on CI's runner). Main and version tags only (WICK_THOROUGH):
     pull requests read the small drive above."""
     if not os.environ.get("WICK_THOROUGH"):
         pytest.skip("the whole system drive is read on main and version tags (WICK_THOROUGH)")
-    _read_real_drive(os.environ.get("TEMP") or tempfile.gettempdir(), at_least=10000)
+    _read_real_drive(os.environ.get("TEMP") or tempfile.gettempdir(), at_least=10000, record_property=record_property)
