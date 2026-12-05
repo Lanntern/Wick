@@ -263,15 +263,15 @@ def old_folders(roots: list[Path], cancel: threading.Event | None = None, now: f
                 return found
             total = packed = 0
             newest = 0.0
-            for dirpath, _dirs, files in os.walk(folder):
-                for name in files:
+            for d in walk.folders([folder]):
+                for e in d.files():
                     try:
-                        st = os.stat(os.path.join(dirpath, name), follow_symlinks=False)
+                        st = e.stat(follow_symlinks=False)
                     except OSError:
                         continue
                     total += st.st_size
                     newest = max(newest, st.st_mtime)
-                    if os.path.splitext(name)[1].lower() in _PACKED:
+                    if os.path.splitext(e.name)[1].lower() in _PACKED:
                         packed += st.st_size
                 if newest >= cutoff:
                     break

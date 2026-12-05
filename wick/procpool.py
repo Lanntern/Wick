@@ -52,7 +52,7 @@ def call(fn, *args):
     if pool is not None:
         try:
             return pool.submit(fn, *args).result()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             from concurrent.futures.process import BrokenProcessPool
 
             if not isinstance(e, (BrokenProcessPool, OSError, PermissionError, EOFError)):
@@ -83,7 +83,7 @@ def stop(pool) -> None:
             if p.is_alive():
                 p.kill()
                 p.join(2)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - a worker process that already ended raises varied errors on join/kill
             ignored("procpool: stopping a worker")
 
 

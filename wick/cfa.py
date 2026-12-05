@@ -78,7 +78,7 @@ def _default_folders() -> list[Path]:
         from .cleanup.common import known_folder  # (redirected folders: OneDrive's Pictures...)
 
         out += [p for n in names if (p := known_folder(n)) is not None]
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("cfa._default_folders")
     return out

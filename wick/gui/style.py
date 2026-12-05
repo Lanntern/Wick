@@ -157,7 +157,7 @@ def high_contrast_active() -> bool:
         hc.cbSize = ctypes.sizeof(HIGHCONTRAST)
         if ctypes.windll.user32.SystemParametersInfoW(0x42, hc.cbSize, ctypes.byref(hc), 0):  # SPI_GETHIGHCONTRAST
             return bool(hc.dwFlags & 1)  # HCF_HIGHCONTRASTON
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("gui.style.high_contrast_active")
     return False
@@ -465,7 +465,6 @@ def icon(name: str, color: str | None = None, _size: int = 20) -> QIcon:
 # Qt stylesheets need files for arrows/indicators; they're generated per theme.
 
 def _asset(name: str, svg: str) -> str:
-
     from ..journal import data_dir
 
     folder = data_dir() / "ui"            # (in the app's own folder: removed with it, never left in %TEMP%)
@@ -722,7 +721,7 @@ _POLISH_CLASSES = {"QComboBoxPrivateContainer", "QTipLabel"}
 
 
 @lru_cache(maxsize=1)
-def _POLISH_TYPES():  # noqa: N802
+def _POLISH_TYPES():
     from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QMenu
 
     return (QComboBox, QAbstractSpinBox, QMenu)
@@ -776,7 +775,7 @@ class _PopupFilter(QObject):
     """Windows: round each popup's native window when it's shown (only popups get this filter)."""
 
     @safe_filter
-    def eventFilter(self, obj, ev):  # noqa: N802
+    def eventFilter(self, obj, ev):
         if ev.type() == QEvent.Type.Show:
             _native_round_corners(obj, small=obj.metaObject().className() == "QTipLabel")
         return False
@@ -787,7 +786,7 @@ class _InnerNames(QObject):
     focused (names are often set after the widget is styled, so this is done when it matters)."""
 
     @safe_filter
-    def eventFilter(self, obj, ev):  # noqa: N802
+    def eventFilter(self, obj, ev):
         if ev.type() in (QEvent.Type.Show, QEvent.Type.FocusIn) and not obj.accessibleName():
             from PySide6.QtWidgets import QAbstractSpinBox, QComboBox
 
@@ -821,7 +820,7 @@ def _app_style():
     from PySide6.QtWidgets import QProxyStyle, QStyleFactory
 
     class AppStyle(QProxyStyle):
-        def polish(self, arg):  # noqa: D401 - Qt override (QWidget / QPalette / QApplication overloads)
+        def polish(self, arg):
             if isinstance(arg, QWidget):
                 _polish_widget(arg)
             return super().polish(arg)
@@ -842,7 +841,7 @@ def _native_round_corners(w: QWidget, small: bool = False) -> None:
         dwm.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))   # CORNER_PREFERENCE
         none = ctypes.c_uint(0xFFFFFFFE)                # DWMWA_COLOR_NONE: our own 1 px border stays
         dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(none), ctypes.sizeof(none))   # BORDER_COLOR
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("gui.style._native_round_corners")
 
@@ -872,7 +871,7 @@ class _FocusVisible(QObject):
             w.update()
 
     @safe_filter
-    def eventFilter(self, obj, ev):  # noqa: N802
+    def eventFilter(self, obj, ev):
         kind = ev.type()
         if kind == QEvent.Type.FocusIn and isinstance(obj, QWidget):
             self._mark(obj, ev.reason() in self._KEYBOARD)
@@ -941,7 +940,7 @@ class _TipCard(QWidget):
         self._watch = QTimer(self, interval=120)
         self._watch.timeout.connect(self._check_pointer)
 
-    def paintEvent(self, _e) -> None:  # noqa: N802
+    def paintEvent(self, _e) -> None:
         t = tokens()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -1024,7 +1023,7 @@ class _Tooltips(QObject):
 
     WIDE = 420      # wider than this (rows, long fields): centered on the pointer instead of the whole thing
 
-    def eventFilter(self, obj, ev):  # noqa: N802
+    def eventFilter(self, obj, ev):
         kind = ev.type()
         if kind == QEvent.Type.ToolTip and isinstance(obj, QWidget):
             from PySide6.QtWidgets import QAbstractItemView

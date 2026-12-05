@@ -37,7 +37,6 @@ class Unsupported(NotWorthIt):
 
 
 def pdf_available() -> bool:
-
     return importlib.util.find_spec("pikepdf") is not None
 
 
@@ -74,7 +73,7 @@ def shrink_png(data: bytes) -> bytes:
         import oxipng
 
         out = oxipng.optimize_from_memory(data, level=3)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a third-party parser raises its own errors on damaged files
         ignored("documents: oxipng")
         return data
     return out if len(out) < len(data) and same_pixels(data, out) else data
@@ -102,7 +101,7 @@ def reduce_picture(data: bytes, ext: str, long_edge: int) -> bytes:
                 small.save(buf, "PNG", optimize=True)
                 return min(shrink_png(buf.getvalue()), data, key=len)
             out = buf.getvalue()
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - Pillow raises many kinds of error on damaged or unusual pictures
         ignored("documents: shrinking a picture")
         return data
     return out if len(out) < len(data) else data
@@ -304,7 +303,7 @@ def _verify_office(src: Path, out: Path, pkg, lossless: bool) -> None:
             try:
                 with Image.open(io.BytesIO(new)) as im:
                     im.load()
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 raise VerificationFailed(f"Picture {ia.filename} doesn't open") from e
             if lossless and ib.filename not in pkg.cropped and not same_pixels(old, new):
                 raise VerificationFailed(f"Picture {ia.filename} looks different")
@@ -326,7 +325,7 @@ def pdf_problem(path: Path) -> str:
                     return "Digitally signed: any change would break the signature"
     except pikepdf.PasswordError:
         return "Password-protected"
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 - a third-party parser raises its own errors on damaged files
         return f"Can't be read as a PDF ({type(e).__name__})"
     return ""
 
@@ -335,7 +334,7 @@ def _pdfa_part(pdf) -> int:
     try:
         with pdf.open_metadata() as meta:
             return int(meta.get("pdfaid:part", 0) or 0)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a third-party parser raises its own errors on damaged files
         from wick.log import ignored
         ignored("documents._pdfa_part")
         return 0

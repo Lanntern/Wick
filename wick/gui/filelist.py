@@ -3,7 +3,9 @@ and the context menu for files."""
 
 from __future__ import annotations
 
+import math
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -130,7 +132,7 @@ class ColumnFitter(QObject):
             header.save_widths()
 
     @safe_filter
-    def eventFilter(self, _obj, ev):  # noqa: N802
+    def eventFilter(self, _obj, ev):
         if ev.type() == QEvent.Type.Resize:
             self.fit_soon()
         return False
@@ -333,7 +335,7 @@ class ListPlaceholder(QWidget):
         self.update(self._ring_rect())  # only the ring: the message doesn't change 60 times a second
 
     @safe_filter
-    def eventFilter(self, _obj, ev):  # noqa: N802
+    def eventFilter(self, _obj, ev):
         if ev.type() == QEvent.Type.Resize and not self.isHidden():  # also while its page isn't shown yet
             self.setGeometry(self.view.viewport().rect())
         return False
@@ -347,8 +349,6 @@ class ListPlaceholder(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         cx, cy = self.width() / 2, self.height() / 2 - Space.L
         if self.loading:
-            import math
-
             r = Space.L
             ms = self.clock.elapsed()
             angle = (ms * 0.36) % 360  # one turn a second
@@ -418,7 +418,7 @@ class _KeyboardList(QObject):
         return True
 
     @safe_filter
-    def eventFilter(self, obj, ev):  # noqa: N802
+    def eventFilter(self, obj, ev):
         if (
             obj is self.view
             and ev.type() == QEvent.Type.KeyPress
@@ -598,8 +598,6 @@ def open_file(path: Path) -> None:
 def open_bin() -> None:
     """The Recycle Bin (Windows) or the Trash, in the file manager."""
     if sys.platform == "win32":
-        import subprocess
-
         from ..tools import windows_program
 
         subprocess.Popen([windows_program("explorer.exe"), "shell:RecycleBinFolder"])

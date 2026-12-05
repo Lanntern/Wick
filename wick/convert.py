@@ -335,7 +335,6 @@ def convert_image(src: Path, kind: str, info, target: str, opts: ConvertOptions,
             return _turn_jpeg(src, opts)
         if kind not in KEEP_TARGET:
             raise ValueError(f"A {kind.upper()} file can't be saved in its own format here. Choose another format.")
-        import dataclasses
 
         target = KEEP_TARGET[kind]
         exact = bool(getattr(info, "lossless_source", False))
@@ -603,7 +602,7 @@ def _make_icon_or_svg(ctx: Ctx, target: str, opts: ConvertOptions) -> None:
                     raise VerificationFailed(f"The icon's largest picture is {im.size}")
         except VerificationFailed:
             raise
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             raise VerificationFailed(f"The icon can't be opened ({e})") from e
         return
     made = (icons.make_cur if target == "cur" else
@@ -614,7 +613,7 @@ def _make_icon_or_svg(ctx: Ctx, target: str, opts: ConvertOptions) -> None:
         try:
             with Image.open(ctx.out) as im:
                 im.load()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             raise VerificationFailed(f"The icon can't be opened ({e})") from e
     if got != sorted(made):
         raise VerificationFailed(f"The icon holds {got}, expected {sorted(made)}")

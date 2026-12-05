@@ -80,7 +80,7 @@ def _dms(v) -> float | None:
     try:
         d, m, s = (float(x) for x in v)
         return d + m / 60 + s / 3600
-    except Exception:  # noqa: BLE001
+    except (TypeError, ValueError, ZeroDivisionError):
         from wick.log import ignored
         ignored("metaclean._dms")
         return None
@@ -94,7 +94,7 @@ def _summarize_exif(exif: bytes | None, s: MetaSummary) -> None:
     ex = Image.Exif()
     try:
         ex.load(md.EXIF_HEADER + exif)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - Pillow raises many kinds of error on damaged or unusual pictures
         from wick.log import ignored
         ignored("metaclean._summarize_exif")
         return
@@ -197,7 +197,7 @@ def _jxl_boxes(data: bytes) -> tuple[bytes | None, bytes | None, bool]:
                     exif = inner[4:]
                 else:
                     xmp = inner
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - brotli raises its own error type on damaged data
                 from wick.log import ignored
                 ignored("metaclean._jxl_boxes")
     return exif, xmp, jbrd

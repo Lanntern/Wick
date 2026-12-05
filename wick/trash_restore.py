@@ -174,7 +174,7 @@ def _freedesktop_candidates(original: Path, bins: list[tuple[Path, Path | None]]
 # ---------------------------------------------------------------- API
 
 def find_trashed(original: Path, not_before: float = 0.0, bins=None) -> TrashedItem | None:
-    """The most recently trashed copy of ``original`` deleted at/after ``not_before``.
+    """The trashed copy of ``original`` deleted closest to ``not_before`` (just after it, usually; see _closest).
 
     ``bins`` overrides the bin locations (for tests).
     """
@@ -186,9 +186,21 @@ def find_trashed(original: Path, not_before: float = 0.0, bins=None) -> TrashedI
         items = _windows_candidates(original, bins if bins is not None else _windows_bins(original))
     else:
         items = _freedesktop_candidates(original, bins if bins is not None else _freedesktop_bins(original))
-    # Clock skew / second-granularity timestamps: allow a little slack.
-    items = [i for i in items if i.deleted_at >= not_before - 120]
-    return max(items, key=lambda i: i.deleted_at, default=None)
+    return _closest(items, not_before)
+
+
+SLACK = 120          # seconds: clock skew and second-granularity deletion times
+WITHIN = 3600        # an item deleted this long after ``not_before`` was put there by something else
+
+
+def _closest(items: list[TrashedItem], not_before: float) -> TrashedItem | None:
+    """The item deleted at ``not_before`` (when a change sent it there), not just the newest: the same path can be
+    in the bin several times (a file compressed under its own name twice: undoing the first run must bring back
+    the true original, not the first run's result that the second run sent there)."""
+    if not not_before:
+        return max(items, key=lambda i: i.deleted_at, default=None)
+    near = [i for i in items if not_before - SLACK <= i.deleted_at <= not_before + WITHIN]
+    return min(near, key=lambda i: abs(i.deleted_at - not_before), default=None)
 
 
 def _all_windows(bins: list[Path]) -> list[TrashedItem]:
@@ -283,7 +295,7 @@ def index(originals, bins=None) -> dict[str, list[TrashedItem]]:
 
 def in_index(idx: dict[str, list[TrashedItem]], original, not_before: float = 0.0) -> bool:
     key = os.path.normcase(os.path.normpath(str(original)))
-    return any(i.deleted_at >= not_before - 120 for i in idx.get(key, ()))
+    return _closest(list(idx.get(key, ())), not_before) is not None
 
 
 def restore(item: TrashedItem) -> None:
@@ -293,8 +305,6 @@ def restore(item: TrashedItem) -> None:
     try:
         os.rename(item.data_path, item.original)
     except OSError:
-        import shutil
-
         shutil.move(str(item.data_path), str(item.original))
     _forget_meta(item)
 

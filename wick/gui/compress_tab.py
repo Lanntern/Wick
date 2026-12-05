@@ -81,7 +81,7 @@ HIDE_ORDER = (C_CREATED, C_MODIFIED, C_TYPE, C_FOLDER, C_EST, C_INFO)   # first 
 
 
 class _ElideRight(QStyledItemDelegate):
-    def initStyleOption(self, option, index) -> None:  # noqa: N802
+    def initStyleOption(self, option, index) -> None:
         super().initStyleOption(option, index)
         option.textElideMode = Qt.TextElideMode.ElideRight
 
@@ -383,7 +383,7 @@ class CompressTab(QWidget):
                 set_compact(b, True)
 
     @safe_filter
-    def eventFilter(self, obj, ev):  # noqa: N802
+    def eventFilter(self, obj, ev):
         from PySide6.QtCore import QEvent
 
         if obj is self.table.viewport() and ev.type() == QEvent.Type.Resize:
@@ -563,7 +563,6 @@ class CompressTab(QWidget):
         self.update_summary()
 
     def _update_breakdown(self) -> None:
-
         rows = [
             r for r in self.model.rows if r.checked and r.plan.convert and not (r.result and r.result.status == DONE)
         ]
@@ -1014,7 +1013,6 @@ class CompressTab(QWidget):
             )
         pickable = [x for x in rows if x.plan.convert and not (x.result and x.result.status == DONE)]
         if pickable and not self.busy():
-
             def check(on: bool):
                 for x in pickable:
                     src = self.model.index(self.model.rows.index(x), C_CHECK)
@@ -1035,7 +1033,6 @@ class CompressTab(QWidget):
                 and type_label(x.entry.path, x.entry.kind) == label
             ]
             if len(same) > 1:
-
                 def by_type(on: bool):
                     for x in same:
                         self.model.setData(

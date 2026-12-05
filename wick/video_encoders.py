@@ -134,7 +134,7 @@ def _clip_size(ffmpeg: str, encoder: str, args: list[str]) -> int | None:
         proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-f", "lavfi", "-i", _TEST_CLIP,
                           "-c:v", encoder, *args, "-pix_fmt", "nv12", "-f", "nut", "-"],
                          timeout=120, check=False, text=False)
-    except Exception:  # noqa: BLE001
+    except tools.RUN_ERRORS:
         from wick.log import ignored
         ignored("video._clip_size")
         return None

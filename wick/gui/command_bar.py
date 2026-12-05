@@ -64,7 +64,7 @@ class CommandBar(QDialog):
         if self.list.count():
             self.list.setCurrentRow(0)
 
-    def eventFilter(self, obj, ev):  # noqa: N802 - arrow keys move through the list while typing
+    def eventFilter(self, obj, ev):
         from PySide6.QtCore import QEvent
 
         if obj is self.field and ev.type() == QEvent.Type.KeyPress and ev.key() in (Qt.Key.Key_Down, Qt.Key.Key_Up):

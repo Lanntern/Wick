@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import json
 import os
 import shutil
@@ -294,14 +295,12 @@ def cmd_undo(a: argparse.Namespace) -> int:
 
 
 def cmd_presets(_a: argparse.Namespace) -> int:
-
     for name in presets.names():
         print(f"{name}\n    {presets.description(name)}")
     return 0
 
 
 def cmd_tools(_a: argparse.Namespace) -> int:
-
     for name, path in tools.tool_status().items():
         print(f"{name:8} {path or 'MISSING'}")
     print()
@@ -365,7 +364,6 @@ def _installer_setup(args: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-
     args = sys.argv[1:] if argv is None else argv
     if args and args[0] == "mcp":       # an AI agent's connection (stdio): before anything touches stdout
         from .mcp_server import main as mcp_main
@@ -374,9 +372,9 @@ def main(argv: list[str] | None = None) -> int:
 
     # The windowed .exe has no console: give print() somewhere harmless to write.
     if sys.stdout is None:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:
-        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
     # Windows consoles/pipes default to a legacy code page: "→" or "åäö" in a path
     # must never crash the program.
     for stream in (sys.stdout, sys.stderr):
@@ -386,15 +384,12 @@ def main(argv: list[str] | None = None) -> int:
             pass
     trace = os.environ.get("WICK_TRACE")
     if trace:  # diagnostics: dump every thread's stack periodically
-        import faulthandler
-
-        faulthandler.dump_traceback_later(20, repeat=True, file=open(trace, "a", encoding="utf-8"))  # noqa: SIM115
+        faulthandler.dump_traceback_later(20, repeat=True, file=open(trace, "a", encoding="utf-8"))
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "--uninstall-cleanup":   # the uninstaller: undo what the app added to Windows
         from .gui import integration, jumplist, toasts
 
         def old_temp_files() -> None:          # (versions before 0.2.0 kept their UI images in %TEMP%)
-
             shutil.rmtree(os.path.join(tempfile.gettempdir(), "wick-ui"), ignore_errors=True)
 
         for undo in (lambda: integration.uninstall_context_menu(wait=True), lambda: integration.set_autostart(False),
@@ -424,6 +419,16 @@ def main(argv: list[str] | None = None) -> int:
         from .gui.app import main as gui_main
         return gui_main(argv)
 
+    a = build_parser().parse_args(argv)
+    if a.cmd in ("run", "undo"):
+        from .log import setup as setup_log
+
+        setup_log()
+    return cast(int, a.func(a))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The command line's commands and options (also checked against the documented examples)."""
     ap = argparse.ArgumentParser(prog="wick", description="Compress images, videos and audio safely.")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -461,9 +466,4 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("paths", nargs="*")
     p.set_defaults(func=lambda a: __import__("wick.gui.app", fromlist=["main"]).main(a.paths))
 
-    a = ap.parse_args(argv)
-    if a.cmd in ("run", "undo"):
-        from .log import setup as setup_log
-
-        setup_log()
-    return cast(int, a.func(a))
+    return ap

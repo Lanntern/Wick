@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from wick import APP_NAME, DESCRIPTION, __version__  # noqa: E402
+from wick import APP_NAME, DESCRIPTION, __version__
 
 
 def version_tuple(version: str) -> tuple[int, int, int, int]:

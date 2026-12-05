@@ -1,0 +1,40 @@
+name: Docs
+
+# The main workflow skips changes that only touch docs, so this checks them against the code on their own:
+# documented commands parse, the MCP tool table matches the server, paths and links exist.
+on:
+  push:
+    branches: [main]
+    paths: ["**.md", ".github/workflows/docs.yml"]
+  pull_request:
+    paths: ["**.md", ".github/workflows/docs.yml"]
+
+permissions:
+  contents: read
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  UV_SYSTEM_PYTHON: "1"
+
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          version: "0.13.9"
+          enable-cache: true
+          cache-dependency-glob: |
+            requirements*.txt
+            .github/requirements-*.txt
+      - name: Install (exact versions from requirements.txt, checksums enforced)
+        run: |
+          uv pip install --require-hashes -r requirements.txt
+          uv pip install -r .github/requirements-lint.txt
+      - name: Docs match the code
+        run: python -m pytest -q -p no:cacheprovider tests/test_repo_rules.py

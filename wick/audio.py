@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import re
 import struct
 import threading
@@ -121,13 +122,11 @@ def cover_metadata(src: Path, info: AudioInfo, folder: Path | None = None) -> Pa
         return None
     data = _smaller(data)
     try:
-        import io
-
         from PIL import Image
 
         with Image.open(io.BytesIO(data)) as im:
             w, h = im.size
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - Pillow raises many kinds of error on damaged or unusual pictures
         ignored("audio: size of embedded cover art")
         w = h = 0
     m = mime.encode()
@@ -424,8 +423,6 @@ def trim_padding(src: Path, dst: Path) -> int:
         blocks[-1][0] |= 0x80
         new = b"fLaC" + b"".join(bytes(b) for b in blocks) + data[pos:]
     elif data[:3] == b"ID3":
-        import io
-
         parsed = _id3(io.BytesIO(data), data[:10])
         if parsed is None:
             return 0

@@ -104,14 +104,13 @@ def has_vmaf() -> bool:
     try:
         out = tools.run([ffmpeg, "-hide_banner", "-filters"], timeout=30, check=False).stdout
         return " libvmaf " in out
-    except Exception:  # noqa: BLE001
+    except tools.RUN_ERRORS:
         from wick.log import ignored
         ignored("quality.has_vmaf")
         return False
 
 
 def _python_ssimulacra2_available() -> bool:
-
     return importlib.util.find_spec("numpy") is not None
 
 
@@ -135,7 +134,7 @@ def _metric_works(metric: str) -> bool:
             return tools.find_tool("butteraugli_main") is not None
         if metric == "SSIMULACRA2-video":
             return image_metric() == "SSIMULACRA2"
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a metric's self-test runs encoders and libraries; on failure, it's unavailable
         from wick.log import ignored
         ignored("quality._metric_works")
         return False

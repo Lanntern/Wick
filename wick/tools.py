@@ -111,7 +111,7 @@ def _considerate(proc: subprocess.Popen[Any]) -> None:
 
             eco = Throttle(1, 0x1, 0x1)                     # PROCESS_POWER_THROTTLING_EXECUTION_SPEED: on
             k.SetProcessInformation(handle, 4, ctypes.byref(eco), ctypes.sizeof(eco))   # ProcessPowerThrottling
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("tools._considerate")
 
@@ -160,7 +160,7 @@ def lower_thread_priority() -> None:
             # (Linux only: there a thread's id works as a process id. On macOS it doesn't, and could name some
             # other process; the encoders' own processes are already started at low priority there.)
             os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("tools.lower_thread_priority")
 
@@ -186,6 +186,11 @@ class ToolError(RuntimeError):
 
 class Cancelled(Exception):
     """Raised when the user cancels while a tool is running."""
+
+
+# What running a program can raise (tools.run / require): it can't start, times out, fails, isn't installed, or
+# the job it belongs to was stopped. For probes whose answer is "no" on any of these.
+RUN_ERRORS = (OSError, subprocess.SubprocessError, ToolError, ToolMissing, Cancelled)
 
 
 def windows_program(name: str) -> str:
@@ -293,7 +298,6 @@ def run(
     check: bool = True,
     text: bool = True,
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
-
     cancel = getattr(_cancel_context, "event", None)
     if cancel is not None and cancel.is_set():
         raise Cancelled()
