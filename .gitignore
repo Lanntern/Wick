@@ -13,3 +13,4 @@ dist/
 coverage.xml
 htmlcov/
 /native/mft/target/
+.hypothesis/

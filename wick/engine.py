@@ -755,8 +755,12 @@ class _Job:
             log.info("Starting %s: %s", self.tool or "compression", entry.path)
             self.events.file_started(entry)
             with steps.reporting(functools.partial(self.events.file_step, entry)):
-                r = self.processor(entry, plan, self.s, self.writer, self.cancel,
-                                   functools.partial(self.events.file_progress, entry))
+                try:
+                    r = self.processor(entry, plan, self.s, self.writer, self.cancel,
+                                       functools.partial(self.events.file_progress, entry))
+                except BaseException:
+                    self.cancel.set()      # (here, not only in run_all: this thread is free for the next file now)
+                    raise
                 if r.status == FAILED and not r.step:
                     r.step = steps.last()
         with self.lock:

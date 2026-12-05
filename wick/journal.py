@@ -122,6 +122,9 @@ class RunWriter:
         self.run = Run(_new_run_id(self.recording), time.time(), str(root), settings)
         self.path = runs_dir() / f"{self.run.run_id}.jsonl"
         self._lock = threading.Lock()
+        self._order = threading.Lock()          # (numbering and writing a record are one step)
+        self._numbers: dict[int, int] = {}
+        self._added = 0
         self._append({"type": "run", "run_id": self.run.run_id, "started": self.run.started,
                       "root": self.run.root, "settings": settings}, sync=True)
 
@@ -154,19 +157,24 @@ class RunWriter:
     def add(self, rec: FileRecord) -> None:
         """Record a change. Written before the change is made (engine.place_output), so a crash or a failed
         write never leaves an original in the bin that history doesn't know about."""
-        self._append({"type": "file", **asdict(rec)})
-        self.run.files.append(rec)
+        with self._order:
+            self._numbers[id(rec)] = self._added       # (the nth "file" line: how void and amend name it)
+            self._added += 1
+            self._append({"type": "file", **asdict(rec)})
+            self.run.files.append(rec)
 
     def void(self, rec: FileRecord) -> None:
         """The change recorded by ``add`` didn't happen after all (it failed and was put back)."""
-        self.run.files = [f for f in self.run.files if f is not rec]
-        self._append({"type": "void", "original": rec.original})
+        with self._order:
+            self.run.files = [f for f in self.run.files if f is not rec]
+            self._append({"type": "void", "original": rec.original, "n": self._numbers.pop(id(rec), None)})
 
     def amend(self, rec: FileRecord, **fields: Any) -> None:
         """Change a recorded change's details (the original was moved after the result was saved)."""
-        for k, v in fields.items():
-            setattr(rec, k, v)
-        self._append({"type": "amend", "original": rec.original, **fields})
+        with self._order:
+            for k, v in fields.items():
+                setattr(rec, k, v)
+            self._append({"type": "amend", "original": rec.original, "n": self._numbers.get(id(rec)), **fields})
 
 
 def mark_undone(run_id: str, original: str, note: str) -> None:
@@ -181,6 +189,7 @@ def mark_undone(run_id: str, original: str, note: str) -> None:
 def load_run(path: Path) -> Run | None:
     run = None
     by_original: dict[str, FileRecord] = {}
+    numbered: list[FileRecord] = []          # every "file" line, in order (void and amend name one by number)
     try:
         lines = path.read_text("utf-8").splitlines()
     except OSError:
@@ -197,23 +206,37 @@ def load_run(path: Path) -> Run | None:
             known = {k: v for k, v in obj.items() if k in FileRecord.__dataclass_fields__}
             rec = FileRecord(**known)
             run.files.append(rec)
+            numbered.append(rec)
             by_original[rec.original] = rec
         elif t == "undo" and obj.get("original") in by_original:
             rec = by_original[obj["original"]]
             rec.undone = True
             rec.undo_note = obj.get("note", "")
-        elif t == "void" and run is not None and obj.get("original") in by_original:
-            gone = by_original.pop(obj["original"])
-            run.files = [f for f in run.files if f is not gone]
-            earlier = [f for f in run.files if f.original == gone.original]
-            if earlier:
-                by_original[gone.original] = earlier[-1]
-        elif t == "amend" and obj.get("original") in by_original:
-            rec = by_original[obj.pop("original")]
-            for k, v in obj.items():
-                if k in FileRecord.__dataclass_fields__:
-                    setattr(rec, k, v)
+        elif t in ("void", "amend") and run is not None:
+            named = _named(obj, numbered, by_original)
+            if named is None:
+                continue
+            if t == "amend":
+                for k, v in obj.items():
+                    if k in FileRecord.__dataclass_fields__ and k != "original":
+                        setattr(named, k, v)
+                continue
+            run.files = [f for f in run.files if f is not named]
+            if by_original.get(named.original) is named:
+                del by_original[named.original]
+                earlier = [f for f in run.files if f.original == named.original]
+                if earlier:
+                    by_original[named.original] = earlier[-1]
     return run
+
+
+def _named(obj: dict[str, Any], numbered: list[FileRecord], by_original: dict[str, FileRecord]) -> FileRecord | None:
+    """The record a void or amend line is about: by its number, or (journals written before numbers) the latest
+    record of its original."""
+    n = obj.pop("n", None)
+    if isinstance(n, int) and 0 <= n < len(numbered) and numbered[n].original == obj.get("original"):
+        return numbered[n]
+    return by_original.get(obj.get("original", ""))
 
 
 _cache: dict[str, tuple[int, int, Run | None]] = {}   # path -> (mtime_ns, size, parsed run)
