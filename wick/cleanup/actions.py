@@ -60,6 +60,8 @@ def _record(writer: journal.RunWriter, item: Candidate, mode: str, method: str, 
 def trash_item(item: Candidate, writer: journal.RunWriter, label: str) -> Outcome:
     if not item.path.exists():
         return Outcome(item, False, "No longer exists")
+    if item.keeper is not None and not item.keeper.exists():
+        return Outcome(item, False, "The copy that stays is gone, so this one stays too")
     if not trash_available(item.path):
         return Outcome(item, False, f"No {BIN_NAME} on this drive")
     at = time.time()
@@ -262,6 +264,17 @@ def empty_from_trash(outcomes: list[Outcome], progress: Callable[[str, int, int]
     return count, freed, problems
 
 
+def _same_contents(a: Path, b: Path) -> bool:
+    """Byte for byte, read now: a hard link (or block clone) replaces ``b`` without the bin, so the scan's checksum
+    isn't enough if either file was changed since without changing its size."""
+    import filecmp
+
+    try:
+        return filecmp.cmp(a, b, shallow=False)
+    except OSError:
+        return False
+
+
 def hardlink_item(item: Candidate, writer: journal.RunWriter) -> Outcome:
     """Replace a duplicate with a hard link to its keeper (same contents, stored once)."""
     keeper, dup = item.keeper, item.path
@@ -273,8 +286,8 @@ def hardlink_item(item: Candidate, writer: journal.RunWriter) -> Outcome:
         return Outcome(item, False, str(e))
     if ks.st_dev != ds.st_dev:
         return Outcome(item, False, "On a different drive: hard links only work within one drive")
-    if ks.st_size != ds.st_size:
-        return Outcome(item, False, "Files changed since the scan")
+    if ks.st_size != ds.st_size or not _same_contents(keeper, dup):
+        return Outcome(item, False, "Files changed since the scan")      # (linking would lose the change for good)
 
     tmp = temp_name(dup.parent, dup.suffix, "-link")
     # ReFS (e.g. a Dev Drive): a block clone stores the data once too, but stays a separate file, so changing

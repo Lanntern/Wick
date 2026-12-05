@@ -100,7 +100,7 @@ def output_name(src: Path, template: str, now: float | None = None) -> str:
     name can't have."""
 
     if "%" not in template:
-        return src.stem + template
+        return _safe_name(src.stem + template, src.stem)
     t = _time.time() if now is None else now
     try:
         mtime = src.stat().st_mtime
@@ -111,9 +111,20 @@ def output_name(src: Path, template: str, now: float | None = None) -> str:
               "%time%": _time.strftime("%H-%M-%S", _time.localtime(t)),
               "%datetime%": _time.strftime("%Y-%m-%d %H-%M-%S", _time.localtime(t)),
               "%unix%": str(int(t)), "%modified%": _time.strftime("%Y-%m-%d", _time.localtime(mtime))}
-    name = re.sub(r"%[a-z]+%", lambda m: values.get(m.group(0), m.group(0)), template)
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
-    return name or src.stem
+    return _safe_name(re.sub(r"%[a-z]+%", lambda m: values.get(m.group(0), m.group(0)), template), src.stem)
+
+
+_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
+def _safe_name(name: str, fallback: str) -> str:
+    """``name`` as a file name every system takes: no characters Windows refuses (":" would even make an
+    alternate data stream), no ending space or dot, and not a device name (CON, NUL...)."""
+    for n in (name, fallback, "_"):
+        n = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", n).strip(" .")
+        if n:
+            return "_" + n if n.split(".")[0].upper() in _RESERVED else n
+    return "_"
 
 
 def output_path(entry: FileEntry, plan: Plan, s: Settings) -> Path:
@@ -157,76 +168,190 @@ def _place(entry: FileEntry, st: os.stat_result, tmp: Path, choose: Callable[[],
         return place_output(entry, st, tmp, choose(), *args)
 
 
+class OriginalNotKept(OSError):
+    """A change failed half-way and the original couldn't be put back at its place: the message says where it
+    is. ``keep_record``: the journal still describes it (undo can bring it back)."""
+
+    def __init__(self, message: str, keep_record: bool):
+        super().__init__(message)
+        self.keep_record = keep_record
+
+
+class ChangedWhileWorking(Exception):
+    """The original changed (or went) while it was being compressed: its new contents are left as they are."""
+
+
+def _unchanged(src: Path, st: os.stat_result) -> None:
+    try:
+        now = os.stat(src)
+    except OSError as e:
+        raise ChangedWhileWorking("The original was moved or deleted while it was being worked on") from e
+    if (now.st_size, now.st_mtime_ns) != (st.st_size, st.st_mtime_ns):
+        raise ChangedWhileWorking("The original changed while it was being worked on; left as it is")
+
+
 def place_output(entry: FileEntry, st: os.stat_result, tmp: Path, dest: Path, s: Settings,
                  writer: journal.RunWriter | None, method: str, reversible: bool = False, sha: str = "") -> Path:
     """Move a finished temp file into place according to the output mode, and journal it.
 
-    Replace mode: the original goes to the Recycle Bin (or is deleted, if allowed and the
-    drive has no bin). Other modes: the original is untouched. Raises on failure, leaving
-    the original exactly as it was.
+    Replace mode: the original goes to the Recycle Bin (or is deleted, if allowed and the drive has no bin).
+    Other modes: the original is untouched; a file the result is saved over (Save As) goes to the bin.
+
+    What holds, whatever step fails (tests/test_invariants.py tries every one): on success the result is at
+    ``dest`` and the journal describes the change; on an error the original is at its place as it was, nothing
+    new is left and the journal has no record of it, except for OriginalNotKept, which says where it is. The
+    journal record is written before anything changes (and voided if the change fails), so even a crash
+    half-way never leaves an original in the bin that undo doesn't know about.
     """
     src = entry.path
+    _unchanged(src, st)                     # (it isn't a copy of what's there now any more)
     new_size = _size(tmp)
     zone_mark = read_zone_mark(src)         # (before the original goes to the bin)
     steps.report(f"Moving the original to the {BIN_NAME}" if s.output_mode == "replace" else "Saving the result")
     if s.preserve_dates:
         copy_times(st, tmp)
     trashed_at = time.time()
+    permanent = False
     mode = "copy"
-    if s.output_mode != "replace":
-        dest.parent.mkdir(parents=True, exist_ok=True)
+    if s.output_mode == "replace":
+        permanent = not trash_available(src)
+        if permanent and not s.allow_permanent_delete:
+            raise RuntimeError(f"No {BIN_NAME} on this drive")
+        mode = "deleted" if permanent else "replace"
+    rec = journal.FileRecord(
+        original=str(src), output=str(dest), original_size=st.st_size, output_size=new_size, kind=entry.kind,
+        method=method, reversible=reversible, trashed_at=trashed_at, original_mtime_ns=st.st_mtime_ns,
+        original_sha256=sha, mode=mode)
+    over = _overwritten(dest, s, entry, trashed_at)
+    records = [rec] if over is None else [rec, over]      # (in undo order: the result goes, then the old file returns)
+    written: list[journal.FileRecord] = []
+    try:
+        if writer is not None:
+            for r in records:
+                writer.add(r)
+                written.append(r)
+        if s.output_mode == "replace":
+            _swap(src, tmp, dest, permanent, trashed_at)
+        else:
+            _save(tmp, dest, st, s, over is not None, trashed_at)
+    except Exception as e:
+        keep = rec if isinstance(e, OriginalNotKept) and e.keep_record else None
+        if writer is not None:
+            _void(writer, [r for r in written if r is not keep])
+        raise
+    if not dest.is_dir():
+        write_zone_mark(dest, zone_mark)
+    notify_shell(created=[] if dest == src else [dest], updated=[dest] if dest == src else [],
+                 deleted=[src] if s.output_mode == "replace" and dest != src else [])
+    if s.originals_to and s.output_mode != "replace":
+        _move_original(src, s, rec, writer)
+    return dest
+
+
+def _void(writer: journal.RunWriter, records: list[journal.FileRecord]) -> None:
+    """Take back records of a change that didn't happen. If even that can't be written, the record stays: undoing
+    it is refused safely (its original is still at its place), and the error that matters is the one reported."""
+    for r in records:
+        try:
+            writer.void(r)
+        except OSError as e:
+            log.warning("%s: history couldn't note that this change didn't happen (%s)", r.original, e)
+
+
+def _overwritten(dest: Path, s: Settings, entry: FileEntry, at: float) -> journal.FileRecord | None:
+    """A file the result is saved over (Save As onto an existing file): it goes to the bin, recorded."""
+    if s.output_mode == "replace" or not dest.exists() or dest.is_dir():
+        return None
+    if not trash_available(dest):
+        raise RuntimeError(f"{dest.name} already exists, and its drive has no {BIN_NAME} to keep it in")
+    return journal.FileRecord(original=str(dest), output="", original_size=dest.stat().st_size, output_size=0,
+                              kind=entry.kind, method="Saved over", reversible=False, trashed_at=at, mode="removed")
+
+
+def _swap(src: Path, tmp: Path, dest: Path, permanent: bool, trashed_at: float) -> None:
+    """Replace mode: the result takes its place, the original goes (to the bin, or deleted)."""
+    if dest != src:
+        if dest.exists():
+            raise FileExistsError(f"{dest.name} appeared while converting")
+        os.replace(tmp, dest)
+        try:
+            (os.remove if permanent else move_to_trash)(src)
+        except Exception:
+            remove_quietly(dest)            # leave things exactly as they were
+            raise
+        return
+    # Same name (.mp4 -> .mp4, PNG -> PNG): the original leaves first, so it's set aside where it can come back.
+    if permanent:
+        aside = temp_name(src.parent, src.suffix, "-old")
+        os.rename(src, aside)
+        try:
+            os.replace(tmp, dest)
+        except Exception as e:
+            try:
+                os.rename(aside, src)
+            except OSError:
+                raise OriginalNotKept(f"Couldn't save the result ({e}), and the original couldn't be renamed back: "
+                                      f"it's {aside}", keep_record=False) from e
+            raise
+        remove_quietly(aside)
+        return
+    move_to_trash(src)
+    try:
+        os.replace(tmp, dest)
+    except Exception as e:
+        try:
+            item = trash_restore.find_trashed(src, trashed_at)
+            if item is None:
+                raise FileNotFoundError(src)
+            trash_restore.restore(item)
+        except Exception:  # noqa: BLE001 - said in the error below; undo can still bring it back
+            raise OriginalNotKept(f"Couldn't save the result ({e}), and the original couldn't be brought back: "
+                                  f"it's in the {BIN_NAME} (undo this run to restore it)", keep_record=True) from e
+        raise
+
+
+def _save(tmp: Path, dest: Path, st: os.stat_result, s: Settings, over: bool, trashed_at: float) -> None:
+    """Other modes: the result is saved at ``dest`` (a file there already, from Save As, goes to the bin)."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if over:
+        move_to_trash(dest)
+    try:
         try:
             os.replace(tmp, dest)
         except OSError:
             shutil.move(str(tmp), str(dest))
             if s.preserve_dates:
                 copy_times(st, dest)
-    else:
-        permanent = not trash_available(src)
-        if permanent and not s.allow_permanent_delete:
-            raise RuntimeError(f"No {BIN_NAME} on this drive")
-        mode = "deleted" if permanent else "replace"
-        discard = os.remove if permanent else move_to_trash
-        if dest == src:
-            # Same name (e.g. .mp4 -> .mp4, PNG -> PNG): original must leave first.
-            discard(src)
-            try:
-                os.replace(tmp, dest)
-            except OSError:
-                item = None if permanent else trash_restore.find_trashed(src, trashed_at)
-                if item:
-                    trash_restore.restore(item)
-                raise
-        else:
-            if dest.exists():
-                raise FileExistsError(f"{dest.name} appeared while converting")
-            os.replace(tmp, dest)
-            try:
-                discard(src)
-            except Exception:
-                remove_quietly(dest)  # leave things exactly as they were
-                raise
-    if not dest.is_dir():
-        write_zone_mark(dest, zone_mark)
-    notify_shell(created=[] if dest == src else [dest], updated=[dest] if dest == src else [],
-                 deleted=[src] if s.output_mode == "replace" and dest != src else [])
-    moved_to = ""
-    if s.originals_to and s.output_mode != "replace":
-        steps.report("Moving the original")
-        target = unique_path(Path(s.originals_to) / src.name)
+    except Exception as e:
+        if not over:
+            raise
+        remove_quietly(dest)                # (a part copied before shutil.move failed)
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(target))
-            mode, moved_to = "moved", str(target)
-        except OSError as e:
-            log.warning("%s: the original stays where it is (%s)", src, e)
+            item = trash_restore.find_trashed(dest, trashed_at)
+            if item is None:
+                raise FileNotFoundError(dest) from e
+            trash_restore.restore(item)
+        except Exception:  # noqa: BLE001 - said in the error below
+            raise OriginalNotKept(f"Couldn't save the result ({e}); {dest.name}, which it was to replace, is in the "
+                                  f"{BIN_NAME}", keep_record=False) from e
+        raise
+
+
+def _move_original(src: Path, s: Settings, rec: journal.FileRecord, writer: journal.RunWriter | None) -> None:
+    """"Move originals to": after the result is saved. If it can't be moved it stays where it is."""
+    steps.report("Moving the original")
+    target = unique_path(Path(s.originals_to) / src.name)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(target))
+    except OSError as e:
+        log.warning("%s: the original stays where it is (%s)", src, e)
+        return
     if writer is not None:
-        writer.add(journal.FileRecord(
-            original=str(src), output=str(dest), original_size=st.st_size, output_size=new_size,
-            kind=entry.kind, method=method, reversible=reversible, trashed_at=trashed_at,
-            original_mtime_ns=st.st_mtime_ns, original_sha256=sha, mode=mode, moved_to=moved_to,
-        ))
-    return dest
+        try:
+            writer.amend(rec, mode="moved", moved_to=str(target))
+        except OSError as e:
+            log.warning("%s: moved to %s, but history couldn't note it (%s)", src, target, e)
 
 
 def _clean_svg(src: Path) -> Path:
@@ -337,6 +462,11 @@ def process_file(
 
     except tools.Cancelled:
         return FileResult(entry, CANCELLED, "Cancelled; original kept")
+    except ChangedWhileWorking as e:
+        return FileResult(entry, SKIPPED, str(e))
+    except OriginalNotKept as e:
+        log.error("%s: %s", entry.path, e)
+        return FileResult(entry, FAILED, str(e))
     except NotWorthIt as e:
         return FileResult(entry, SKIPPED, str(e), not_smaller=True)
     except VerificationFailed as e:
@@ -356,6 +486,11 @@ def _guarded(entry: FileEntry, fn) -> FileResult:
         return cast("FileResult", fn())
     except tools.Cancelled:
         return FileResult(entry, CANCELLED, "Cancelled; original kept")
+    except ChangedWhileWorking as e:
+        return FileResult(entry, SKIPPED, str(e))
+    except OriginalNotKept as e:
+        log.error("%s: %s", entry.path, e)
+        return FileResult(entry, FAILED, str(e))
     except NotWorthIt as e:
         return FileResult(entry, SKIPPED, str(e))
     except VerificationFailed as e:
@@ -757,8 +892,12 @@ def undo_record(run_id: str, rec: journal.FileRecord) -> tuple[bool, str]:
         how = undo(rec)
     except CantUndo as e:
         return False, str(e)
-    journal.mark_undone(run_id, rec.original, how)
     rec.undone, rec.undo_note = True, how
+    try:
+        journal.mark_undone(run_id, rec.original, how)
+    except OSError:                  # the files are back: say so (a raise here would report a failure, and every
+        log.exception("Couldn't note the undo in the history: %s", rec.original)   # retry would fail too)
+        return True, how + " (the history couldn't be updated)"
     return True, how
 
 
@@ -821,16 +960,17 @@ def _undo_replaced(rec: journal.FileRecord) -> str:
     aside: Path | None = None
     if not same_path and orig.exists():
         raise CantUndo("A file already exists at the original location")
-    if same_path:
-        if not out.exists():
-            raise CantUndo("Converted file is missing")
+    if same_path and out.exists():        # (gone: its place is free for the original)
         aside = temp_name(out.parent, out.suffix, "-undo")
         os.rename(out, aside)
     try:
         how = _bring_back_original(rec, orig, aside or out)
     except Exception as e:  # noqa: BLE001 - its reason is shown; the result is put back as it was
         if aside is not None:
-            os.rename(aside, out)
+            try:
+                os.rename(aside, out)
+            except OSError:
+                raise CantUndo(f"{e}; the compressed file couldn't be put back and is at {aside}") from e
         raise CantUndo(str(e)) from e
     if aside is not None:
         remove_quietly(aside)

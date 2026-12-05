@@ -1,6 +1,13 @@
-"""Walking folders, the same way everywhere: symbolic links, Windows junctions and mount points are never
-followed (no loops, no wandering onto another drive), a folder that can't be read is passed over, each folder is
-listed once, and a cancel stops the walk between folders."""
+"""Walking folders, the same way everywhere: symbolic links and Windows junctions are never followed, a folder
+that can't be read is passed over, each folder path is listed once, and a cancel stops the walk between folders.
+
+What that guarantees, and what it doesn't:
+- A walk always ends. Links are never followed, so every folder reached is a real subfolder of its parent and the
+  paths grow one name at a time; a filesystem can't nest without end (Linux refuses a bind mount under itself).
+- "Listed once" is per path. A folder reachable by two paths (a bind mount, a second mount of the same drive) is
+  listed under each.
+- Windows mount points are reparse points, so a walk there never crosses onto another drive. On Linux and Mac a
+  mounted drive is an ordinary folder and the walk goes into it."""
 
 from __future__ import annotations
 

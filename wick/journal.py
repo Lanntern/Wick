@@ -152,8 +152,21 @@ class RunWriter:
                 self._pending = False
 
     def add(self, rec: FileRecord) -> None:
-        self.run.files.append(rec)
+        """Record a change. Written before the change is made (engine.place_output), so a crash or a failed
+        write never leaves an original in the bin that history doesn't know about."""
         self._append({"type": "file", **asdict(rec)})
+        self.run.files.append(rec)
+
+    def void(self, rec: FileRecord) -> None:
+        """The change recorded by ``add`` didn't happen after all (it failed and was put back)."""
+        self.run.files = [f for f in self.run.files if f is not rec]
+        self._append({"type": "void", "original": rec.original})
+
+    def amend(self, rec: FileRecord, **fields: Any) -> None:
+        """Change a recorded change's details (the original was moved after the result was saved)."""
+        for k, v in fields.items():
+            setattr(rec, k, v)
+        self._append({"type": "amend", "original": rec.original, **fields})
 
 
 def mark_undone(run_id: str, original: str, note: str) -> None:
@@ -189,6 +202,17 @@ def load_run(path: Path) -> Run | None:
             rec = by_original[obj["original"]]
             rec.undone = True
             rec.undo_note = obj.get("note", "")
+        elif t == "void" and run is not None and obj.get("original") in by_original:
+            gone = by_original.pop(obj["original"])
+            run.files = [f for f in run.files if f is not gone]
+            earlier = [f for f in run.files if f.original == gone.original]
+            if earlier:
+                by_original[gone.original] = earlier[-1]
+        elif t == "amend" and obj.get("original") in by_original:
+            rec = by_original[obj.pop("original")]
+            for k, v in obj.items():
+                if k in FileRecord.__dataclass_fields__:
+                    setattr(rec, k, v)
     return run
 
 
