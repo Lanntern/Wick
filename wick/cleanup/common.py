@@ -6,6 +6,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -253,8 +254,6 @@ def known_folder(name: str) -> Path | None:
                     _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD),
                                 ("d", ctypes.c_ubyte * 8)]
 
-                import uuid
-
                 u = uuid.UUID(guids[name])
                 g = GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
                 ptr = ctypes.c_wchar_p()
@@ -264,7 +263,7 @@ def known_folder(name: str) -> Path | None:
                     ctypes.windll.ole32.CoTaskMemFree(ptr)
                     if path.is_dir():
                         return path
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
                 from wick.log import ignored
                 ignored("cleanup.common.known_folder")
     p = home() / name

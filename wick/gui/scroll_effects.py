@@ -19,7 +19,7 @@ class _TopTransition(QWidget):
         self.strength = 1.0
         self.hide()
 
-    def paintEvent(self, _event):  # noqa: N802
+    def paintEvent(self, _event):
         if not self.levels or style.high_contrast_active():
             return
         painter = QPainter(self)
@@ -118,7 +118,7 @@ class EdgeScrollArea(QScrollArea):
         edge.raise_()
         edge.update()
 
-    def eventFilter(self, obj, event):  # noqa: N802
+    def eventFilter(self, obj, event):
         if hasattr(self, "_refresh_timer") and event.type() in (
             QEvent.Type.Resize,
             QEvent.Type.LayoutRequest,
@@ -132,11 +132,11 @@ class EdgeScrollArea(QScrollArea):
             self.schedule_transition()
         return super().eventFilter(obj, event)
 
-    def showEvent(self, event):  # noqa: N802
+    def showEvent(self, event):
         super().showEvent(event)
         self.schedule_transition()
 
-    def hideEvent(self, event):  # noqa: N802
+    def hideEvent(self, event):
         self._refresh_timer.stop()
         self.transition.hide()
         self.transition.levels = []

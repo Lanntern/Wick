@@ -180,7 +180,7 @@ def fetch(d: Download, dest: Path, force: bool, allow_unpinned: bool = False) ->
             shutil.copyfileobj(src, dst)
         if os.name != "nt":
             mode = os.stat(dest / out_name).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
-            os.chmod(dest / out_name, mode)  # noqa: S103 - adds only the execute bits (it is a program)
+            os.chmod(dest / out_name, mode)
         found.add(base)
     for m, out in wanted.items():
         # A license the archive doesn't carry (gifsicle's Windows zip): ship the copy kept in packaging/licenses.

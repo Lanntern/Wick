@@ -110,7 +110,7 @@ class Taskbar:
         if IS_WINDOWS:
             try:
                 self._created_msg = ctypes.windll.user32.RegisterWindowMessageW("TaskbarButtonCreated")
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
                 from wick.log import ignored
                 ignored("gui.taskbar.__init__")
 

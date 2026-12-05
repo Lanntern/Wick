@@ -305,8 +305,6 @@ def restore(item: TrashedItem) -> None:
     try:
         os.rename(item.data_path, item.original)
     except OSError:
-        import shutil
-
         shutil.move(str(item.data_path), str(item.original))
     _forget_meta(item)
 

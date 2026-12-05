@@ -497,7 +497,7 @@ def _guarded(entry: FileEntry, fn) -> FileResult:
         return FileResult(entry, FAILED, f"Verification failed ({e}); original kept")
     except tools.ToolMissing as e:
         return FileResult(entry, FAILED, str(e))
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 - one file's unexpected error fails that file (logged), never the whole job
         log.exception("Failed: %s", entry.path)
         return FileResult(entry, FAILED, f"{_why(e, entry.path)}; original kept")
 
@@ -707,7 +707,7 @@ class Gate:
             self._checked = now
             try:
                 self._busy = bool(self.busy())
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - the busy check reads system state through several libraries; on failure: not busy
                 ignored("engine: busy check")
                 self._busy = False
         return max(1, self.limit // 2) if self._busy else self.limit
@@ -913,7 +913,7 @@ def _undo_by_cleanup_action(rec: journal.FileRecord) -> str:
             "compactos": lambda _rec: winclean.undo_compact_os()}[rec.mode]
     try:
         return undo(rec)
-    except Exception as e:  # noqa: BLE001 - its reason is shown (a file in use, access denied...)
+    except Exception as e:
         raise CantUndo(str(e)) from e
 
 
@@ -969,7 +969,7 @@ def _undo_replaced(rec: journal.FileRecord) -> str:
         os.rename(out, aside)
     try:
         how = _bring_back_original(rec, orig, aside or out)
-    except Exception as e:  # noqa: BLE001 - its reason is shown; the result is put back as it was
+    except Exception as e:
         if aside is not None:
             try:
                 os.rename(aside, out)

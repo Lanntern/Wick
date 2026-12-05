@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import os
 import sys
 import tempfile
@@ -115,7 +116,7 @@ def _accept_finder_files(app, win) -> None:
     timer.timeout.connect(flush)
 
     class FinderFiles(QObject):
-        def eventFilter(self, _obj, event):  # noqa: N802
+        def eventFilter(self, _obj, event):
             if event.type() == QEvent.Type.FileOpen:
                 path = event.file() or event.url().toLocalFile()
                 if path:
@@ -231,10 +232,8 @@ def open_target(argv: list[str]) -> str:
 
 def _user() -> str:
     try:
-        import getpass
-
         return "".join(c for c in getpass.getuser() if c.isalnum()) or "user"
-    except Exception:  # noqa: BLE001
+    except (OSError, KeyError, ImportError):
         from wick.log import ignored
         ignored("gui.app._user")
         return "user"

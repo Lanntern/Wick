@@ -76,7 +76,7 @@ def register() -> bool:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\{SCHEME}\shell\open\command") as key:
                 winreg.SetValueEx(key, "", 0, winreg.REG_SZ, f'"{exe}" --url "%1"')
         _registered = True
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         log.info("Windows notifications unavailable: %s", e)
     return _registered
 

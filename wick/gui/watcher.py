@@ -68,7 +68,6 @@ class FolderWatcher(QObject):
 
     # ---- internals
     def _iter_files(self):
-
         def visible(e: os.DirEntry[str]) -> bool:
             return not (e.name.startswith(".") or e.name.startswith(TEMP_PREFIX))
 
@@ -89,7 +88,7 @@ class FolderWatcher(QObject):
         while not self._stop.wait(POLL_SECONDS):
             try:
                 ready = self.poll_once()
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001 - a worker thread hands every error to its page instead of dying silently
                 self.error.emit(str(e))
                 continue
             if ready:

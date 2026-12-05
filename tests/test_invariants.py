@@ -392,7 +392,7 @@ def test_the_gate_never_lets_more_than_its_limit_run(monkeypatch):
             with g:
                 with lk:
                     p[0] = max(p[0], g.active)
-                time.sleep(0.002)
+                time.sleep(0.002)  # (stands in for work, so the threads overlap)
 
         threads = [threading.Thread(target=work) for _ in range(4 * limit)]
         for t in threads:

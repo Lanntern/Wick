@@ -181,7 +181,7 @@ class InfoPopover(QWidget):
         beak.closeSubpath()
         return path.united(beak)
 
-    def paintEvent(self, _e) -> None:  # noqa: N802
+    def paintEvent(self, _e) -> None:
         t = tokens()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -219,7 +219,6 @@ class HelpTip(QAbstractButton):
         self._hover_timer.timeout.connect(lambda: self.open(sticky=False))
 
     def open(self, sticky: bool = True) -> None:
-
         self._hover_timer.stop()
         if self._popover is not None and self.is_open():
             if not sticky or self._popover.sticky:
@@ -232,12 +231,12 @@ class HelpTip(QAbstractButton):
         pop.show_at(self)
         self.update()
 
-    def enterEvent(self, e) -> None:  # noqa: N802
+    def enterEvent(self, e) -> None:
         super().enterEvent(e)
         if not self.is_open():
             self._hover_timer.start()
 
-    def leaveEvent(self, e) -> None:  # noqa: N802
+    def leaveEvent(self, e) -> None:
         super().leaveEvent(e)
         self._hover_timer.stop()
         if self._popover is not None and self.is_open() and not self._popover.sticky:
@@ -249,16 +248,16 @@ class HelpTip(QAbstractButton):
         except RuntimeError:  # (deleted on close)
             return False
 
-    def keyPressEvent(self, e) -> None:  # noqa: N802
+    def keyPressEvent(self, e) -> None:
         if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.click()
             return
         super().keyPressEvent(e)
 
-    def sizeHint(self) -> QSize:  # noqa: N802
+    def sizeHint(self) -> QSize:
         return QSize(self.SIZE, self.SIZE)
 
-    def paintEvent(self, _e) -> None:  # noqa: N802
+    def paintEvent(self, _e) -> None:
         t = tokens()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -433,19 +432,19 @@ class ProgressBar(QProgressBar):
     def _busy(self) -> bool:
         return self.maximum() == self.minimum() == 0
 
-    def showEvent(self, e) -> None:  # noqa: N802
+    def showEvent(self, e) -> None:
         super().showEvent(e)
         self._sync_timer()
 
-    def hideEvent(self, e) -> None:  # noqa: N802
+    def hideEvent(self, e) -> None:
         super().hideEvent(e)
         self._tick.stop()
 
-    def setRange(self, lo: int, hi: int) -> None:  # noqa: N802
+    def setRange(self, lo: int, hi: int) -> None:
         super().setRange(lo, hi)
         self._sync_timer()
 
-    def setMaximum(self, hi: int) -> None:  # noqa: N802
+    def setMaximum(self, hi: int) -> None:
         super().setMaximum(hi)
         self._sync_timer()
 
@@ -464,7 +463,7 @@ class ProgressBar(QProgressBar):
         self._sync_timer()
         self.update()
 
-    def paintEvent(self, _e) -> None:  # noqa: N802
+    def paintEvent(self, _e) -> None:
         t = tokens()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -543,14 +542,14 @@ class SizeInput(QWidget):
         self.unit.blockSignals(False)
         self.number.setEditText(f"{size / self.UNITS[index][1]:g}")
 
-    def setAccessibleName(self, name: str) -> None:  # noqa: N802 (Qt's name)
+    def setAccessibleName(self, name: str) -> None:
         super().setAccessibleName(name)
         self.number.setAccessibleName(name)
         if (edit := self.number.lineEdit()) is not None:
             edit.setAccessibleName(name)
         self.unit.setAccessibleName(f"{name}: unit")
 
-    def setToolTip(self, tip: str) -> None:  # noqa: N802
+    def setToolTip(self, tip: str) -> None:
         super().setToolTip(tip)
         self.number.setToolTip(tip)
         self.unit.setToolTip(tip)

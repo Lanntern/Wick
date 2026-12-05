@@ -79,13 +79,8 @@ jobs:
           key: mypy-${{ runner.os }}-py312-${{ hashFiles('.github/requirements-lint.txt', 'requirements.txt', 'pyproject.toml') }}-${{ github.sha }}
           restore-keys: |
             mypy-${{ runner.os }}-py312-${{ hashFiles('.github/requirements-lint.txt', 'requirements.txt', 'pyproject.toml') }}-
-      - name: Lint and type check (settings in pyproject.toml)
-        run: |
-          ruff check .
-          python -m mypy wick --platform linux  --always-false IS_WINDOWS --always-false IS_MAC
-          python -m mypy wick --platform win32  --always-true IS_WINDOWS --always-false IS_MAC
-          python -m mypy wick --platform darwin --always-false IS_WINDOWS --always-true IS_MAC
-          vulture
+      - name: Lint, code rules, docs and type check (settings in pyproject.toml)
+        run: python scripts/check.py ruff vulture rules types
       - uses: actions/cache@v6
         with:
           path: |

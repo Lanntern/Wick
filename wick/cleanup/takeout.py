@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
+from .. import walk
 from ..fileops import set_windows_creation_time, temp_name
 from ..formats import classify, plural
 from .common import Candidate, ProgressFn, ScanResult, cancelled
@@ -108,12 +109,11 @@ def _tar_members(path: Path) -> Iterator[Member]:
 
 
 def _folder_members(path: Path) -> Iterator[Member]:
-    for dirpath, _dirs, files in os.walk(path):
-        for name in files:
-            full = os.path.join(dirpath, name)
-            rel = _photos_rel(os.path.relpath(full, path.parent))
+    for folder in walk.folders([path]):
+        for e in folder.files():
+            rel = _photos_rel(os.path.relpath(e.path, path.parent))
             if rel:
-                yield Member(rel, os.path.getsize(full), functools.partial(_open_binary, full), None, full)
+                yield Member(rel, os.path.getsize(e.path), functools.partial(_open_binary, e.path), None, e.path)
 
 
 def find_sources(roots: list[Path]) -> list[Path]:
@@ -124,15 +124,17 @@ def find_sources(roots: list[Path]) -> list[Path]:
         if root.is_file():
             out.append(root)
             continue
-        for dirpath, dirs, files in os.walk(root):
-            for name in files:
-                low = name.lower()
+        def enter(e: os.DirEntry[str], out: list[Path] = out) -> bool:
+            if e.name == "Takeout" and any((Path(e.path) / g).is_dir() for g in ("Google Photos", "Google Fotos")):
+                out.append(Path(e.path))
+                return False                   # (an extracted Takeout: a source itself, not looked inside)
+            return True
+
+        for folder in walk.folders([root], enter=enter):
+            for e in folder.files():
+                low = e.name.lower()
                 if low.startswith("takeout") and low.endswith((".zip", ".tgz", ".tar.gz")):
-                    out.append(Path(dirpath) / name)
-            for d in list(dirs):
-                if d == "Takeout" and any((Path(dirpath) / d / g).is_dir() for g in ("Google Photos", "Google Fotos")):
-                    out.append(Path(dirpath) / d)
-                    dirs.remove(d)
+                    out.append(Path(e.path))
     return sorted(set(out))
 
 
@@ -327,7 +329,6 @@ def _file_crc(path: Path) -> int:
 
 
 def _set_times(path: Path, ts: float) -> None:
-
     os.utime(path, (ts, ts))
     if sys.platform == "win32":
         set_windows_creation_time(path, int(ts * 1_000_000_000))

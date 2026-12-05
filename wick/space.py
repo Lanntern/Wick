@@ -62,7 +62,7 @@ def bin_size(drive: Path) -> int:
             info.cbSize = ctypes.sizeof(info)
             if ctypes.windll.shell32.SHQueryRecycleBinW(str(drive), ctypes.byref(info)) == 0:
                 return int(info.i64Size)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
             from wick.log import ignored
             ignored("space.bin_size")
         return 0

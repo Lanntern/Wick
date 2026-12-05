@@ -379,7 +379,6 @@ class BackgroundMixin(Mixin):
                     log.warning("Re-compressing updated games failed: %s", e)
 
         def finished(done, notes) -> None:
-
             if done:
                 saved = sum(b for _, b in done)
                 names = ", ".join(f.name for f, _ in done[:3]) + (" and more" if len(done) > 3 else "")
@@ -415,7 +414,5 @@ class BackgroundMixin(Mixin):
         self._refresh_game_watcher()
         watcher = self._game_watcher
         if watcher is not None and watcher.changed.is_set():
-            import time
-
             if time.monotonic() - watcher.last_change >= 60:
                 self.recompress_updated_games()

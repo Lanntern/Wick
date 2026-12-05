@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from wick import APP_NAME, DESCRIPTION, __version__  # noqa: E402
+from wick import APP_NAME, DESCRIPTION, __version__
 
 PACKAGE_NAME = "Lanntern.Wick.ContextMenu"        # (also wick/gui/integration.py)
 # The publisher of an unsigned package must include this OID (Microsoft's rule for -AllowUnsigned).

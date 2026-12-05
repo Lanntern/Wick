@@ -16,9 +16,9 @@ Ideas deferred for later releases, roughly in order of value. Not promises.
 - Benchmark the number of parts encoded side by side; a full GPU pipeline; pausing between parts.
 
 ## Distribution
-- Microsoft Store (MSIX), winget.
+- Microsoft Store (MSIX).
 - Submit the Claude extension to Anthropic's directory (packaging/mcp/DIRECTORY.md); let the extension find the
   Store version.
 
 ## App
-- Faster start-up; a "Report a problem" button; translations.
+- Translations.

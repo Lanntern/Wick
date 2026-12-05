@@ -4,7 +4,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from wick.gui.style import DARK, LIGHT, contrast_ratio  # noqa: E402
+from wick.gui.style import DARK, LIGHT, contrast_ratio
 
 AA = 4.5
 
