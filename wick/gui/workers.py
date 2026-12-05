@@ -34,7 +34,7 @@ class ScanThread(QThread):
             with power.awake():
                 self.result.emit(scan(self.paths, self.settings, self.progress.emit, self.cancel, picked=True,
                                       listed=self.listed.emit, ready=self.ready.emit))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - a worker thread hands every error to its page instead of dying silently
             from ..log import log
 
             log.exception("File scan failed")
@@ -79,7 +79,7 @@ class JobThread(QThread):
             results, run_id = run_job(self.items, self.settings, self.root, _Bridge(self), self.cancel,
                                       processor=self.processor, tool=self.tool, pause=self.pause)
             self.done.emit(results, run_id)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - a worker thread hands every error to its page instead of dying silently
             from ..log import log
 
             log.exception("%s job failed", self.tool or "Compression")
@@ -114,10 +114,9 @@ class EncoderProbeThread(QThread):
     result = Signal(dict)
 
     def run(self) -> None:
-
         try:
             self.result.emit(available_encoders())
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - a worker thread hands every error to its page instead of dying silently
             from ..log import log
 
             log.exception("Encoder detection failed")

@@ -86,7 +86,7 @@ def _journal_enabled() -> bool:
         path = os.environ.get("WICK_SETTINGS_FILE")     # (the same store the app uses)
         qs = QSettings(path, QSettings.Format.IniFormat) if path else QSettings(APP_NAME, APP_NAME)
         return bool(qs.value("history_enabled", True, bool))
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - the settings store can fail in many ways this early; history stays on
         ignored("log: history setting")
         return True
 
@@ -170,18 +170,18 @@ def diagnostics(include_log: bool = True) -> str:
 
         enc = ", ".join(k for k, ok in available_encoders().items() if ok) or "none"
         out.append(f"Video encoders: {enc}")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 - one part failing mustn't stop the diagnostics report
         out.append(f"Video encoders: unknown ({e})")
     try:
         from .quality import has_vmaf, image_metric
 
         out.append(f"Smart quality metrics: {image_metric()} (images), {'VMAF' if has_vmaf() else 'SSIM'} (videos)")
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - one part failing mustn't stop the diagnostics report
         ignored("diagnostics: quality metrics")
     try:
         n, size = index.stats()
         out.append(f"File index: {n} files, {size // 1024} KB")
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - one part failing mustn't stop the diagnostics report
         ignored("diagnostics: file index")
     crash = log_dir() / "crash-previous.txt"
     try:

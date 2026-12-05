@@ -35,7 +35,7 @@ class _Sync(QThread):
             with power.awake():
                 res = mirror.sync(*self.args, progress=self.progress.emit, cancel=self.cancel)
             self.done.emit(res, "")
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - a worker thread hands every error to its page instead of dying silently
             self.done.emit(None, str(e))
 
 

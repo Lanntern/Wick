@@ -196,7 +196,6 @@ class Server:
         return not self.keep_originals and self._history_on()
 
     def _settings(self, preset: str):
-
         s = presets.apply(preset, Settings())
         s.output_mode = "replace" if self.replaces_originals() else "suffix"
         s.output_suffix = "_compressed"
@@ -209,7 +208,6 @@ class Server:
 
     # ---------------------------------------------------------------- tools
     def tools(self) -> list[dict[str, Any]]:
-
         names = presets.names()
         originals = (f"Originals are moved to the {BIN_NAME} (never deleted permanently) and the run can be undone "
                      "with undo_run." if self.replaces_originals() else
@@ -281,7 +279,6 @@ class Server:
         ]
 
     def call_tool(self, name: str, args: dict[str, Any], request_id=None, progress_token=None) -> dict[str, Any]:
-
         handlers: dict[str, Callable[..., dict[str, Any]]] = {
             "list_allowed_folders": self.t_list_allowed_folders, "plan_compression": self.t_plan,
             "compress_planned_files": self.t_compress, "list_history": self.t_history,
@@ -333,7 +330,6 @@ class Server:
                                if self.refused else "."))
 
     def t_list_allowed_folders(self, _args, **_) -> dict[str, Any]:
-
         out: dict[str, Any] = {"allowed_folders": [clean(a) for a in self.allowed],
                "originals": (f"moved to the {BIN_NAME}; undo with undo_run" if self.replaces_originals() else
                              "kept; compressed copies saved next to them"),
@@ -347,7 +343,6 @@ class Server:
         return out
 
     def t_plan(self, args, **_) -> dict[str, Any]:
-
         self._need_folders()
         paths = args.get("paths")
         if not isinstance(paths, list) or not 1 <= len(paths) <= 20:
@@ -425,7 +420,6 @@ class Server:
             del self._plans[min(self._plans, key=lambda k: self._plans[k].created)]
 
     def t_compress(self, args, request_id=None, progress_token=None, **_) -> dict[str, Any]:
-
         plan_id = args.get("plan_id")
         if not isinstance(plan_id, str):
             raise ToolError("plan_id must be the string returned by plan_compression.")
@@ -497,7 +491,6 @@ class Server:
             self._job_lock.release()
 
     def t_find_cleanup(self, args, **_) -> dict[str, Any]:
-
         from .cleanup import apps, broken, caches, duplicates, empties, installers, largefiles, proxies, similar
 
         kind = args.get("kind")
@@ -696,7 +689,7 @@ class Server:
             else:
                 self.send({"jsonrpc": "2.0", "id": rid,
                            "error": {"code": -32601, "message": f"Method not found: {clean(method, 80)}"}})
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - one request's error is answered as a JSON-RPC error; the server carries on
             self.send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": clean(e, 200)}})
 
     def reply(self, rid, result: dict[str, Any]) -> None:
@@ -803,9 +796,8 @@ def parse_args(argv: list[str]) -> tuple[list[str], bool, int]:
 
 
 def main(argv: list[str]) -> int:
-
     stdin, stdout = _std_streams()
-    sys.stdout = sys.stderr if sys.stderr is not None else open(os.devnull, "w")  # noqa: SIM115 - protocol only
+    sys.stdout = sys.stderr if sys.stderr is not None else open(os.devnull, "w")
     setup_log()
     folders, keep, max_files = parse_args(argv)
     server = Server(folders, keep_originals=keep, max_files=max_files, out=stdout)

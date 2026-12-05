@@ -237,7 +237,6 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         return self.__dict__.get(name)
 
     def _build_page(self, name: str) -> QWidget:
-
         module, cls = LAZY_PAGES[name]
         page = getattr(importlib.import_module(module, __package__), cls)(self)
         setattr(self, name, page)
@@ -378,7 +377,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         self.update()
 
     # ------------------------------------------------------------------ own title bar (Windows)
-    def nativeEvent(self, event_type, message):  # noqa: N802
+    def nativeEvent(self, event_type, message):
         if sys.platform == "win32" and getattr(self, "taskbar", None) is not None:
             from ctypes import wintypes
 
@@ -391,7 +390,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
                 return True, result
         return super().nativeEvent(event_type, message)
 
-    def changeEvent(self, e) -> None:  # noqa: N802
+    def changeEvent(self, e) -> None:
         super().changeEvent(e)
         frame = getattr(self, "frame", None)
         if frame is not None:

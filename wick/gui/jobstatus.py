@@ -248,7 +248,6 @@ class JobStatus(Card):
 
     # ---------------------------------------------------------------- a job
     def start(self, n_files: int, total_bytes: int) -> None:
-
         self._n, self._bytes, self._bytes_done, self._finished = n_files, max(1, total_bytes), 0, 0
         self._saved = 0
         self._eta = TimeLeft()
@@ -493,7 +492,7 @@ class JobStatus(Card):
         if tb is not None:
             tb.report(self, state, fraction)
 
-    def hideEvent(self, e) -> None:  # noqa: N802
+    def hideEvent(self, e) -> None:
         super().hideEvent(e)
         self._taskbar("none")
 
@@ -558,7 +557,6 @@ class JobStatus(Card):
         QTimer.singleShot(1500, lambda: self.copy_btn.setText("Copy Details"))
 
     def _open_log(self) -> None:
-
         open_file(log_file())
 
 

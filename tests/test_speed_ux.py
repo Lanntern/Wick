@@ -67,7 +67,7 @@ def test_the_gate_halves_while_something_is_full_screen():
         with gate:
             with lock:
                 peak[0] = max(peak[0], gate.active)
-            time.sleep(0.05)
+            time.sleep(0.05)     # (stands in for work, so the threads overlap)
 
     threads = [threading.Thread(target=work) for _ in range(8)]
     for t in threads:

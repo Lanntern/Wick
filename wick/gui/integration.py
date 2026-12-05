@@ -295,7 +295,7 @@ def _associations_changed() -> None:
         import ctypes
 
         ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)  # SHCNE_ASSOCCHANGED
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("gui.integration._associations_changed")
 

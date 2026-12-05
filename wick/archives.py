@@ -14,6 +14,7 @@ import shutil
 import tarfile
 import tempfile
 import threading
+import time
 import zipfile
 import zlib
 from collections.abc import Callable
@@ -57,7 +58,6 @@ def _unpack(src: Path, root: Path, cancel: threading.Event | None) -> dict[str, 
         with zipfile.ZipFile(src) as z:
             if any(i.flag_bits & 0x1 for i in z.infolist()):
                 raise ValueError("The archive has a password: left as it is")
-            import time
 
             for i in z.infolist():
                 if not i.is_dir():

@@ -90,7 +90,7 @@ def install() -> str:
     previous = previous_crash()
     try:
         _marker().write_text(str(os.getpid()), encoding="utf-8")
-        _state.crash_file = crash_file = open(crash_path(), "w", encoding="utf-8")  # noqa: SIM115
+        _state.crash_file = crash_file = open(crash_path(), "w", encoding="utf-8")
         faulthandler.enable(file=crash_file, all_threads=True)
     except OSError:
         _state.crash_file = None
@@ -167,7 +167,6 @@ def _start_stall_watch() -> None:
     _state.heartbeat = time.monotonic()
 
     def watch():
-
         reported = False
         while True:
             time.sleep(1.0)

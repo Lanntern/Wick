@@ -84,12 +84,12 @@ class WrapLabel(QLabel):
         doc.setHtml(self.text())
         return doc.toPlainText()
 
-    def heightForWidth(self, width: int) -> int:  # noqa: N802
+    def heightForWidth(self, width: int) -> int:
         if self.textFormat() == Qt.TextFormat.RichText or _might_be_rich(self.text()):
             return super().heightForWidth(width)  # (styled text: Qt measures it; it isn't ratcheted
         return self._lines_height(width)  #  here as the minimum is reset before measuring)
 
-    def sizeHint(self) -> QSize:  # noqa: N802
+    def sizeHint(self) -> QSize:
         hint = super().sizeHint()
         if self.width() > 0:  # its height at the width it really has, not a guessed one
             return QSize(hint.width(), self.heightForWidth(self.width()))
@@ -110,7 +110,7 @@ class WrapLabel(QLabel):
         super().resizeEvent(e)
         self._keep_lines()
 
-    def setText(self, value: str) -> None:  # noqa: N802
+    def setText(self, value: str) -> None:
         super().setText(value)
         self._keep_lines()
 
@@ -158,7 +158,7 @@ class ElidedLabel(QLabel):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setText(content)
 
-    def setText(self, value: str) -> None:  # noqa: N802
+    def setText(self, value: str) -> None:
         self._full = value or ""
         self.setAccessibleName(self._full)
         self._fit()
@@ -166,17 +166,17 @@ class ElidedLabel(QLabel):
     def text(self) -> str:
         return self._full
 
-    def minimumSizeHint(self) -> QSize:  # noqa: N802
+    def minimumSizeHint(self) -> QSize:
         return QSize(self.fontMetrics().horizontalAdvance("…") * 4, super().minimumSizeHint().height())
 
-    def sizeHint(self) -> QSize:  # noqa: N802
+    def sizeHint(self) -> QSize:
         return QSize(self.fontMetrics().horizontalAdvance(self._full) + 2, super().sizeHint().height())
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
         self._fit()
 
-    def setToolTip(self, tip: str) -> None:  # noqa: N802
+    def setToolTip(self, tip: str) -> None:
         """A tooltip of its own (e.g. every folder, one per line); else the full text when it's shortened."""
         self._tip = tip or ""
         self._fit()
@@ -419,7 +419,7 @@ CARD_INSET = Space.XS  # 4 px: clears a 12 px rounded corner (12 * 0.29 = 3.5)
 class _StatusLine(QLabel):
     """The line under a page title: only there when it has something to say (e.g. "media · 4 files")."""
 
-    def setText(self, value: str) -> None:  # noqa: N802
+    def setText(self, value: str) -> None:
         super().setText(value)
         self.setVisible(bool(value))
 
@@ -537,12 +537,12 @@ class BodyScroll(QScrollArea):
             lambda _lo, hi: body.setContentsMargins(0, 0, Space.M if hi > 0 else 0, 0)
         )
 
-    def minimumSizeHint(self) -> QSize:  # noqa: N802
+    def minimumSizeHint(self) -> QSize:
         # Never forces the page wider or taller than the window: the content adapts to the real width (code
         # deciding what fits must see that width, see available_width), and it scrolls when it's too tall.
         return QSize(Space.XXL * 4, Space.XXL * 3)
 
-    def sizeHint(self) -> QSize:  # noqa: N802
+    def sizeHint(self) -> QSize:
         content = self.widget()
         return content.sizeHint() if content is not None else super().sizeHint()
 

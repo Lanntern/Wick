@@ -264,7 +264,7 @@ def svg_size(path: Path) -> tuple[int, int] | None:
             box = r.viewBoxF()
             return (max(1, round(box.width())), max(1, round(box.height()))) if box.width() > 0 else None
         return size.width(), size.height()
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - Qt's SVG reader on an untrusted file can raise anything
         from wick.log import ignored
         ignored("formats.svg_size")
         return None
@@ -281,7 +281,7 @@ def register_heif() -> bool:
 
             pillow_heif.register_heif_opener()
             _heif_registered = True
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - an optional decoder library failing to load can raise anything
             from wick.log import ignored
             ignored("formats.register_heif")
             return False
@@ -430,7 +430,7 @@ def _pil_frames(path: Path, f: BinaryIO | None = None) -> int | None:
             f.seek(0)
         with Image.open(f if f is not None else path) as im:
             return getattr(im, "n_frames", 1)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - Pillow raises many kinds of error on damaged or unusual pictures
         from wick.log import ignored
         ignored("formats._pil_frames")
         return None

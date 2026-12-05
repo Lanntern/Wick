@@ -56,7 +56,6 @@ class _Analyze(QThread):
         self.cancel = threading.Event()
 
     def run(self) -> None:
-
         from .. import power
 
         try:
@@ -68,7 +67,7 @@ class _Analyze(QThread):
                     self.progress.emit(f"Measuring app caches and the {BIN_NAME}…", 0, 0)
                     ov.space = space.measure(ov, self.roots, self.cancel)
                 self.done.emit(ov)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - a worker thread hands every error to its page instead of dying silently
             from ..log import log
 
             log.exception("Analysis stopped")
@@ -237,7 +236,7 @@ class HomeTab(Page):
         self._fit_head()
 
     @safe_filter
-    def eventFilter(self, obj, ev):  # noqa: N802
+    def eventFilter(self, obj, ev):
         from PySide6.QtCore import QEvent
 
         if obj is self._head_card and ev.type() == QEvent.Type.Resize:
@@ -331,7 +330,6 @@ class HomeTab(Page):
                                           "Looking through your folders…")
 
     def _show_drive(self) -> None:
-
         from ..space import anchor
 
         root = anchor(self.roots[0] if self.roots else Path.home())

@@ -15,7 +15,7 @@ def _tool_version(name: str, args: list[str], pattern: str) -> str | None:
         return None
     try:
         proc = tools.run([exe, *args], timeout=20, check=False)
-    except Exception:  # noqa: BLE001
+    except tools.RUN_ERRORS:
         from wick.log import ignored
         ignored("components._tool_version")
         return "installed"
@@ -66,14 +66,14 @@ def versions() -> dict[str, str]:
         import pillow_heif
 
         out["libheif"] = pillow_heif.libheif_version()
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - an optional library's version query can raise anything; it's left out
         from wick.log import ignored
         ignored("components.versions")
     try:
         import pikepdf
 
         out["qpdf"] = pikepdf.__libqpdf_version__
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - an optional library's version query can raise anything; it's left out
         from wick.log import ignored
         ignored("components.versions")
     try:
@@ -83,7 +83,7 @@ def versions() -> dict[str, str]:
             v = features.version(lib)
             if v:
                 out[label] = v
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - an optional library's version query can raise anything; it's left out
         from wick.log import ignored
         ignored("components.versions")
     return {k: v for k, v in out.items() if v}

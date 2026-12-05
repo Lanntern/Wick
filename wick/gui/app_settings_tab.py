@@ -386,7 +386,6 @@ class AppSettingsTab(Page):
         everything.ENABLED = on
 
     def _fast_drives_toggled(self, on: bool) -> None:
-
         self.qs.setValue("fast_drive_scan", on)
         scanner.FAST_DRIVES = on
 
@@ -466,7 +465,6 @@ class AppSettingsTab(Page):
             self._update_index_stats()
 
     def show_update_status(self, message: str = "") -> None:
-
         self.update_status.setVisible(True)
         if message:
             self.update_status.setText(message)
@@ -520,7 +518,7 @@ class AppSettingsTab(Page):
                 try:
                     macsetup.install(formulae, self.line.emit)
                     self.done.emit("")
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:  # noqa: BLE001 - a worker thread hands every error to its page instead of dying silently
                     self.done.emit(str(e) or type(e).__name__)
 
         self.brew_btn.setEnabled(False)
@@ -552,7 +550,6 @@ class AppSettingsTab(Page):
         report_problem(self)
 
     def _copy_diagnostics(self) -> None:
-
         QGuiApplication.clipboard().setText(diagnostics())
         inform(self, "Diagnostics copied", "Paste them into an email or bug report.")
 
@@ -561,17 +558,14 @@ class AppSettingsTab(Page):
         self.win.taskbar._apply()             # show or hide it at once (during a job)
 
     def update_dev_section(self) -> None:
-
         self.dev_section.setVisible(devmode.enabled(self.qs))
 
     def _fluent_toggled(self, on: bool) -> None:
-
         self.qs.setValue("dev/fluent_icons", on)
         devmode.apply(self.qs)
         self.win.refresh_colors()
 
     def _accent_toggled(self, on: bool) -> None:
-
         self.qs.setValue("accent/system", on)
         _style.set_system_accent(on)
         self.win.apply_theme(stored(self.qs, "theme", "system"))

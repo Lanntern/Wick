@@ -264,7 +264,7 @@ def test_title_bar_on_windows(win):
         if not shots:
             return
         QApplication.processEvents()
-        time.sleep(0.4)
+        time.sleep(0.4)          # (let the window finish drawing before the screenshot)
         QApplication.processEvents()
         g = win.frameGeometry()
         pad = 24

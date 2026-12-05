@@ -14,6 +14,7 @@ installed for every user (owned by root) can't be changed without an administrat
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -94,8 +95,6 @@ def _expand(path: Path, st: os.stat_result) -> int:
         if proc.returncode != 0:
             raise OSError(proc.stderr.strip() or f"afscexpand exited with {proc.returncode}")
     else:
-        import shutil
-
         tmp = path.with_name(f".{path.name}.wick-apfs")
         try:
             with open(path, "rb") as src, open(tmp, "wb") as dst:     # (reading gives the plain bytes)

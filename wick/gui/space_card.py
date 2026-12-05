@@ -42,7 +42,7 @@ class StackedBar(QWidget):
         self.setMouseTracking(True)
         self.setAccessibleName("Space on the drive")
 
-    def sizeHint(self) -> QSize:  # noqa: N802
+    def sizeHint(self) -> QSize:
         return QSize(Space.XXL * 8, self.HEIGHT)
 
     def set_parts(self, parts, total: int) -> None:
@@ -122,7 +122,7 @@ class SpaceCard(Card):
         self._legend_widgets: list[QWidget] = []
         self.breakdown: space.Breakdown | None = None
 
-    def changeEvent(self, e) -> None:  # noqa: N802
+    def changeEvent(self, e) -> None:
         from PySide6.QtCore import QEvent
 
         super().changeEvent(e)
