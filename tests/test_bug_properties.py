@@ -71,7 +71,9 @@ def test_a_walk_lists_each_real_folder_once_and_never_goes_through_a_link(tree):
         got = [f.path for f in walk.folders([root])]
         assert len(got) == len(set(got))
         assert sorted(got) == sorted(where(d) for d in dirs)
-        assert not any(p.is_symlink() for g in got for p in [g, *g.parents])
+        for g in got:                        # (below the root only: macOS's temp folder is under a link itself)
+            below = g.relative_to(root).parts
+            assert not any(root.joinpath(*below[:i + 1]).is_symlink() for i in range(len(below)))
 
 
 # ---------------------------------------------------------------- names (#7: the naming race; 6ccad50: unsafe names)
@@ -164,6 +166,25 @@ def test_files_count_as_the_same_only_when_every_byte_is(a, b):
         (d / "a").write_bytes(a)
         (d / "b").write_bytes(b)
         assert actions._same_contents(d / "a", d / "b") == (a == b)
+
+
+@FS
+@given(st.binary(min_size=1, max_size=64), st.data())
+def test_an_edit_keeping_size_and_modified_time_is_still_seen(data, draw):
+    """(Windows CI: filecmp's cache answered by size and modified time, so a same-size edit within the clock's
+    granularity came back "same".)"""
+    i = draw.draw(st.integers(0, len(data) - 1))
+    edited = bytearray(data)
+    edited[i] ^= 0xFF
+    with scratch() as d:
+        keep, dup = d / "keep.bin", d / "dup.bin"
+        keep.write_bytes(data)
+        dup.write_bytes(data)
+        st_ = os.stat(dup)
+        assert actions._same_contents(keep, dup)
+        dup.write_bytes(bytes(edited))
+        os.utime(dup, ns=(st_.st_atime_ns, st_.st_mtime_ns))
+        assert not actions._same_contents(keep, dup)
 
 
 @FS

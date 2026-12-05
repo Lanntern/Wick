@@ -267,10 +267,16 @@ def empty_from_trash(outcomes: list[Outcome], progress: Callable[[str, int, int]
 def _same_contents(a: Path, b: Path) -> bool:
     """Byte for byte, read now: a hard link (or block clone) replaces ``b`` without the bin, so the scan's checksum
     isn't enough if either file was changed since without changing its size."""
-    import filecmp
-
+    # (not filecmp.cmp: it caches its answer by size and modified time, so an edit of the same size within the
+    # clock's granularity, which is coarse on some drives, would get the old "same" back)
     try:
-        return filecmp.cmp(a, b, shallow=False)
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            while True:
+                x, y = fa.read(1 << 20), fb.read(1 << 20)
+                if x != y:
+                    return False
+                if not x:
+                    return True
     except OSError:
         return False
 
