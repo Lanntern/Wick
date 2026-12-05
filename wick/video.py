@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -105,7 +106,7 @@ def parallel_videos(s: VideoSettings) -> int:
         return s.video_jobs
     try:
         return 2 if encoders.choose_encoder(codec_for(None, s), s.video_encoder).endswith("_nvenc") else 1
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - encoder detection runs probe encodes; on failure, one video at a time
         from wick.log import ignored
         ignored("video.parallel_videos")
         return 1
@@ -290,7 +291,7 @@ def has_filter(name: str) -> bool:
     try:
         out = tools.run([tools.require("ffmpeg"), "-hide_banner", "-filters"], timeout=30, check=False).stdout
         return f" {name} " in out
-    except Exception:  # noqa: BLE001
+    except tools.RUN_ERRORS:
         from wick.log import ignored
         ignored("video.has_filter")
         return False
@@ -829,7 +830,6 @@ _MKV_SUBTITLES = {"ass", "ssa", "subrip", "srt", "webvtt", "hdmv_pgs_subtitle", 
 
 
 def _speech_kbps(mp4: bool) -> int:
-
     return SPEECH_KBPS["aac" if mp4 else "opus"]["balanced"]
 
 
@@ -1063,8 +1063,6 @@ def preview_video(src: Path, info: VideoInfo, s: VideoSettings, cancel: threadin
             frames = list(zip(a, b, strict=False))     # (the shorter sequence decides)
             times = [start + i * length / frame_count for i in range(len(frames))]
         except tools.Cancelled:
-            import shutil
-
             shutil.rmtree(folder, ignore_errors=True)
             raise
         except Exception:  # noqa: BLE001 - the single middle frame still works

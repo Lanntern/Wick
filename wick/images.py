@@ -165,7 +165,6 @@ def _convert_to_fit(src: Path, kind: str, info, plan: Plan, s: ImageSettings, li
 
 
 def _convert_smart(src: Path, kind: str, info, plan: Plan, s: ImageSettings) -> Path:
-
     from . import quality
 
     ref_ctx = Ctx(src, kind, info, plan, s, temp_name(src.parent, ".png"))
@@ -272,7 +271,7 @@ def decode_fully(path: Path) -> tuple[tuple[int, int], int]:
             im.load()
     except VerificationFailed:
         raise
-    except Exception as e:  # noqa: BLE001 - whatever the decoder raises, the result is unreadable
+    except Exception as e:
         raise VerificationFailed(f"The result can't be opened ({e})") from e
     return (size[0], size[1]), n
 
@@ -498,7 +497,7 @@ def _orientation(path: Path) -> int:
     try:
         with open_image(path) as im:
             return int(im.getexif().get(0x0112, 1) or 1)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - Pillow raises many kinds of error on damaged or unusual pictures
         from wick.log import ignored
         ignored("images._orientation")
         return 1
@@ -684,7 +683,7 @@ def _jpeg_subsampling(ctx: Ctx) -> str:
                 key = _PIL_SAMPLING_TO_KEY.get(JpegImagePlugin.get_sampling(im))
             if key:
                 return key
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - Pillow raises many kinds of error on damaged or unusual pictures
             from wick.log import ignored
             ignored("images._jpeg_subsampling")
     return "444" if ctx.s.image_quality >= 90 else "420"

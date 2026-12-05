@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import secrets
 import shutil
@@ -176,7 +177,7 @@ def recycle_bin_capacity(path: Path) -> int | None:
             cap = int(shutil.disk_usage(root).total * 0.05)
         _capacity_cache[root] = (time.monotonic(), cap)
         return cap
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - the registry and the drive query can fail in many ways; Windows' default is used
         from wick.log import ignored
         ignored("fileops.recycle_bin_capacity")
         return None
@@ -185,11 +186,13 @@ def recycle_bin_capacity(path: Path) -> int | None:
 def _size_of(path: Path) -> int:
     if not path.is_dir() or path.is_symlink():
         return path.lstat().st_size
+    from .walk import folders
+
     total = 0
-    for dirpath, _dirs, files in os.walk(path):
-        for f in files:
+    for folder in folders([path]):
+        for e in folder.files():
             try:
-                total += os.lstat(os.path.join(dirpath, f)).st_size
+                total += e.stat(follow_symlinks=False).st_size
             except OSError:
                 pass
     return total
@@ -295,7 +298,7 @@ def supports_block_clone(path: Path) -> bool:
         flags = ctypes.c_ulong()
         ok = k32.GetVolumeInformationW(root.value, None, 0, None, None, ctypes.byref(flags), None, 0)
         return bool(ok) and bool(flags.value & _FILE_SUPPORTS_BLOCK_REFCOUNTING)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("fileops.supports_block_clone")
         return False
@@ -315,8 +318,6 @@ def clone_file(src: Path, dst: Path) -> None:
             raise OSError(err, os.strerror(err), str(dst))
         return
     if sys.platform != "win32":
-        import errno
-
         raise OSError(errno.ENOTSUP, "Block cloning isn't available here", str(dst))
     from ctypes import wintypes
 

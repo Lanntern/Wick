@@ -228,7 +228,7 @@ class HoverPreviewer(QObject):
         view.verticalScrollBar().valueChanged.connect(self.hide)
 
     @safe_filter
-    def eventFilter(self, obj, ev):  # noqa: N802
+    def eventFilter(self, obj, ev):
         et = ev.type()
         if et == QEvent.Type.MouseMove and self.enabled:
             idx = self.view.indexAt(ev.position().toPoint())

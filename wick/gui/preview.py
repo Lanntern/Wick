@@ -97,7 +97,7 @@ class PreviewThread(QThread):
             return
         except NotWorthIt as e:
             self.failed.emit(str(e))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - a worker thread hands every error to its page instead of dying silently
             log.exception("Preview failed for %s", self.entry.path)
             self.failed.emit(str(e))
 
@@ -125,7 +125,6 @@ class PreviewThread(QThread):
             remove_quietly(out)
 
     def _video(self, plan) -> None:
-
         assert self.entry.video is not None
         r = preview_video(self.entry.path, self.entry.video, self.settings, self.cancel, start=self.sample_start)
         self._video_result = r
@@ -134,7 +133,6 @@ class PreviewThread(QThread):
         self.video_ready.emit(r, desc)
 
     def discard_video(self) -> None:
-
         if self._video_result is not None and self._video_result.folder is not None:
             shutil.rmtree(self._video_result.folder, ignore_errors=True)
         self._video_result = None
@@ -595,8 +593,6 @@ class PreviewDialog(QDialog):
 
     def _video_ready(self, r, desc: str) -> None:
         if getattr(self, "_closing", False):
-            import shutil
-
             if r.folder is not None:
                 shutil.rmtree(r.folder, ignore_errors=True)
             return
@@ -618,7 +614,6 @@ class PreviewDialog(QDialog):
         self._describe(r.est_size, size, desc)
 
     def _drop_frames(self) -> None:
-
         if self.is_video:
             self.timer.stop()
             self.play.setChecked(False)
@@ -665,7 +660,6 @@ class PreviewDialog(QDialog):
     )
 
     def _build_quality(self, bottom: QHBoxLayout, settings: Settings) -> None:
-
         self.quality = QComboBox()
         self.quality.setAccessibleName("Quality")
         self.value = QSpinBox()

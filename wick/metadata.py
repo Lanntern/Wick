@@ -383,7 +383,7 @@ def set_orientation(exif: bytes | None, value: int = 1) -> bytes | None:
     try:
         ex = Image.Exif()
         ex.load(EXIF_HEADER + exif)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - Pillow raises many kinds of error on damaged or unusual pictures
         from wick.log import ignored
         ignored("metadata.set_orientation")
         return None

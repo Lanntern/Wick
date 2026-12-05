@@ -168,7 +168,7 @@ class CleanupTab(Page):
             self.tabs.updateGeometry()
         return super().event(e)
 
-    def resizeEvent(self, e) -> None:  # noqa: N802
+    def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
         fits = self.tabs.sizeHint().width() <= self.width() - 2 * Space.XXL   # the page's side margins
         self.tabs.setVisible(fits)

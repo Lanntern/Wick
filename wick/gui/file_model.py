@@ -486,7 +486,7 @@ def _explorer_select(paths: list[str]) -> bool:
                     ole32.CoTaskMemFree(c)
                 ole32.CoTaskMemFree(fp)
         return opened
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
 
         ignored("gui.file_model._explorer_select")
@@ -503,7 +503,6 @@ def _open_folder(folder: str) -> None:
 
 
 def open_in_file_manager(path: str) -> None:
-
     if sys.platform == "win32":
         # Through the shell, not "explorer /select,PATH": Explorer splits its arguments at commas, even inside
         # quotes, so a name with commas in it opened some other folder.

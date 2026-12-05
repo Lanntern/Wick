@@ -149,7 +149,7 @@ def bitmaps_to_png(pkg: Package) -> int:
         return 0
     try:
         rels = _rels(pkg)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - the package's XML comes from an untrusted file; a parser can raise anything
         ignored("officeslim: relationships")
         return 0
     done = 0
@@ -213,7 +213,7 @@ def crop_pictures(pkg: Package, lossy_ok: bool) -> int:
         return 0
     try:
         rels = _rels(pkg)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - the package's XML comes from an untrusted file; a parser can raise anything
         ignored("officeslim: relationships")
         return 0
     uses: dict[str, int] = {}

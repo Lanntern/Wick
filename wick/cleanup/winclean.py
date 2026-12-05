@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .. import powershell, tools
+from .. import powershell, tools, walk
 from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size
 
 IS_WINDOWS = sys.platform == "win32"
@@ -148,11 +148,11 @@ def _old_temp_files(days: int, cancel, limit: int = 20000) -> tuple[list[Path], 
     cutoff = time.time() - days * 86400
     out: list[Path] = []
     total = 0
-    for dirpath, _dirs, files in os.walk(temp):
+    for folder in walk.folders([temp]):         # (never through a link or junction: only files really in TEMP)
         if cancelled(cancel) or len(out) >= limit:
             break
-        for name in files:
-            p = Path(dirpath) / name
+        for e in folder.files():
+            p = Path(e.path)
             try:
                 st = p.stat()
             except OSError:

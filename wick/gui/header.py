@@ -24,10 +24,10 @@ class _HeaderCap(QWidget):
         super().__init__()
         self.header = header
 
-    def sizeHint(self) -> QSize:  # noqa: N802
+    def sizeHint(self) -> QSize:
         return QSize(0, self.header.height())
 
-    def paintEvent(self, _e) -> None:  # noqa: N802
+    def paintEvent(self, _e) -> None:
         t = tokens()
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(t.card))
@@ -118,7 +118,7 @@ class Header(QHeaderView):
 
             open_qsettings().setValue(f"lists/{key}/widths", [self.sectionSize(i) for i in range(self.count())])
 
-    def mouseDoubleClickEvent(self, e) -> None:  # noqa: N802
+    def mouseDoubleClickEvent(self, e) -> None:
         """Back to widths fitted to the content (forgetting dragged ones)."""
         fitter = self.fitter
         if fitter is not None and fitter.user_sized:
@@ -274,7 +274,7 @@ class Header(QHeaderView):
         if cap is not None and cap.height() != self.height():
             cap.setFixedHeight(self.height())
 
-    def showEvent(self, e) -> None:  # noqa: N802
+    def showEvent(self, e) -> None:
         super().showEvent(e)
         view = self.view()
         if (
@@ -468,7 +468,7 @@ class Header(QHeaderView):
             r = view.style().subElementRect(QStyle.SubElement.SE_ItemViewItemCheckIndicator, opt, view)
             if r.isValid() and 0 <= r.left() < Size.ROW:
                 return r.left()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - a Qt style can raise anything here; the default offset is used
             from wick.log import ignored
 
             ignored("gui.header._row_check_x")

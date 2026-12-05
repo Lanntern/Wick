@@ -111,7 +111,6 @@ class ScanWorker(SectionWorker):
         self._lock = threading.RLock()
 
     def collect(self, key, items) -> None:
-
         with self._lock:
             for item in items:
                 identity = (key, str(item.path), item.group, item.title)
@@ -122,7 +121,6 @@ class ScanWorker(SectionWorker):
                 self.flush()
 
     def flush(self) -> None:
-
         with self._lock:
             for key, items in self._pending.items():
                 if items:
@@ -139,7 +137,7 @@ class ScanWorker(SectionWorker):
                 result = self.fn(self.progress.emit, self.cancel)
                 self.flush()
                 self.done.emit(result)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - a worker thread hands every error to its page instead of dying silently
             self.flush()
             log.exception("Cleanup scan failed")
             self.failed.emit(str(e))
@@ -162,7 +160,7 @@ class _Apply(SectionWorker):
             with power.awake():
                 outcomes, run_id = actions.apply(self.items, self.action, self.tool, self.root, progress=self.step.emit,
                                                  cancel=self.cancel, on_line=self.line.emit)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - a worker thread hands every error to its page instead of dying silently
             log.exception("Clean-up stopped")
             self.failed.emit(str(e))
             return
@@ -181,7 +179,7 @@ class _Purge(SectionWorker):
     def run(self) -> None:
         try:
             result = actions.empty_from_trash(self.outcomes, self.step.emit, self.cancel)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - a worker thread hands every error to its page instead of dying silently
             log.exception("Removing from the Trash stopped")
             self.failed.emit(str(e))
             return
@@ -1141,7 +1139,6 @@ class ToolSection(QWidget):
             self.status.setText("Stopping…")
 
     def _stopped(self, message: str) -> None:
-
         inform(self, "The clean-up stopped", f"{message}\n\nDetails are in the log ({log_file()}).")
 
     def _finished(self) -> None:

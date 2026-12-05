@@ -647,7 +647,7 @@ def _guess(detect, e: FileEntry, a):
     """A check that reads the sound (speech, upsampling); when it can't tell, the answer is no."""
     try:
         return detect(e.path, a)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a sound check decodes untrusted audio; when it fails, the answer is no
         from .log import ignored
         ignored("plan._guess")
         return 0

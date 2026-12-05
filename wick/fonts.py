@@ -64,7 +64,7 @@ def convert(src: Path, dest: Path, target: str, latin_only: bool = False) -> Non
                 raise VerificationFailed("The font can't be read back")
     except VerificationFailed:
         raise
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         raise VerificationFailed(f"The font can't be read back ({e})") from e
     if not latin_only and got != glyphs:
         raise VerificationFailed(f"The font has {got} glyphs instead of {glyphs}")

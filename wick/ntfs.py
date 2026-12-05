@@ -340,7 +340,7 @@ def is_ntfs(path: Path) -> bool:
         root = (drive_of(path) or "") + "\\"
         ok = ctypes.windll.kernel32.GetVolumeInformationW(root, None, 0, None, None, None, fs, 32)
         return bool(ok) and fs.value.upper() == "NTFS"
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("ntfs.is_ntfs")
         return False
@@ -436,7 +436,7 @@ def is_admin() -> bool:
         import ctypes
 
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("ntfs.is_admin")
         return False

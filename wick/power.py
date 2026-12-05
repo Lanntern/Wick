@@ -74,7 +74,7 @@ def _mac_end() -> None:
         info = send(ctypes.c_void_p)(cls("NSProcessInfo"), sel("processInfo"))
         send(None, ctypes.c_void_p)(info, sel("endActivity:"), _state.activity)
         send(None)(_state.activity, sel("release"))
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("power._mac_end")
     _state.activity = None
@@ -103,7 +103,7 @@ def _release_other() -> None:
         try:
             _state.inhibitor.terminate()
             _state.inhibitor.wait(5)
-        except Exception:  # noqa: BLE001
+        except (OSError, subprocess.SubprocessError):
             from wick.log import ignored
             ignored("power._release_other")
         _state.inhibitor = None
@@ -135,7 +135,7 @@ def awake(enabled: bool = True) -> Iterator[None]:
         if win is not None:
             try:
                 win.SetThreadExecutionState(_ES_CONTINUOUS)
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - a system call (ctypes) can fail in ways it doesn't type
                 from wick.log import ignored
                 ignored("power.awake")
         elif sys.platform != "win32":
@@ -163,7 +163,7 @@ def on_battery() -> bool | None:
             if st.BatteryFlag & 128:          # no system battery
                 return None
             return {0: True, 1: False}.get(st.ACLineStatus & 0xFF)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
             from wick.log import ignored
             ignored("power.on_battery")
             return None
@@ -231,7 +231,7 @@ def background():
 
                 k = ctypes.windll.kernel32
                 k.SetThreadPriority(k.GetCurrentThread(), _THREAD_MODE_BACKGROUND_END)
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
                 from wick.log import ignored
                 ignored("power.background")
 
@@ -280,7 +280,7 @@ def user_busy() -> bool:
             return False
         # QUNS_BUSY (a full-screen app), QUNS_RUNNING_D3D_FULL_SCREEN (a game), QUNS_PRESENTATION_MODE
         return state.value in (2, 3, 4)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("power.user_busy")
         return False
@@ -300,7 +300,7 @@ def set_restart_after_update(on: bool, args: str = "--background") -> bool:
             return cast(bool, k.UnregisterApplicationRestart() == 0)
         # RESTART_NO_CRASH | RESTART_NO_HANG | RESTART_NO_PATCH: only a reboot brings it back
         return cast(bool, k.RegisterApplicationRestart(ctypes.c_wchar_p(args), 1 | 2 | 4) == 0)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("power.set_restart_after_update")
         return False

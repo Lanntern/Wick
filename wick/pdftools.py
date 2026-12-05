@@ -27,7 +27,6 @@ class WrongPassword(ValueError):
 
 
 def _open(path: Path, password: str = ""):
-
     import pikepdf
 
     try:
@@ -265,7 +264,7 @@ def is_encrypted(path: Path) -> bool:
             return bool(pdf.is_encrypted)
     except pikepdf.PasswordError:
         return True
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a third-party parser raises its own errors on damaged files
         from wick.log import ignored
         ignored("pdftools.is_encrypted")
         return False
@@ -278,7 +277,7 @@ def check(path: Path, pages: int, password: str = "") -> None:
     try:
         with _open(path, password) as pdf:
             got = len(pdf.pages)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         raise VerificationFailed(f"The PDF can't be opened ({e})") from e
     if got != pages:
         raise VerificationFailed(f"The PDF has {got} pages, expected {pages}")

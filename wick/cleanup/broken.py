@@ -165,7 +165,6 @@ def _check_pdf(path: Path, size: int) -> tuple[str, str] | None:
 
 
 def _check_media(path: Path, thorough: bool) -> tuple[str, str] | None:
-
     ffprobe, ffmpeg = tools.find_tool("ffprobe"), tools.find_tool("ffmpeg")
     if not ffprobe or not ffmpeg:
         return None
@@ -182,7 +181,7 @@ def _check_media(path: Path, thorough: bool) -> tuple[str, str] | None:
         ["-i", str(path), "-map", "0:v:0?", "-map", "0:a:0?", "-f", "null", "-"]
     try:
         p = tools.run(args, timeout=3600 if thorough else 60, check=False)
-    except Exception:  # noqa: BLE001
+    except tools.RUN_ERRORS:
         from wick.log import ignored
         ignored("cleanup.broken._check_media")
         return None

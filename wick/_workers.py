@@ -21,7 +21,7 @@ def set_low_priority(low: bool) -> None:
             k32.SetPriorityClass(k32.GetCurrentProcess(), 0x00004000)  # BELOW_NORMAL_PRIORITY_CLASS
         else:
             os.nice(10)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("_workers.set_low_priority")
 

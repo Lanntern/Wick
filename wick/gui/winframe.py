@@ -63,7 +63,7 @@ class CaptionButton(QAbstractButton):
         self.setAccessibleName(names[kind])
         self.setToolTip(names[kind])
 
-    def sizeHint(self) -> QSize:  # noqa: N802
+    def sizeHint(self) -> QSize:
         return QSize(CAPTION_W, Size.TITLE_BAR)
 
     def set_nc(self, hover: bool | None = None, down: bool | None = None) -> None:
@@ -75,7 +75,7 @@ class CaptionButton(QAbstractButton):
         if changed:
             self.update()
 
-    def paintEvent(self, _e) -> None:  # noqa: N802
+    def paintEvent(self, _e) -> None:
         t = tokens()
         win = self.window()
         hover = self.underMouse() or self.nc_hover
@@ -264,7 +264,7 @@ class WindowFrame:
             on = ct.c_int(1 if dark else 0)
             ct.windll.dwmapi.DwmSetWindowAttribute(ct.c_void_p(int(self.win.winId())), 20, ct.byref(on),
                                                    ct.sizeof(on))
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
             from wick.log import ignored
             ignored("gui.winframe.set_dark")
 
@@ -328,7 +328,6 @@ class WindowFrame:
         rect = wt.RECT.from_address(msg.lParam)   # NCCALCSIZE_PARAMS starts with the proposed window rect
         hwnd = ct.c_void_p(msg.hWnd)
         if user32.IsZoomed(hwnd):
-
             class MONITORINFO(ct.Structure):  # type: ignore[name-defined]
                 _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT),
                             ("dwFlags", wt.DWORD)]
@@ -436,7 +435,7 @@ def _autohide_taskbar_edge(monitor_rect) -> int | None:
             abd.rc = monitor_rect
             if shell32.SHAppBarMessage(0xB, ctypes.byref(abd)):          # ABM_GETAUTOHIDEBAREX
                 return edge
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a system call (ctypes/COM/registry) can fail in ways it doesn't type
         from wick.log import ignored
         ignored("gui.winframe._autohide_taskbar_edge")
         return None

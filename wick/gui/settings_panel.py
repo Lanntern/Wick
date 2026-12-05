@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from .. import presets
 from ..compat import jxl_note
-from ..fileops import BIN_NAME  # noqa: F401  (others import it from here too)
+from ..fileops import BIN_NAME
 from ..settings import Settings
 from ..video_encoders import GPU_ENCODERS
 from .controls import SizeInput
@@ -103,7 +103,7 @@ def _muted(content: str) -> QLabel:
 class _Form(QFormLayout):
     """Form with one consistent label column width across every section."""
 
-    def addRow(self, label, field=None):  # noqa: N802 - Qt naming
+    def addRow(self, label, field=None):
         if isinstance(label, str) and field is not None:
             lab = text(label, Type.BODY)
             lab.setFixedWidth(Size.FORM_LABEL)
@@ -832,7 +832,6 @@ class SettingsPanel(QWidget):
 
     # ---- presets
     def refresh_presets(self) -> None:
-
         current = presets.matching(self.settings()) if hasattr(self, "audio") else None
         self.preset.blockSignals(True)
         self.preset.clear()
@@ -882,7 +881,6 @@ class SettingsPanel(QWidget):
         self.presets_changed.emit()
 
     def _preset_delete(self) -> None:
-
         name = self.preset.currentData()
         if name and not presets.is_builtin(name) and ask(self, f"Delete the preset “{name}”?", "", "Delete Preset",
                                                           destructive=True):
@@ -891,7 +889,6 @@ class SettingsPanel(QWidget):
             self.presets_changed.emit()
 
     def show_encoders(self, enc: dict[str, Any]) -> None:
-
         def maker(encoder: str) -> str:
             return {"nvenc": "NVIDIA", "qsv": "Intel", "amf": "AMD", "videotoolbox": "Apple"}[encoder.rsplit("_", 1)[1]]
 

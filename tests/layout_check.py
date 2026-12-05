@@ -77,7 +77,7 @@ class _StrayWindows(QObject):
 
     seen: list[str] = []
 
-    def eventFilter(self, obj, ev):  # noqa: N802
+    def eventFilter(self, obj, ev):
         if ev.type() == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow() and obj.parentWidget() is None \
                 and type(obj).__name__ not in ("MainWindow", "QTipLabel", "QMenu", "QComboBoxPrivateContainer"):
             self.seen.append(f"{type(obj).__name__}({(obj.text() if hasattr(obj, 'text') else '')[:30]!r})")

@@ -63,13 +63,12 @@ def _xor(data: bytes, key: bytes) -> bytes:
 
 
 def _readable(data: bytes) -> bool:
-
     from fontTools.ttLib import TTFont
 
     try:
         with TTFont(BytesIO(data), lazy=True) as f:
             return "glyf" in f or "CFF " in f
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - a third-party parser raises its own errors on damaged files
         ignored("docfonts: reading a font")
         return False
 

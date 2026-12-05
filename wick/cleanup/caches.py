@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import glob
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -139,8 +140,6 @@ def steam_libraries() -> list[Path]:
     for r in roots:
         vdf = r / "steamapps" / "libraryfolders.vdf"
         if vdf.is_file():
-            import re
-
             for m in re.finditer(r'"path"\s+"([^"]+)"', vdf.read_text("utf-8", "replace")):
                 libs.append(Path(m.group(1).replace("\\\\", "\\")))
         if (r / "steamapps").is_dir():
@@ -184,7 +183,7 @@ def running_processes() -> set[str]:
                         names.add((d / "comm").read_text().strip().lower())
                     except OSError:
                         pass
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError, subprocess.SubprocessError):
         from wick.log import ignored
         ignored("cleanup.caches.running_processes")
     return names
