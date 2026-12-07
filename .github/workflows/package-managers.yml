@@ -27,7 +27,8 @@ jobs:
           ref: main
       - name: Update bucket/wick.json
         run: |
-          curl -sSfL -o "$RUNNER_TEMP/SHA256SUMS.txt" \
+          # (Retried: just after publishing, the release's files can still answer 404. That failed 0.2.0's update.)
+          curl -sSfL --retry 10 --retry-delay 30 --retry-all-errors -o "$RUNNER_TEMP/SHA256SUMS.txt" \
             "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/SHA256SUMS.txt"
           python3 scripts/update_scoop.py "$TAG" "$RUNNER_TEMP/SHA256SUMS.txt"
           python3 scripts/update_cask.py "$TAG" "$RUNNER_TEMP/SHA256SUMS.txt"     # (the Mac disk image, if any)
