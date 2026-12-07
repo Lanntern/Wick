@@ -538,7 +538,8 @@ jobs:
       - name: Check the native file table reader is in the app
         shell: pwsh
         run: |
-          if (-not (Get-ChildItem dist/Wick/_internal -Filter "wick_mft*.pyd")) { throw "wick_mft isn't in the app" }
+          # (maturin installs it as a package, so it's wick_mft/wick_mft.pyd: the check missed it from 0.3.0's prep on.)
+          if (-not (Get-ChildItem dist/Wick/_internal -Recurse -Filter "wick_mft*.pyd")) { throw "wick_mft isn't in the app" }
       - name: Trim parts of Qt the app doesn't use
         shell: pwsh
         run: |
