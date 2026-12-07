@@ -5,7 +5,7 @@
 <p align="center">
 Get gigabytes back from the photos, videos and music already on your PC.
 <br>
-Free and open source for Windows 10 and 11.
+Free and open source for Windows 10 and 11, and Macs with Apple silicon.
 <br><br>
 <a href="https://github.com/Lanntern/Wick/releases/latest"><b>Download</b></a> ·
 <a href="docs/features.md">Features</a> ·
