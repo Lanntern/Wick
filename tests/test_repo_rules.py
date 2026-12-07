@@ -86,13 +86,21 @@ def test_the_documented_mcp_defaults_are_the_real_ones():
 _TOP = {p.name for p in ROOT.iterdir()}
 
 
+def _headings(page: Path) -> set[str]:
+    """The ``#section`` names GitHub gives a page's headings."""
+    return {re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-")
+            for h in re.findall(r"^#+\s+(.*)$", _text(page), flags=re.M)}
+
+
 def missing_paths(md: str, here: Path) -> list[str]:
     """Relative links, and backticked paths into the repo (``wick/walk.py``, ``docs/mcp.md``), that lead nowhere."""
     found = []
     for target in re.findall(r"\]\(([^)\s]+)\)", md):
-        if re.match(r"[a-z]+:|#", target):
+        if re.match(r"[a-z]+:", target):
             continue
-        if not (here.parent / target.split("#")[0]).exists():
+        file, _, section = target.partition("#")
+        page = here.parent / file if file else here
+        if not page.exists() or (section and page.suffix == ".md" and section not in _headings(page)):
             found.append(target)
     for path in re.findall(r"`([\w.-]+/[\w./-]*\w)`", md):
         if path.split("/")[0] in _TOP and "*" not in path and "X.Y.Z" not in path and not (ROOT / path).exists():
@@ -106,9 +114,10 @@ def test_paths_and_links_in_the_docs_exist(page):
 
 
 def test_a_dead_link_or_path_is_caught():
-    assert missing_paths("see [the guide](docs/nope.md) and `wick/nope.py`", ROOT / "README.md") == \
-        ["docs/nope.md", "wick/nope.py"]
-    assert not missing_paths("see [the guide](docs/mcp.md), `wick/walk.py` and [site](https://x.org)", ROOT / "README.md")
+    assert missing_paths("see [the guide](docs/nope.md), [a part](docs/mcp.md#nope) and `wick/nope.py`",
+                         ROOT / "README.md") == ["docs/nope.md", "docs/mcp.md#nope", "wick/nope.py"]
+    assert not missing_paths("see [the guide](docs/mcp.md), [Verifying a release](docs/features.md#verifying-a-release), "
+                             "`wick/walk.py` and [site](https://x.org)", ROOT / "README.md")
 
 
 # ---------------------------------------------------------------- the version

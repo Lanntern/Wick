@@ -269,6 +269,32 @@ Each tool scans first and only preselects what's safe. Everything can be undone 
 | App Leftovers | Folders in AppData and ProgramData that no installed app uses and that haven't changed in months. Never preselected | Recycle Bin |
 | Empty Items | Empty folders and empty files | Recycle Bin |
 
+### Compress Apps
+
+Compress Apps uses Windows' own file compression (WOF, through `compact.exe`; NTFS only). Files keep their
+contents and paths, and Windows expands them as they're read, so programs and games run as before.
+
+| Algorithm | Use it for |
+|---|---|
+| XPRESS4K | Games sensitive to loading times: fast to read, saves the least |
+| XPRESS8K | The default balance |
+| XPRESS16K | More savings, more work on each read |
+| LZX | The most savings; best for apps and data you rarely use |
+
+The algorithm and the file types to skip (already-compressed media and archives by default) can be set for
+everything or for one folder, and later runs keep them. Folders with signs of DirectStorage aren't preselected,
+and folders of running programs are skipped. Wick can't predict frame rates or loading times; to check a game, time the
+same loading screen before and after. Undo in History decompresses a folder, including ones compressed by other
+tools.
+
+Savings for Steam games can come from [CompactGUI](https://github.com/IridiumIO/CompactGUI)'s community results
+once you download them (matched on your PC; nothing is uploaded). Other folders can be sampled: a few small
+parts are compressed as temporary copies and deleted. Without either, the estimate is marked as rough.
+
+While Wick runs (in the tray, if you turn that on), folders it compressed are compressed again after a game
+updates, once changes have settled and the PC has been idle for five minutes (and not on battery, with
+Settings › Pause on battery power).
+
 **Developer** only lists a folder when the file that recreates it is next to it, never touches anything
 committed to git, and doesn't preselect projects you've worked on recently. You can protect a project from the
 right-click menu.
