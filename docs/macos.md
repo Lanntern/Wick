@@ -18,8 +18,10 @@ macOS support is new, for Apple silicon Macs, and not signed by Apple yet.
 
   Update with `brew upgrade --cask wick`; Wick's update notice says so when it was installed this way.
 
-Because it isn't signed by Apple, the first time macOS says it can't check the developer: right-click Wick ›
-Open › Open. Or, in Terminal:
+Because it isn't signed by Apple, the first time macOS says "Apple could not verify Wick is free of malware" (or,
+before macOS 15, that it can't check the developer). Choose **Done**, then open **System Settings › Privacy &
+Security**, scroll down to the message about Wick, choose **Open Anyway** and confirm with your password. On
+macOS 14 and earlier, right-click Wick › **Open** › **Open** also works. Or, in Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Wick.app

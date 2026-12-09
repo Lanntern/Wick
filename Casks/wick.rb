@@ -25,8 +25,8 @@ cask "wick" do
   ]
 
   caveats <<~EOS
-    Wick isn't signed by Apple yet, so the first time macOS says it can't check the developer.
-    Open it with right-click > Open > Open, or run:
+    Wick isn't signed by Apple yet, so the first time macOS says it can't verify Wick.
+    Choose Done, then System Settings > Privacy & Security > Open Anyway, or run:
       xattr -dr com.apple.quarantine #{appdir}/Wick.app
   EOS
 end
