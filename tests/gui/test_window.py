@@ -102,6 +102,20 @@ def test_taskbar_mirrors_the_job(win):
     panel.hide()
 
 
+
+def test_the_dock_menu_has_the_jump_list_shortcuts(win):
+    """Right-clicking Wick in the Dock offers the same shortcuts as the Windows taskbar's jump list; Pause and
+    Stop only while a job runs."""
+    from wick.gui import jumplist
+
+    tb = win.taskbar
+    tb._setup_dock_menu()                    # (built on a Mac when the window opens; here, by hand)
+    shown = [a.text() for a in tb.dock_actions.actions() if a.text() and a.isVisible()]
+    assert shown == [title for title, _target, _d in jumplist.TASKS]
+    history = next(a for a in tb.dock_actions.actions() if a.text() == "History")
+    history.trigger()
+    assert win.pages.currentWidget() is win.history
+
 def test_tray_menu(win):
     if win.tray is None:
         pytest.skip("no system tray here")
@@ -715,3 +729,34 @@ def test_page_titles_line_up_with_or_without_header_buttons(win):
 
     for page in (win.home, win.app_settings, win.cleanup, win.history):
         assert page.title.minimumHeight() >= Size.CONTROL
+
+
+def test_an_options_section_slides_open_and_shut(win):
+    """Opening or closing a section in the options moves what's below it over a short slide instead of jumping
+    in one frame (it looked like the panel reloading), and the rows inside are clipped, never squeezed."""
+    from PySide6.QtWidgets import QApplication, QFormLayout, QLabel, QWidget
+
+    from wick.gui.widgets import Section
+
+    from .conftest import _wait
+
+    body = QWidget()
+    form = QFormLayout(body)
+    for i in range(6):
+        form.addRow(f"Row {i}", QLabel("value"))
+    sec = Section("Rules", body, expanded=False)
+    sec.resize(320, 400)
+    sec.show()
+    QApplication.processEvents()
+    assert not body.isVisible() and not sec.clip.isVisible()
+    full = sec.clip.heightForWidth(sec.clip.width() or 320)
+    sec.toggle.setChecked(True)
+    assert sec._slide is not None and sec._slide.state() == sec._slide.State.Running     # sliding, not jumping
+    assert sec.clip.maximumHeight() < full and body.height() >= full - 1                # clipped, not squeezed
+    assert _wait(lambda: sec._slide.state() == sec._slide.State.Stopped, 5)
+    QApplication.processEvents()
+    assert body.isVisible() and sec.clip.height() >= full - 1
+    sec.toggle.setChecked(False)
+    assert body.isVisible()                                                             # still sliding shut
+    assert _wait(lambda: not sec.clip.isVisible(), 5) and not body.isVisible()
+    sec.close()

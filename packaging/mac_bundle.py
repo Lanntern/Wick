@@ -2,7 +2,8 @@
 music, documents and folders), the version, the lowest macOS it runs on, then an ad-hoc signature again.
 
 The signature is ad hoc (no Apple certificate): enough for Apple silicon to run the app, but macOS still says it's
-from an unidentified developer. Open it the first time with right-click › Open, or clear the download mark:
+from an unidentified developer. Open it the first time with System Settings › Privacy & Security › Open Anyway
+(right-click › Open until macOS 14), or clear the download mark:
     xattr -dr com.apple.quarantine Wick.app
 
 Usage: python packaging/mac_bundle.py dist/Wick.app

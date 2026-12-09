@@ -265,8 +265,8 @@ Each tool scans first and only preselects what's safe. Everything can be undone 
 | Phone Backups | iPhone and iPad backups (iTunes, Apple Devices) and Samsung Smart Switch backups, with device name and date. Never preselected | Recycle Bin |
 | Camera Proxies | GoPro, DJI and Insta360 low-resolution copies and thumbnails, only when the full video is beside them | Recycle Bin |
 | Installers | Installers and disk images older than N days | Recycle Bin |
-| Apps | Installed apps, with when each was last opened; those not opened in 6 months first | The app's own uninstaller, then its leftover folders go to the Recycle Bin |
-| App Leftovers | Folders in AppData and ProgramData that no installed app uses and that haven't changed in months. Never preselected | Recycle Bin |
+| Apps | Installed apps, with when each was last opened; those not opened in 6 months first | Windows: the app's own uninstaller, then its leftover folders go to the Recycle Bin. Mac: the app and the files it keeps in your Library (by its bundle identifier) go to the Trash, undoable |
+| App Leftovers | Folders in AppData and ProgramData (Mac: ~/Library) that no installed app uses and that haven't changed in months. Never preselected | Recycle Bin |
 | Empty Items | Empty folders and empty files | Recycle Bin |
 
 ### Compress Apps

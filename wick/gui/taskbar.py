@@ -10,6 +10,7 @@ to install; off Windows everything here does nothing.
 from __future__ import annotations
 
 import ctypes
+import functools
 import sys
 
 from ..log import log
@@ -105,6 +106,7 @@ class Taskbar:
         self._jobs: dict[int, tuple[object, str, float]] = {}   # id(panel) -> (panel, state, fraction)
         self._created_msg = 0
         self._dock_menu = None
+        self.dock_actions = None             # the Dock menu as built (set as the Dock's on a Mac)
         if IS_MAC:
             self._setup_dock_menu()
         if IS_WINDOWS:
@@ -202,16 +204,24 @@ class Taskbar:
             self._dock_pause.setText("Resume" if paused else "Pause")
             self._dock_pause.setVisible(panel is not None)
             self._dock_stop.setVisible(panel is not None)
+            self._dock_separator.setVisible(panel is not None)
 
     def _setup_dock_menu(self) -> None:
-        """The Dock icon's menu: Pause / Resume and Stop for the running job (like the Windows taskbar's buttons)."""
+        """The Dock icon's menu: the same shortcuts as Windows' jump list (Compress files…, Clean Up, History…),
+        and Pause / Resume and Stop while a job runs (like the Windows taskbar's buttons)."""
         from PySide6.QtWidgets import QMenu
 
+        from .jumplist import TASKS
+
         menu = QMenu(self.window)
+        for title, target, _description in TASKS:
+            menu.addAction(title, functools.partial(self.window.open_target, target))
+        self._dock_separator = menu.addSeparator()
         self._dock_pause = menu.addAction("Pause", lambda: self.clicked(PAUSE_ID))
         self._dock_stop = menu.addAction("Stop After the Current File", lambda: self.clicked(STOP_ID))
-        for action in (self._dock_pause, self._dock_stop):
+        for action in (self._dock_separator, self._dock_pause, self._dock_stop):
             action.setVisible(False)
+        self.dock_actions = menu
         try:
             menu.setAsDockMenu()  # type: ignore[attr-defined]  # (macOS-only: missing from PySide6's stubs)
             self._dock_menu = menu

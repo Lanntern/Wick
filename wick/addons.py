@@ -84,7 +84,9 @@ def download(addon: Addon, progress: Callable[[int, int], None] | None = None,
         h = hashlib.sha256()
         done = 0
         req = urllib.request.Request(address, headers={"User-Agent": "Wick"})  # noqa: S310 - https only (https_url)
-        with os.fdopen(fd, "wb") as f, urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310 - https only
+        from .https import open_url
+
+        with os.fdopen(fd, "wb") as f, open_url(req, timeout=60) as r:
             while chunk := r.read(1 << 20):
                 if cancel is not None and cancel.is_set():
                     raise Cancelled()

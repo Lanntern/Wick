@@ -354,7 +354,7 @@ def test_addons_are_checked_before_use(tmp_path, monkeypatch):
 
     served = []
 
-    def urlopen(req, timeout=None):
+    def urlopen(req, timeout=None, context=None):
         served.append(req.full_url)
         return io.BytesIO(archive.read_bytes())
 

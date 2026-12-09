@@ -31,7 +31,7 @@ class _Answer(io.BytesIO):
 def test_check_reads_github_release(monkeypatch):
     sent = {}
 
-    def fake(req, timeout):
+    def fake(req, timeout, context=None):
         sent["ua"] = req.headers.get("User-agent")
         return _Answer(json.dumps({"tag_name": "v99.0.0", "html_url": "https://example.invalid/r",
                                    "body": "Updates FFmpeg to fix CVE-2026-12345."}).encode())
@@ -41,19 +41,19 @@ def test_check_reads_github_release(monkeypatch):
     assert rel.version == "99.0.0" and rel.security and rel.url == "https://example.invalid/r"
     assert sent["ua"].startswith("Wick/")          # no other identifying information
     monkeypatch.setattr(urllib.request, "urlopen",
-                        lambda req, timeout: _Answer(json.dumps({"tag_name": "v0.0.1", "body": ""}).encode()))
+                        lambda req, timeout, context=None: _Answer(json.dumps({"tag_name": "v0.0.1", "body": ""}).encode()))
     assert updates.check() is None                         # already newer than that
 
 
 def test_check_failures_are_explained(monkeypatch):
-    def missing(req, timeout):
+    def missing(req, timeout, context=None):
         raise urllib.error.HTTPError(updates.API, 404, "Not Found", {}, None)
 
     monkeypatch.setattr(urllib.request, "urlopen", missing)
     with pytest.raises(updates.CheckFailed, match="No published releases"):
         updates.check()
 
-    def offline(req, timeout):
+    def offline(req, timeout, context=None):
         raise urllib.error.URLError("no route")
 
     monkeypatch.setattr(urllib.request, "urlopen", offline)
@@ -193,3 +193,32 @@ def test_the_homebrew_cask_follows_a_release(tmp_path):
     assert 'version "0.3.1"' in text and f'sha256 "{digest}"' in text and "#{version}" in text
     assert not update_cask.update("0.3.2", f"{'cd' * 32}  Wick-windows.zip\n", cask)   # (no Mac image: unchanged)
     assert 'version "0.3.1"' in cask.read_text()
+
+
+def test_a_mac_checks_certificates_against_the_system_roots(monkeypatch):
+    """The packaged Mac app's Python has no trusted certificates of its own, so every https request failed and
+    the update check said "No connection to GitHub". On a Mac the roots now come from the system keychain."""
+    import ssl
+    import urllib.error
+
+    from wick import https
+
+    paths = ssl.get_default_verify_paths()
+    cafile = Path(paths.cafile or paths.openssl_cafile)
+    pem = cafile.read_text() if cafile.is_file() else ""
+    if "BEGIN CERTIFICATE" not in pem:
+        pytest.skip("no system certificate file to borrow a root from")
+    first = pem[:pem.index("-----END CERTIFICATE-----") + len("-----END CERTIFICATE-----")] + "\n"
+    der = ssl.PEM_cert_to_DER_cert(first)
+    monkeypatch.setattr(https, "keychain_pem", lambda: first)
+    https.context.cache_clear()
+    try:
+        # (a context with no roots: as the packaged Mac app's Python starts)
+        monkeypatch.setattr(https.ssl, "create_default_context", lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+        ctx = https.context("darwin")
+        assert any(c == der for c in ctx.get_ca_certs(binary_form=True))
+        assert not https.context("linux").get_ca_certs()                  # (elsewhere: the system's own list)
+    finally:
+        https.context.cache_clear()
+    bad = urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate verify failed"))
+    assert https.certificate_problem(bad) and not https.certificate_problem(urllib.error.URLError("no route"))

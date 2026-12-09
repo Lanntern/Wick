@@ -131,3 +131,14 @@ class CancellationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_jpeg_xl_note_weighs_it_up_and_knows_macs_show_it():
+    """The note says what JPEG XL gains and costs instead of listing programs, and a Mac on macOS 14 or later
+    shows it (it used to be told to install a Linux image loader)."""
+    from wick import compat
+
+    note = compat.jxl_note()
+    assert note.startswith(compat.JXL_TRADEOFF) and "Photoshop" not in note and "longer to open" in note
+    assert compat.mac_shows_jxl("14.0") and compat.mac_shows_jxl("26.1")
+    assert compat.mac_shows_jxl("13.6.7") is False and compat.mac_shows_jxl("") is None

@@ -238,15 +238,21 @@ def test_quick_look_makes_thumbnails(tmp_path):
 
 
 def test_mac_app_leftovers_only_when_no_app_matches():
-    from wick.cleanup import macclean
+    from wick.cleanup import macapps
 
     ids = {"com.google.chrome", "com.spotify.client"}
     names = {"google chrome", "spotify", "safari"}
-    assert macclean.is_leftover("com.oldvendor.gone", ids, names)
-    assert macclean.is_leftover("OldApp", ids, names)
-    for kept in ("com.google.Chrome", "com.spotify.client.helper", "Google", "Spotify", "com.apple.Safari",
-                 "group.com.whatever", "CrashReporter"):
-        assert not macclean.is_leftover(kept, ids, names), kept
+    for folder, name in (("Containers", "com.oldvendor.gone"), ("Application Support", "OldApp"),
+                         ("Group Containers", "ABCDE12345.com.oldvendor.gone"),
+                         ("Saved Application State", "com.oldvendor.gone.savedState")):
+        assert macapps.is_orphan(folder, name, ids, names), (folder, name)
+    for folder, name in (("Containers", "com.google.Chrome"), ("Containers", "com.spotify.client.helper"),
+                         ("Application Support", "Google"), ("Application Support", "Spotify"),
+                         ("Containers", "com.apple.Safari"), ("Group Containers", "group.com.whatever"),
+                         ("Group Containers", "ABCDE12345.com.apple.notes"), ("Application Support", "CrashReporter"),
+                         ("Application Support", "MobileSync"), ("Application Support", "accountsd"),
+                         ("Caches", "Homebrew"), ("Logs", "SomeTool")):
+        assert not macapps.is_orphan(folder, name, ids, names), (folder, name)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="runs the workflow's shell line with bash")
@@ -287,3 +293,118 @@ def test_finder_quick_actions_are_written_and_removed(tmp_path, monkeypatch):
         assert record.read_text().strip() == str(target)       # (Automator ran the workflow with the file)
     quickactions.uninstall()
     assert not quickactions.installed()
+
+
+# ---------------------------------------------------------------- Mac apps
+
+
+def _mac_app(folder: Path, name: str, bundle_id: str, size: int = 4096) -> Path:
+    import plistlib
+
+    bundle = folder / f"{name}.app"
+    (bundle / "Contents" / "MacOS").mkdir(parents=True)
+    with open(bundle / "Contents" / "Info.plist", "wb") as f:
+        plistlib.dump({"CFBundleIdentifier": bundle_id, "CFBundleName": name, "CFBundleShortVersionString": "2.1"}, f)
+    (bundle / "Contents" / "MacOS" / name).write_bytes(os.urandom(size))
+    return bundle
+
+
+def _lib_file(home: Path, rel: str, size: int = 2048) -> Path:
+    p = home / "Library" / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(os.urandom(size))
+    return p
+
+
+def test_mac_apps_are_read_from_applications_and_vendor_folders(tmp_path):
+    from wick.cleanup import macapps
+
+    apps = tmp_path / "Applications"
+    _mac_app(apps, "Example", "com.example.App")
+    _mac_app(apps / "Adobe Photoshop 2025", "Adobe Photoshop 2025", "com.adobe.Photoshop")
+    _mac_app(apps, "Wick", macapps.OWN_ID)                                      # never offered
+    (apps / "Broken.app" / "Contents").mkdir(parents=True)                       # no Info.plist
+    got = macapps.installed([apps, tmp_path / "missing"])
+    assert [(a.name, a.bundle_id, a.version) for a in got] == [
+        ("Adobe Photoshop 2025", "com.adobe.Photoshop", "2.1"), ("Example", "com.example.App", "2.1")]
+    when = macapps.parse_mdls([Path("a"), Path("b")], b"2026-01-02 03:04:05 +0000\0(null)")
+    assert list(when) == [Path("a")] and time.gmtime(when[Path("a")])[:3] == (2026, 1, 2)
+
+
+def test_uninstalling_a_mac_app_takes_only_its_own_files(tmp_path):
+    from wick.cleanup import macapps
+
+    home = tmp_path / "home"
+    apps = tmp_path / "Applications"
+    app = macapps._read_app(_mac_app(apps, "Example", "com.example.App"))
+    helper = macapps._read_app(_mac_app(apps, "Example Helper", "com.example.App.Helper"))
+    neighbour = macapps._read_app(_mac_app(apps, "Exampler", "com.example.Application"))
+    assert app and helper and neighbour
+    goes = [_lib_file(home, r) for r in (
+        "Containers/com.example.App/Data/x", "Containers/com.example.App.ShareExtension/Data/x",
+        "Group Containers/ABCDE12345.com.example.App/x", "Preferences/com.example.App.plist",
+        "Preferences/ByHost/com.example.App.0A1B2C.plist", "Caches/com.example.App/x", "Caches/Example/x",
+        "Saved Application State/com.example.App.savedState/x", "HTTPStorages/com.example.App.binarycookies",
+        "LaunchAgents/com.example.App.updater.plist", "Application Support/com.example.App/x")]
+    stays = [_lib_file(home, r) for r in (
+        "Containers/com.example.App.Helper/Data/x", "Containers/com.example.Application/Data/x",
+        "Preferences/com.example.Application.plist", "Group Containers/ABCDE12345.com.example/x",
+        "Application Support/Example/Projects/song.als")]
+    gone, kept = macapps.leftovers_of(app, [helper, neighbour], home)
+
+    def top(p: Path) -> Path:            # what's moved: the item directly in its Library folder
+        rel = p.relative_to(home / "Library")
+        depth = 3 if rel.parts[1] == "ByHost" else 2
+        return home / "Library" / Path(*rel.parts[:depth])
+
+    assert sorted(gone) == sorted({top(p) for p in goes})
+    assert kept == [home / "Library" / "Application Support" / "Example"]
+    assert not {top(p) for p in stays} & set(gone)
+    # Another copy with the same identifier: everything stays.
+    copy = macapps._read_app(_mac_app(tmp_path / "Other", "Example", "com.example.App"))
+    assert macapps.leftovers_of(app, [copy], home) == ([], [])
+
+
+def test_a_mac_app_goes_to_the_trash_with_its_files_and_comes_back(tmp_path, monkeypatch):
+    from wick import journal
+    from wick.cleanup import actions, macapps
+    from wick.cleanup.common import Candidate
+    from wick.engine import undo_run
+
+    home = tmp_path / "home"
+    bundle = _mac_app(tmp_path / "Applications", "Example", "com.example.App")
+    app = macapps._read_app(bundle)
+    assert app
+    files = [_lib_file(home, "Containers/com.example.App/Data/doc"), _lib_file(home, "Preferences/com.example.App.plist")]
+    item = Candidate(bundle, 4096, title="Example", extra={"app": app})
+    running = [f"{bundle}/Contents/MacOS/Example"]
+    out = actions.uninstall_mac_item(item, journal.RunWriter(tmp_path, {}), [], running, home)
+    assert not out.ok and "Quit Example" in out.message and bundle.exists()
+    monkeypatch.setattr(macapps, "installed", lambda roots=None: [app])
+    monkeypatch.setattr(macapps, "running_programs", lambda: [])
+    monkeypatch.setattr(macapps.Path, "home", staticmethod(lambda: home))
+    outcomes, run_id = actions.apply([item], actions.UNINSTALL, "apps", tmp_path)
+    assert outcomes[0].ok and "2 items" in outcomes[0].message, outcomes[0].message
+    assert not bundle.exists() and not any(f.exists() for f in files)
+    assert run_id and undo_run(run_id) == (3, 0)
+    assert bundle.exists() and all(f.exists() for f in files)
+
+
+def test_mac_leftovers_are_only_quiet_unclaimed_folders(tmp_path):
+    from wick.cleanup import macapps
+
+    home = tmp_path / "home"
+    app = macapps._read_app(_mac_app(tmp_path / "Applications", "Example", "com.example.App"))
+    assert app
+    old = time.time() - 200 * 86400
+    for rel in ("Containers/com.gone.App/Data/big", "Application Support/GoneApp/data", "Caches/com.gone.App/c",
+                "Containers/com.example.App/Data/big", "Containers/com.recent.App/Data/big", "Caches/Homebrew/x"):
+        f = _lib_file(home, rel, 2 * 1024 * 1024)
+        if "recent" not in rel:
+            for p in (f, *f.parents):
+                if p == home:
+                    break
+                os.utime(p, (old, old))
+    found = macapps.find_leftovers(apps=[app], home=home)
+    assert sorted(c.title for c in found.items) == ["GoneApp", "com.gone.App", "com.gone.App"]
+    assert not any(c.selected for c in found.items)

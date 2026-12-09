@@ -200,11 +200,9 @@ def _appcompress_options(sec: ToolSection):
     algorithm.currentIndexChanged.connect(lambda: sec.qs.setValue('appcompress/algorithm', algorithm.currentData()))
     skip = FileTypePicker(stored(sec.qs, 'appcompress/skip', appcompress.DEFAULT_SKIP))
     skip.changed.connect(lambda: sec.qs.setValue('appcompress/skip', ','.join(skip.values())))
-    explanation = ('Updates replace some compressed files with new, uncompressed copies. While Wick is open, '
-                   'it watches for file changes and also checks every 15 minutes, compressing only new, uncompressed files, '
-                   'using the saved algorithm and exclusions. Running games, DirectStorage warnings and '
-                   'folders requiring administrator permission are skipped. Local History must be enabled to '
-                   'remember tracked folders. Undo is available there too.')
+    explanation = ('Game updates replace compressed files with uncompressed ones. While Wick is open, it compresses '
+                   'the new files once the update settles, with the same algorithm. Running games are skipped. Needs '
+                   'local History on, which can also undo it.')
     box = QCheckBox('Compress again after game updates')
     box.setToolTip(explanation)
     box.setChecked(stored(sec.qs, 'appcompress/recompress', True))
@@ -590,27 +588,34 @@ def tools() -> list[Tool]:
              available=lambda: "" if sys.platform == "win32" or sys.platform == "darwin" else
              "Available on Windows and macOS."),
         Tool("apps", "Apps",
-             "Installed apps, with the ones you haven't opened in months first. Uninstalling runs the app's own "
-             f"uninstaller, then moves the folders it left behind to the {BIN_NAME}.",
+             ("Installed apps, with the ones you haven't opened in months first. Uninstalling moves the app to the "
+              "Trash with the files it keeps in your Library, like its settings, caches and container, so History "
+              "can put everything back." if sys.platform == "darwin" else
+              "Installed apps, with the ones you haven't opened in months first. Uninstalling runs the app's own "
+              f"uninstaller, then moves the folders it left behind to the {BIN_NAME}."),
              None, lambda _s, p, c: apps_mod.find_apps(p, c),
              [(actions.UNINSTALL, "Uninstall…", "primary")],
-             note="When an app was last opened comes from Windows' own records for your account. Apps started "
-                  "another way, like by a game launcher, may show no record.",
-             available=lambda: "" if apps_mod.IS_WINDOWS else "Available on Windows."),
+             note=("When an app was last opened comes from Spotlight. Folders only named like an app, in "
+                   "Application Support, stay: they can hold your own work." if sys.platform == "darwin" else
+                   "When an app was last opened comes from Windows' own records for your account. Apps started "
+                   "another way, like by a game launcher, may show no record."),
+             available=lambda: "" if apps_mod.supported() else "Available on Windows and macOS."),
         Tool("leftovers", "App Leftovers",
-             "Folders in AppData and ProgramData that no installed app seems to use and that haven't changed in "
-             "months, often left by apps you removed. Nothing is selected for you.",
+             ("Folders in your Library that no installed app seems to use and that haven't changed in months, "
+              "often left by apps you removed. Nothing is selected for you." if sys.platform == "darwin" else
+              "Folders in AppData and ProgramData that no installed app seems to use and that haven't changed in "
+              "months, often left by apps you removed. Nothing is selected for you."),
              None, lambda _s, p, c: apps_mod.find_leftovers(p, c),
              [(actions.TRASH, f"Move to {BIN_NAME}", "primary")],
-             available=lambda: "" if apps_mod.IS_WINDOWS else "Available on Windows."),
+             available=lambda: "" if apps_mod.supported() else "Available on Windows and macOS."),
         Tool("empty", "Empty Items",
              "Empty folders and empty files. Files that matter even when empty, like .gitkeep, are left alone.",
              lambda: existing_folders("Documents", "Downloads", "Desktop", "Pictures"),
              lambda s, p, c: empties.find_empty(s.folders, p, c),
              [(actions.TRASH, f"Move to {BIN_NAME}", "primary")]),
         Tool("caches", "Caches",
-             "Caches that apps rebuild by themselves, from browsers, Discord, Spotify, Adobe apps, Telegram, Slack, "
-             "Teams and games, plus leftover driver installers. Developer caches are on the Developer tab.",
+             "Caches that browsers, chat apps, creative apps and games rebuild by themselves. Developer caches are "
+             "on the Developer tab.",
              None, _scan_caches, [(actions.TRASH, f"Move to {BIN_NAME}", "primary")]),
         Tool("devclean", "Developer",
              "Folders in your code projects that tools can rebuild, like node_modules, build output and virtual "
@@ -631,7 +636,8 @@ def tools() -> list[Tool]:
              available=lambda: "" if winclean.supported() else "Available on Windows only."),
         Tool("macclean", "Mac",
              "What a Mac collects: Xcode's build data and old device support, caches, Mail's copies of opened "
-             "attachments, iPhone update files, old installers, and data left by apps that are gone.",
+             "attachments, iPhone update files and old installers. Data left by removed apps is in App "
+             "Leftovers.",
              None, lambda _s, p, c: macclean.find(p, c), [(actions.TRASH, f"Move to {BIN_NAME}", "primary")],
              note="Only what's rebuilt or downloaded again by itself is selected for you.",
              available=lambda: "" if macclean.supported() else "Available on macOS only."),

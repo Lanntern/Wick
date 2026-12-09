@@ -162,6 +162,43 @@ def uninstall_item(item: Candidate, writer: journal.RunWriter, others: list[Any]
                                                f"the {BIN_NAME}" if moved else ""), freed, at)
 
 
+def uninstall_mac_item(item: Candidate, writer: journal.RunWriter, others: list[Any],
+                       programs: list[str] | None = None, home: Path | None = None) -> Outcome:
+    """A Mac app goes to the Trash, as dragging it there does, with the files in ~/Library that are its own by
+    bundle identifier. Each is recorded, so History can put the app and its files back. A running app is left
+    alone, and so are folders only named like the app (they can hold your own work)."""
+    from . import macapps
+
+    app = item.extra["app"]
+    if not app.path.exists():
+        return Outcome(item, False, "No longer installed")
+    if macapps.is_running(app, macapps.running_programs() if programs is None else programs):
+        return Outcome(item, False, f"Quit {app.name} first")
+    goes, kept = macapps.leftovers_of(app, others, home)
+    at = time.time()
+    try:
+        move_to_trash(app.path, item.size)
+    except Exception as e:  # noqa: BLE001 - macOS refused (an app installed for every user needs an administrator)
+        return _failed(item, e, f"Couldn't move it to the {BIN_NAME}")
+    _record(writer, item, "removed", f"App → {BIN_NAME}", item.size, at)
+    freed, moved = item.size, 0
+    for path in goes:
+        size = folder_size(path)[0] if path.is_dir() else path.stat().st_size
+        try:
+            move_to_trash(path, size)
+        except Exception:  # noqa: BLE001 - in use or protected: left where it is
+            from wick.log import ignored
+            ignored("cleanup.actions.uninstall_mac_item")
+            continue
+        _record(writer, Candidate(path, size), "removed", f"Kept by {app.name} → {BIN_NAME}", size, at)
+        moved += 1
+        freed += size
+    msg = f"Moved to the {BIN_NAME}" + (f" with {plural(moved, 'item')} it kept in your Library" if moved else "")
+    if kept:
+        msg += f". Kept {', '.join(p.name for p in kept)} in Application Support: it may hold your own files"
+    return Outcome(item, True, msg, freed, at)
+
+
 def windows_items(items: list[Candidate], writer: journal.RunWriter) -> list[Outcome]:
     """Windows' own leftovers, removed by Windows in one batch (one administrator prompt)."""
 
@@ -452,7 +489,11 @@ def _apply_one(item: Candidate, action: str, tool: str, writer: journal.RunWrite
         return trash_paths(item, writer, _trash_label(tool))
     if action == UNINSTALL:
         from . import apps as apps_mod
+        from . import macapps
 
+        if isinstance(item.extra["app"], macapps.MacApp):
+            app = item.extra["app"]
+            return uninstall_mac_item(item, writer, [a for a in macapps.installed() if a.path != app.path])
         others = [a for a in apps_mod.installed() if a.name != item.extra["app"].name]
         return uninstall_item(item, writer, others, cancel)
     if action == RENAME:

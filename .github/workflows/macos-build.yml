@@ -1,6 +1,6 @@
 # The macOS (Apple silicon) job, run by macos.yml (pull requests, main) and by build.yml (version tags, for
 # the release's disk image). The tests, then a developer build of Wick.app, signed ad hoc (no Apple
-# certificate: right-click › Open the first time). The encoders are inside the app (packaging/mac_tools.py).
+# certificate: Privacy & Security › Open Anyway the first time). The encoders are inside the app (packaging/mac_tools.py).
 name: macOS build
 
 on:

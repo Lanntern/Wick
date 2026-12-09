@@ -175,8 +175,8 @@ def shared_specs() -> list[CacheSpec]:
             CacheSpec("Android Studio caches", SHARED, (f"{C}/Google/AndroidStudio*/caches",
                                                         f"{lib}/Caches/Google/AndroidStudio*"),
                       "Android Studio indexes your projects again.", "studio"),
-            CacheSpec("VS Code caches", SHARED, tuple(f"{cfg}/Code/{c}" for c in ("Cache", "CachedData",
-                                                                                 "CachedExtensionVSIXs")),
+            CacheSpec("VS Code caches", SHARED, tuple(f"{base}/Code/{c}" for base in (cfg, f"{lib}/Application Support")
+                                                      for c in ("Cache", "CachedData", "CachedExtensionVSIXs")),
                       "VS Code rebuilds them.", "code"),
             CacheSpec("ccache", SHARED, (f"{C}/ccache", f"{lib}/Caches/ccache"), "Compilers redo the work once."),
             CacheSpec("sccache", SHARED, (f"{C}/sccache", f"{lib}/Caches/Mozilla.sccache"),
@@ -188,6 +188,7 @@ def shared_specs() -> list[CacheSpec]:
                       "Copied again from a device the next time you connect it."),
             CacheSpec("Simulator caches", SHARED, (f"{lib}/Developer/CoreSimulator/Caches",), "Rebuilt by Xcode."),
             CacheSpec("CocoaPods cache", SHARED, (f"{lib}/Caches/CocoaPods",), again),
+            CacheSpec("Swift packages", SHARED, (f"{lib}/Caches/org.swift.swiftpm",), again),
         ]
     s += [
         CacheSpec("Gradle caches", SHARED, (f"{H}/.gradle/caches", f"{H}/.gradle/wrapper/dists"), again),

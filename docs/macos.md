@@ -18,8 +18,10 @@ macOS support is new, for Apple silicon Macs, and not signed by Apple yet.
 
   Update with `brew upgrade --cask wick`; Wick's update notice says so when it was installed this way.
 
-Because it isn't signed by Apple, the first time macOS says it can't check the developer: right-click Wick ›
-Open › Open. Or, in Terminal:
+Because it isn't signed by Apple, the first time macOS says "Apple could not verify Wick is free of malware" (or,
+before macOS 15, that it can't check the developer). Choose **Done**, then open **System Settings › Privacy &
+Security**, scroll down to the message about Wick, choose **Open Anyway** and confirm with your password. On
+macOS 14 and earlier, right-click Wick › **Open** › **Open** also works. Or, in Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Wick.app
@@ -64,7 +66,11 @@ them with [Homebrew](https://brew.sh).
 - **Big scans** (your home folder, a whole drive) ask Spotlight for the files, much faster than reading every
   folder. Thumbnails of HEIC and RAW photos come from Quick Look.
 - **Clean Up › Mac:** Xcode's build data and old device support, caches, Mail's copies of opened attachments,
-  iPhone update files, old installers, and data left by removed apps.
+  iPhone update files and old installers.
+- **Apps:** uninstalling moves the app to the Trash with what it keeps in your Library under its bundle identifier
+  (its container, caches, settings, saved state, web data, launch agents), so History can put it all back. Files
+  another installed app uses stay, and so does a folder in Application Support only named like the app (it can
+  hold your own work). **App Leftovers** lists folders in your Library that no installed app accounts for.
 - **Finder:** Settings › Integration › Context menu adds Compress with Wick and Convert with Wick to the right-click
   menu (Quick Actions). Open With works for pictures, videos, music, documents and folders.
 - **The Dock** shows a job's progress (‖ paused, ! failed); its menu has Pause and Stop. Notifications go to
@@ -72,4 +78,4 @@ them with [Homebrew](https://brew.sh).
 - **Menus and shortcuts:** the usual menu bar, and ⌘ where Windows uses Ctrl.
 - **Start at sign-in** adds a LaunchAgent (`~/Library/LaunchAgents/com.lanntern.wick.plist`). History, logs and
   settings are in `~/Library/Application Support/Wick`.
-- **Windows-only tools** say "Available on Windows": Apps, App Leftovers, the Windows clean-up and Installer packages.
+- **Windows-only tools** say "Available on Windows": the Windows clean-up and Installer packages.

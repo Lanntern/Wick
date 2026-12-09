@@ -914,3 +914,25 @@ def test_block_clone_on_refs():
         f.write(b"changed")
     assert a.read_bytes() == data                          # independent: unlike a hard link
 
+
+
+def test_mac_caches_are_in_the_library_and_skip_running_apps(tmp_path, monkeypatch):
+    """On a Mac the caches are in ~/Library (not Linux's ~/.cache), and a running app is told from ps's paths."""
+    mac = caches.mac_specs()
+    home = Path.home().as_posix()                          # the patterns use a Mac's slashes, also on Windows
+    assert {"Chrome cache", "Firefox cache", "Spotify cache", "Slack cache"} <= {s.name for s in mac}
+    assert all(Path(p).as_posix().startswith((f"{home}/Library", f"{home}/Pictures")) for s in mac for p in s.patterns)
+    assert all(not Path(p).as_posix().startswith(f"{home}/.cache") for s in caches.specs("darwin")
+               for p in s.patterns if "Steam" not in s.name)
+    names = caches.mac_process_names("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n"
+                                     "/Applications/Google Chrome.app/Contents/Frameworks/x/Google Chrome Helper\n"
+                                     "/usr/sbin/cfprefsd\n")
+    assert names == {"google chrome", "google chrome helper", "cfprefsd"}
+    chrome = next(s for s in mac if s.name == "Chrome cache")
+    d = tmp_path / "Default" / "Cache"
+    d.mkdir(parents=True)
+    (d / "blob").write_bytes(os.urandom(2 * 1024 * 1024))
+    spec = caches.CacheSpec(chrome.name, chrome.category, (str(tmp_path / "*" / "Cache"),), chrome.note, chrome.process)
+    monkeypatch.setattr(caches, "running_processes", lambda: names)
+    (c,) = caches.find_caches(spec_list=[spec]).items
+    assert c.warning == "Close Chrome first" and not c.selected

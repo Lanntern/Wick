@@ -63,6 +63,20 @@ OPEN_ROWS = 30_000     # groups open by themselves up to this many rows (opening
 ROLE_ITEM = Qt.ItemDataRole.UserRole + 20
 
 
+def _uninstall_question(items: list[Candidate]) -> tuple[str, str, str]:
+    n = len(items)
+    names = ", ".join(c.title for c in items[:3]) + (f" and {n - 3} more" if n > 3 else "")
+    if sys.platform == "darwin":
+        return (f"Uninstall {names}?",
+                "Each app goes to the Trash with the files it keeps in your Library (settings, caches, its "
+                "container). You can put them back from History. Quit the apps first: running ones are skipped.",
+                "Uninstall")
+    return (f"Uninstall {names}?",
+            f"Each app's own uninstaller opens, one at a time, and Windows may ask for permission. Once an app is "
+            f"gone, the folders it left behind go to the {BIN_NAME}, so you can restore them. The app itself can "
+            "only be installed again from its download.", "Uninstall")
+
+
 @dataclass
 class Tool:
     key: str
@@ -913,11 +927,7 @@ class ToolSection(QWidget):
                  "for large games. " + ("Windows will ask for administrator permission. " if admin else "")
                  + "You can undo this later.", "Compress")
         elif action_id == actions.UNINSTALL:
-            names = ", ".join(c.title for c in items[:3]) + (f" and {n - 3} more" if n > 3 else "")
-            q = (f"Uninstall {names}?",
-                 f"Each app's own uninstaller opens, one at a time, and Windows may ask for permission. Once an app "
-                 f"is gone, the folders it left behind go to the {BIN_NAME}, so you can restore them. The app "
-                 "itself can only be installed again from its download.", "Uninstall")
+            q = _uninstall_question(items)
         elif action_id == actions.DECOMPACT:
             q = (f"Decompress {plural(n, 'folder')}?",
                  "Files keep the same contents but may take more disk space. Close running games first. "

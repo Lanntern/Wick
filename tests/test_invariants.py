@@ -435,3 +435,45 @@ def test_a_drive_tree_with_loops_is_still_walked_to_an_end(tmp_path):
         stack += [c for c in t.children(d) if t.nodes[c].is_dir]
     assert sorted(seen) == [ntfs.ROOT, 10]
 
+
+
+def test_uninstalling_a_mac_app_never_takes_another_installed_apps_files(tmp_path):
+    """Every app among closely named ones (a helper with a longer identifier, a neighbour that only shares the
+    start of it, a second copy), with every other subset installed: what goes with the app is never named by
+    another installed app's (the one whose identifier matches most of its name), and nothing goes while another
+    copy shares the app's own."""
+    import plistlib
+
+    from wick.cleanup import macapps
+
+    ids = ["com.ex.app", "com.ex.app.helper", "com.ex.application", "com.ex.app.helper.agent", "com.ex.app"]
+    home = tmp_path / "home"
+    lib = home / "Library"
+    for bid in set(ids):
+        for rel in (f"Containers/{bid}", f"Containers/{bid}.extension", f"Group Containers/ABCDE12345.{bid}",
+                    f"Preferences/{bid}.plist", f"LaunchAgents/{bid}.plist", f"Caches/{bid}"):
+            (lib / rel).parent.mkdir(parents=True, exist_ok=True)
+            (lib / rel).write_bytes(b"x")
+    apps = []
+    for i, bid in enumerate(ids):
+        bundle = tmp_path / f"App{i}.app" / "Contents"
+        bundle.mkdir(parents=True)
+        (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": bid, "CFBundleName": f"App{i}"}))
+        app = macapps._read_app(bundle.parent)
+        assert app
+        apps.append(app)
+    for app in apps:
+        rest = [a for a in apps if a is not app]
+        for n in range(len(rest) + 1):
+            for others in itertools.combinations(rest, n):
+                gone, _kept = macapps.leftovers_of(app, list(others), home)
+                other_ids = {o.bundle_id for o in others}
+                if app.bundle_id in other_ids:
+                    assert gone == [], (app.bundle_id, other_ids)
+                for p in gone:
+                    name = p.name.lower().removesuffix(".plist")
+                    name = name.split(".", 1)[1] if p.parent.name == "Group Containers" else name
+                    # A folder is the installed app's whose identifier matches the most of its name.
+                    owner = max((i for i in other_ids | {app.bundle_id} if name == i or name.startswith(i + ".")),
+                                key=len)
+                    assert owner == app.bundle_id, (app.bundle_id, other_ids, p)

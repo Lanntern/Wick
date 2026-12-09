@@ -98,10 +98,12 @@ def latest(timeout: float = 15) -> Release:
     import urllib.error  # (here, not at the top: loading the network code slows start-up)
     import urllib.request
 
+    from . import https
+
     req = urllib.request.Request(https_url(API), headers={"Accept": "application/vnd.github+json",  # noqa: S310 - https only (https_url)
                                                "User-Agent": f"Wick/{__version__}"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - https only
+        with https.open_url(req, timeout=timeout) as r:
             data = json.loads(r.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -110,6 +112,8 @@ def latest(timeout: float = 15) -> Release:
             raise CheckFailed("GitHub asked to try again later") from e
         raise CheckFailed(f"GitHub answered {e.code}") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
+        if https.certificate_problem(e):
+            raise CheckFailed("GitHub's certificate couldn't be checked") from e
         raise CheckFailed("No connection to GitHub") from e
     except ValueError as e:
         raise CheckFailed("GitHub's answer couldn't be read") from e

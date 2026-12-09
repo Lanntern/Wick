@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import glob
 import os
+import platform
 import sys
 
 from .detected import detected
 
-# Programs known to open JPEG XL (current versions). Kept short and conservative.
-JXL_OPENS = "Safari, Photoshop, Lightroom, Affinity Photo, GIMP, Krita, darktable, XnView, IrfanView"
-JXL_DOESNT = "most other browsers, websites, social media and chat apps, and older software"
+# What JPEG XL gains and costs, said once (the options, the confirmation).
+JXL_TRADEOFF = ("JPEG XL files are smaller than JPEGs at the same quality, but take longer to open and to make, and "
+                "many websites and chat apps don't accept them yet.")
+MAC_JXL_MAJOR = 14          # macOS Sonoma: Preview, Photos and Finder show JPEG XL
 
 
 @detected
 def jxl_viewable_here() -> bool | None:
     """Can this computer show JPEG XL files in its own photo viewer and file thumbnails?
     True / False, or None when it can't be told."""
+    if sys.platform == "darwin":
+        return mac_shows_jxl(platform.mac_ver()[0])
     if sys.platform == "win32":
         try:
             import winreg
@@ -44,19 +48,28 @@ def jxl_viewable_here() -> bool | None:
     return False if os.path.isdir("/usr/lib") else None
 
 
+def mac_shows_jxl(version: str) -> bool | None:
+    """Whether macOS ``version`` ("14.5") shows JPEG XL in Preview, Photos and Finder (None: unknown)."""
+    major = version.split(".")[0]
+    return int(major) >= MAC_JXL_MAJOR if major.isdigit() else None
+
+
 def jxl_note() -> str:
     """One paragraph for the options and the confirmation."""
     here = jxl_viewable_here()
     if sys.platform == "win32":
-        pc = ("This PC can show them (the JPEG XL extension is installed)." if here else
-              "This PC can't show them yet: get Microsoft's free “JPEG XL Image Extension” from the Microsoft "
-              "Store for Photos and thumbnails." if here is False else "")
+        pc = ("This PC can show them." if here else
+              "To see them in Photos and in thumbnails, get Microsoft's free “JPEG XL Image Extension” from the "
+              "Microsoft Store." if here is False else "")
+    elif sys.platform == "darwin":
+        pc = ("This Mac shows them." if here else
+              "This Mac can't show them: Preview and Finder do from macOS 14." if here is False else "")
     else:
         pc = ("This computer's image viewer can show them." if here else
               "This computer's image viewer may not show them (install libjxl's image loader)." if here is False
               else "")
-    return (f"JPEG XL opens in {JXL_OPENS}, but not yet in {JXL_DOESNT}. " + pc
-            + " JPEGs converted losslessly can be turned back into the exact original at any time (History).")
+    return " ".join(x for x in (JXL_TRADEOFF, pc, "JPEGs converted losslessly can be turned back into the exact "
+                                                   "original (History).") if x)
 
 
-__all__ = ["jxl_viewable_here", "jxl_note", "JXL_OPENS", "JXL_DOESNT"]
+__all__ = ["jxl_viewable_here", "jxl_note", "mac_shows_jxl", "JXL_TRADEOFF"]
