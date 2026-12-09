@@ -28,6 +28,8 @@ from PySide6.QtWidgets import (
 
 from .style import Size, Space, Type, icon, tokens, ui_font
 
+QWIDGETSIZE_MAX = (1 << 24) - 1      # (Qt's "no maximum")
+
 # ---------------------------------------------------------------- text
 
 def _might_be_rich(value: str) -> bool:
@@ -559,8 +561,43 @@ class Card(QFrame):
         self.lay.setSpacing(spacing)
 
 
+class _Clip(QWidget):
+    """Shows its one child at the child's full height, cut off at its own: a section's content slides open and
+    shut by this widget's height changing, without the rows inside being squeezed while it moves."""
+
+    def __init__(self, child: QWidget, parent=None):
+        super().__init__(parent)
+        self.child = child
+        child.setParent(self)
+
+    def _child_height(self, width: int) -> int:
+        lay = self.child.layout()
+        if lay is not None and lay.hasHeightForWidth():
+            return lay.totalHeightForWidth(width)
+        return self.child.sizeHint().height()
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._child_height(width)
+
+    def sizeHint(self) -> QSize:
+        return self.child.sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(self.child.minimumSizeHint().width(), 0)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.child.setGeometry(0, 0, self.width(), self._child_height(self.width()))
+
+
 class Section(QWidget):
-    """Collapsible inspector section (keyboard accessible: Tab to the header, Space toggles)."""
+    """Collapsible inspector section (keyboard accessible: Tab to the header, Space toggles). Opening and closing
+    slide (a short height animation), so what's below moves instead of jumping."""
+
+    SLIDE_MS = 170
 
     def __init__(self, title: str, content: QWidget, expanded: bool = True, parent=None):
         super().__init__(parent)
@@ -579,18 +616,44 @@ class Section(QWidget):
         self.toggle.setAccessibleName(f"{title} section")
         self.toggle.toggled.connect(self._set)
         self.content = content
+        self.clip = _Clip(content)
+        self._slide: Any = None
         lay.addWidget(self.toggle)
-        lay.addWidget(content)
-        self._set(expanded)
+        lay.addWidget(self.clip)
+        self._set(expanded, animate=False)
 
-    def _set(self, on: bool) -> None:
-        self.content.setVisible(on)
+    def _set(self, on: bool, animate: bool = True) -> None:
         self.toggle.setIcon(icon("chevron_down" if on else "chevron", tokens().text2))
         self.toggle.setIconSize(QSize(Size.ICON_S - 4, Size.ICON_S - 4))
         self.toggle.setAccessibleDescription("expanded" if on else "collapsed")
+        if self._slide is not None:
+            self._slide.stop()
+        self.content.setVisible(on or self.clip.isVisible())
+        if not (animate and self.isVisible()):
+            self._finish(on)
+            return
+        from PySide6.QtCore import QEasingCurve, QPropertyAnimation
+
+        start = self.clip.height() if self.clip.isVisible() else 0
+        end = self.clip.heightForWidth(self.clip.width() or self.width()) if on else 0
+        self.clip.setMaximumHeight(start)
+        self.clip.setVisible(True)
+        self.content.setVisible(True)
+        self._slide = QPropertyAnimation(self.clip, b"maximumHeight", self)
+        self._slide.setDuration(self.SLIDE_MS)
+        self._slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._slide.setStartValue(start)
+        self._slide.setEndValue(end)
+        self._slide.finished.connect(lambda: self._finish(on))
+        self._slide.start()
+
+    def _finish(self, on: bool) -> None:
+        self.clip.setMaximumHeight(QWIDGETSIZE_MAX)
+        self.clip.setVisible(on)
+        self.content.setVisible(on)
 
     def refresh(self) -> None:
-        self._set(self.toggle.isChecked())
+        self._set(self.toggle.isChecked(), animate=False)
 
 
 class StatTile(QFrame):

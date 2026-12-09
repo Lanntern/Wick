@@ -729,3 +729,34 @@ def test_page_titles_line_up_with_or_without_header_buttons(win):
 
     for page in (win.home, win.app_settings, win.cleanup, win.history):
         assert page.title.minimumHeight() >= Size.CONTROL
+
+
+def test_an_options_section_slides_open_and_shut(win):
+    """Opening or closing a section in the options moves what's below it over a short slide instead of jumping
+    in one frame (it looked like the panel reloading), and the rows inside are clipped, never squeezed."""
+    from PySide6.QtWidgets import QApplication, QFormLayout, QLabel, QWidget
+
+    from wick.gui.widgets import Section
+
+    from .conftest import _wait
+
+    body = QWidget()
+    form = QFormLayout(body)
+    for i in range(6):
+        form.addRow(f"Row {i}", QLabel("value"))
+    sec = Section("Rules", body, expanded=False)
+    sec.resize(320, 400)
+    sec.show()
+    QApplication.processEvents()
+    assert not body.isVisible() and not sec.clip.isVisible()
+    full = sec.clip.heightForWidth(sec.clip.width() or 320)
+    sec.toggle.setChecked(True)
+    assert sec._slide is not None and sec._slide.state() == sec._slide.State.Running     # sliding, not jumping
+    assert sec.clip.maximumHeight() < full and body.height() >= full - 1                # clipped, not squeezed
+    assert _wait(lambda: sec._slide.state() == sec._slide.State.Stopped, 5)
+    QApplication.processEvents()
+    assert body.isVisible() and sec.clip.height() >= full - 1
+    sec.toggle.setChecked(False)
+    assert body.isVisible()                                                             # still sliding shut
+    assert _wait(lambda: not sec.clip.isVisible(), 5) and not body.isVisible()
+    sec.close()
