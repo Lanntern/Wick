@@ -69,7 +69,9 @@ def download() -> dict[int, dict[str, Any]]:
     if os.environ.get("WICK_NO_NETWORK"):
         raise RuntimeError("Network access is disabled")
     request = urllib.request.Request(tools.https_url(URL), headers={"User-Agent": "Wick game estimates"})  # noqa: S310 - https only (https_url)
-    with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310 - https only
+    from ..https import open_url
+
+    with open_url(request, timeout=15) as response:
         content = response.read(LIMIT + 1)
     if len(content) > LIMIT:
         raise ValueError("Community results exceed the download limit")
