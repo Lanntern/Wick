@@ -218,9 +218,8 @@ class ConvertTab(FileJobPage):
 
 
         a = addons.PANDOC
-        if not ask(self, f"Download Pandoc {a.version}?", f"{a.what} It's {a.size / 1e6:.0f} MB, downloaded from "
-                   "Pandoc's official releases on GitHub and checked against a fingerprint before it's used. It's "
-                   "kept with Wick's data and used only for converting documents.", "Download"):
+        if not ask(self, f"Download Pandoc {a.version}?", f"{a.what} It's {a.size / 1e6:.0f} MB, from Pandoc's official "
+                   "releases, checked before it's used.", "Download"):
             return
 
         class Fetch(QThread):

@@ -176,7 +176,8 @@ class SettingsPanel(QWidget):
             [("Keep format", "keep"), ("JPEG XL", "jxl"),
              ("WebP", "webp"), ("AVIF", "avif"), ("Don't convert", "none")],
             "Keep format makes each file smaller without changing its type, so it still opens everywhere.\nJPEG XL "
-            "makes the smallest files and can turn back into the exact original JPEG, but fewer apps open it.\nWebP "
+            "makes the smallest files and can turn back into the exact original JPEG, but opens more slowly and in "
+            "fewer apps.\nWebP "
             "and AVIF open in browsers and most apps.")
         self.jpeg_mode = _combo([("Lossless", "lossless"), ("Lossy", "lossy")],
                                 "Lossless: JPEG XL rebuilds the exact original; 'Keep format' re-packs the "
@@ -371,10 +372,9 @@ class SettingsPanel(QWidget):
         f.addRow(self.video_crop)
         self.video_grain = _combo([("Re-create it", "auto"), ("Re-create it, and hide banding", "banding"),
                                    ("Keep it in the picture", "off")],
-                                  "For AV1 on the processor. Grain from film or low light takes a lot of space, so "
-                                  "it's removed and a matching grain is added back during playback. Grainy videos "
-                                  "get much smaller and look the same. Hiding banding also adds a light grain to "
-                                  "clean videos, which breaks up the visible steps in skies and dark scenes.")
+                                  "For AV1 on the processor. Grain is removed and added back during playback, so "
+                                  "grainy videos get much smaller. Hiding banding also adds light grain to clean "
+                                  "videos, which smooths visible steps in skies.")
         self.video_grain.setAccessibleName("Film grain")
         f.addRow("Film grain", self.video_grain)
         self.video_fonts = QCheckBox("Smaller subtitle fonts")
@@ -383,10 +383,8 @@ class SettingsPanel(QWidget):
                                     "Works on AV1 and HEVC videos too, without re-encoding the picture.")
         f.addRow(self.video_fonts)
         self.video_chunked = QCheckBox("Encode scene by scene")
-        self.video_chunked.setToolTip("For processor encodes of videos over 90 seconds. Splitting at scene changes "
-                                      "lets the parts encode at the same time, which is faster on processors with "
-                                      "many cores. With Smart quality, each scene gets the quality it needs, and an "
-                                      "interrupted video picks up where it left off.")
+        self.video_chunked.setToolTip("Faster on processors with many cores (videos over 90 seconds). With Smart "
+                                      "quality, each scene gets the quality it needs, and a stopped video resumes.")
         f.addRow(self.video_chunked)
         from .. import quality as _quality
 

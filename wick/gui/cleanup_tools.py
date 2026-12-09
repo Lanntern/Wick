@@ -200,11 +200,9 @@ def _appcompress_options(sec: ToolSection):
     algorithm.currentIndexChanged.connect(lambda: sec.qs.setValue('appcompress/algorithm', algorithm.currentData()))
     skip = FileTypePicker(stored(sec.qs, 'appcompress/skip', appcompress.DEFAULT_SKIP))
     skip.changed.connect(lambda: sec.qs.setValue('appcompress/skip', ','.join(skip.values())))
-    explanation = ('Updates replace some compressed files with new, uncompressed copies. While Wick is open, '
-                   'it watches for file changes and also checks every 15 minutes, compressing only new, uncompressed files, '
-                   'using the saved algorithm and exclusions. Running games, DirectStorage warnings and '
-                   'folders requiring administrator permission are skipped. Local History must be enabled to '
-                   'remember tracked folders. Undo is available there too.')
+    explanation = ('Game updates replace compressed files with uncompressed ones. While Wick is open, it compresses '
+                   'the new files once the update settles, with the same algorithm. Running games are skipped. Needs '
+                   'local History on, which can also undo it.')
     box = QCheckBox('Compress again after game updates')
     box.setToolTip(explanation)
     box.setChecked(stored(sec.qs, 'appcompress/recompress', True))
@@ -616,8 +614,8 @@ def tools() -> list[Tool]:
              lambda s, p, c: empties.find_empty(s.folders, p, c),
              [(actions.TRASH, f"Move to {BIN_NAME}", "primary")]),
         Tool("caches", "Caches",
-             "Caches that apps rebuild by themselves, from browsers, Discord, Spotify, Adobe apps, Telegram, Slack, "
-             "Teams and games, plus leftover driver installers. Developer caches are on the Developer tab.",
+             "Caches that browsers, chat apps, creative apps and games rebuild by themselves. Developer caches are "
+             "on the Developer tab.",
              None, _scan_caches, [(actions.TRASH, f"Move to {BIN_NAME}", "primary")]),
         Tool("devclean", "Developer",
              "Folders in your code projects that tools can rebuild, like node_modules, build output and virtual "
