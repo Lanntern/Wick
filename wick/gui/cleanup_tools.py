@@ -590,19 +590,26 @@ def tools() -> list[Tool]:
              available=lambda: "" if sys.platform == "win32" or sys.platform == "darwin" else
              "Available on Windows and macOS."),
         Tool("apps", "Apps",
-             "Installed apps, with the ones you haven't opened in months first. Uninstalling runs the app's own "
-             f"uninstaller, then moves the folders it left behind to the {BIN_NAME}.",
+             ("Installed apps, with the ones you haven't opened in months first. Uninstalling moves the app to the "
+              "Trash with the files it keeps in your Library, like its settings, caches and container, so History "
+              "can put everything back." if sys.platform == "darwin" else
+              "Installed apps, with the ones you haven't opened in months first. Uninstalling runs the app's own "
+              f"uninstaller, then moves the folders it left behind to the {BIN_NAME}."),
              None, lambda _s, p, c: apps_mod.find_apps(p, c),
              [(actions.UNINSTALL, "Uninstall…", "primary")],
-             note="When an app was last opened comes from Windows' own records for your account. Apps started "
-                  "another way, like by a game launcher, may show no record.",
-             available=lambda: "" if apps_mod.IS_WINDOWS else "Available on Windows."),
+             note=("When an app was last opened comes from Spotlight. Folders only named like an app, in "
+                   "Application Support, stay: they can hold your own work." if sys.platform == "darwin" else
+                   "When an app was last opened comes from Windows' own records for your account. Apps started "
+                   "another way, like by a game launcher, may show no record."),
+             available=lambda: "" if apps_mod.supported() else "Available on Windows and macOS."),
         Tool("leftovers", "App Leftovers",
-             "Folders in AppData and ProgramData that no installed app seems to use and that haven't changed in "
-             "months, often left by apps you removed. Nothing is selected for you.",
+             ("Folders in your Library that no installed app seems to use and that haven't changed in months, "
+              "often left by apps you removed. Nothing is selected for you." if sys.platform == "darwin" else
+              "Folders in AppData and ProgramData that no installed app seems to use and that haven't changed in "
+              "months, often left by apps you removed. Nothing is selected for you."),
              None, lambda _s, p, c: apps_mod.find_leftovers(p, c),
              [(actions.TRASH, f"Move to {BIN_NAME}", "primary")],
-             available=lambda: "" if apps_mod.IS_WINDOWS else "Available on Windows."),
+             available=lambda: "" if apps_mod.supported() else "Available on Windows and macOS."),
         Tool("empty", "Empty Items",
              "Empty folders and empty files. Files that matter even when empty, like .gitkeep, are left alone.",
              lambda: existing_folders("Documents", "Downloads", "Desktop", "Pictures"),
@@ -631,7 +638,8 @@ def tools() -> list[Tool]:
              available=lambda: "" if winclean.supported() else "Available on Windows only."),
         Tool("macclean", "Mac",
              "What a Mac collects: Xcode's build data and old device support, caches, Mail's copies of opened "
-             "attachments, iPhone update files, old installers, and data left by apps that are gone.",
+             "attachments, iPhone update files and old installers. Data left by removed apps is in App "
+             "Leftovers.",
              None, lambda _s, p, c: macclean.find(p, c), [(actions.TRASH, f"Move to {BIN_NAME}", "primary")],
              note="Only what's rebuilt or downloaded again by itself is selected for you.",
              available=lambda: "" if macclean.supported() else "Available on macOS only."),

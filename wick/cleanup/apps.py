@@ -30,6 +30,7 @@ from ..formats import plural
 from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size, newest_mtime
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
 UNUSED_DAYS = 180                 # "not opened in months"
 LEFTOVER_QUIET_DAYS = 90          # a leftover folder hasn't changed for this long
 _UNINSTALL_KEYS = (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
@@ -184,7 +185,8 @@ def attach_last_used(apps: list[App], runs: dict[str, float]) -> None:
         app.last_used = best
 
 
-def _ago(when: float | None, now: float) -> str:
+def opened_ago(when: float | None, now: float) -> str:
+    """When an app was last opened, as the list says it."""
     if when is None:
         return "No record of being opened"
     days = int((now - when) // 86400)
@@ -198,11 +200,20 @@ def _ago(when: float | None, now: float) -> str:
     return f"Last opened {days // 365} years ago"
 
 
+def supported() -> bool:
+    """Apps and App Leftovers: Windows (its uninstall list) and macOS (macapps.py)."""
+    return IS_WINDOWS or IS_MAC
+
+
 def find_apps(progress: ProgressFn | None = None, cancel: threading.Event | None = None) -> ScanResult:
     """Installed apps, the ones not opened in months first. Nothing is selected for you."""
+    if IS_MAC:
+        from . import macapps
+
+        return macapps.find_apps(progress, cancel)
     result = ScanResult("apps")
     if not IS_WINDOWS:
-        result.notes.append("Available on Windows.")
+        result.notes.append("Available on Windows and macOS.")
         return result
     if progress:
         progress("Reading installed apps", 0, 0)
@@ -220,7 +231,7 @@ def find_apps(progress: ProgressFn | None = None, cancel: threading.Event | None
         unused = app.last_used is not None and now - app.last_used > UNUSED_DAYS * 86400
         group = ("Not opened in 6 months" if unused else "Opened recently" if app.last_used is not None
                  else "No record of being opened")
-        parts = [_ago(app.last_used, now)] + [p for p in (app.publisher, app.version) if p]
+        parts = [opened_ago(app.last_used, now)] + [p for p in (app.publisher, app.version) if p]
         result.items.append(Candidate(
             app.location or Path(app.name), app.size, title=app.name, detail=" · ".join(parts), selected=False,
             is_dir=True, group=group, extra={"app": app}))
@@ -365,9 +376,13 @@ def find_leftovers(progress: ProgressFn | None = None, cancel: threading.Event |
                    apps: list[App] | None = None) -> ScanResult:
     """Folders in AppData and ProgramData that no installed app accounts for and that haven't changed in months.
     Only suggestions: never selected for you."""
+    if IS_MAC:
+        from . import macapps
+
+        return macapps.find_leftovers(progress, cancel)
     result = ScanResult("leftovers")
     if not IS_WINDOWS:
-        result.notes.append("Available on Windows.")
+        result.notes.append("Available on Windows and macOS.")
         return result
     apps = installed() if apps is None else apps
     names = {_norm(a.name) for a in apps} | {_norm(a.publisher) for a in apps if a.publisher}
@@ -416,5 +431,5 @@ def find_leftovers(progress: ProgressFn | None = None, cancel: threading.Event |
     return result
 
 
-__all__ = ["App", "installed", "last_run_times", "attach_last_used", "find_apps", "uninstall", "leftovers_of",
+__all__ = ["App", "supported", "installed", "last_run_times", "attach_last_used", "find_apps", "uninstall", "leftovers_of",
            "find_leftovers", "split_command", "uninstall_command", "still_installed", "UNUSED_DAYS"]

@@ -1,7 +1,7 @@
 """What a Mac collects over time, in your own account: Xcode's build data and old device support, caches, Mail's
-copies of opened attachments, iPhone and iPad update files, old installers in Downloads, and data left behind by
-apps that are gone. Everything here goes to the Trash. Only what's rebuilt or downloaded again by itself is
-selected for you.
+copies of opened attachments, iPhone and iPad update files and old installers in Downloads. Everything here goes to
+the Trash. Only what's rebuilt or downloaded again by itself is selected for you. (Data left by removed apps: the
+App Leftovers tool, macapps.py.)
 
 Time Machine's local snapshots are listed as a note: macOS removes them by itself when space is needed, and
 deleting them early needs an administrator, so Wick explains instead.
@@ -9,8 +9,6 @@ deleting them early needs an administrator, so Wick explains instead.
 
 from __future__ import annotations
 
-import plistlib
-import re
 import subprocess
 import sys
 import threading
@@ -22,7 +20,6 @@ from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size
 
 INSTALLER_EXTS = {".dmg", ".pkg", ".mpkg"}
 INSTALLER_DAYS = 30
-LEFTOVER_MIN = 10 * 1024 ** 2
 
 
 def supported() -> bool:
@@ -31,44 +28,6 @@ def supported() -> bool:
 
 def _lib(*parts: str) -> Path:
     return Path.home().joinpath("Library", *parts)
-
-
-def _installed_apps() -> tuple[set[str], set[str]]:
-    """(bundle identifiers, lower-case names) of the apps on this Mac."""
-    ids: set[str] = set()
-    names: set[str] = set()
-    for base in (Path("/Applications"), Path("/System/Applications"), Path.home() / "Applications",
-                 Path("/Applications/Utilities")):
-        try:
-            apps = [p for p in base.iterdir() if p.suffix == ".app"]
-        except OSError:
-            continue
-        for app in apps:
-            names.add(app.stem.lower())
-            try:
-                with open(app / "Contents" / "Info.plist", "rb") as f:
-                    info = plistlib.load(f)
-                if info.get("CFBundleIdentifier"):
-                    ids.add(str(info["CFBundleIdentifier"]).lower())
-                if info.get("CFBundleName"):
-                    names.add(str(info["CFBundleName"]).lower())
-            except (OSError, plistlib.InvalidFileException, ValueError):
-                continue
-    return ids, names
-
-
-def is_leftover(name: str, ids: set[str], names: set[str]) -> bool:
-    """Whether a folder named after an app (by bundle identifier or name) belongs to no installed app. Apple's own
-    and anything shared by several apps (a vendor's folder) are never counted."""
-    low = name.lower()
-    if low.startswith(("com.apple.", "apple", "group.")) or low in ("caches", "crashreporter", "addressbook"):
-        return False
-    if low in ids or low in names:
-        return False
-    if "." in low and re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+){2,}", low):      # a bundle identifier
-        return not any(i.startswith(low) or low.startswith(i) for i in ids)
-    # A name: left over only if no installed app's name or identifier mentions it (e.g. "Google" covers Chrome).
-    return not any(low in n or low in i for n in names for i in ids)
 
 
 def find(progress: ProgressFn | None = None, cancel: threading.Event | None = None) -> ScanResult:
@@ -118,24 +77,6 @@ def find(progress: ProgressFn | None = None, cancel: threading.Event | None = No
                     "Old installers", False)
     except OSError:
         pass
-    ids, names = _installed_apps()
-    for base, what in ((_lib("Containers"), "data"), (_lib("Application Support"), "support files")):
-        try:
-            folders = [p for p in base.iterdir() if p.is_dir() and not p.is_symlink()]
-        except OSError:
-            continue
-        for folder in folders:
-            if cancelled(cancel):
-                result.cancelled = True
-                return result
-            if is_leftover(folder.name, ids, names):
-                size = folder_size(folder, cancel)[0]
-                if size >= LEFTOVER_MIN:
-                    result.items.append(Candidate(
-                        folder, size, title=f"{folder.name} ({what})", is_dir=True, group="App leftovers",
-                        detail="No installed app matches this name.",
-                        warning="Check it belongs to an app you removed before deleting",
-                        extra={"location": str(folder)}))
     note = snapshots_note()
     if note:
         result.notes.append(note)
@@ -156,4 +97,4 @@ def snapshots_note() -> str:
             "remove them now: tmutil deletelocalsnapshots / in Terminal.")
 
 
-__all__ = ["find", "supported", "is_leftover", "snapshots_note"]
+__all__ = ["find", "supported", "snapshots_note"]

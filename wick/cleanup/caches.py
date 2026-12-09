@@ -33,8 +33,50 @@ def env(name: str, default: str = "") -> str:
     return os.environ.get(name, default)
 
 
-def specs() -> list[CacheSpec]:
-    if IS_WINDOWS:
+def mac_specs() -> list[CacheSpec]:
+    """A Mac keeps caches in ~/Library/Caches (rebuilt by the app) and, for Chromium-based apps, also next to
+    their data in Application Support. Only the cache folders themselves: never a profile, login or download."""
+    H = str(Path.home())
+    C, S = f"{H}/Library/Caches", f"{H}/Library/Application Support"
+    chromium = ("Code Cache", "GPUCache", "Service Worker/CacheStorage")
+    web = "Web pages load a little slower the first time."
+    return [
+        CacheSpec("Chrome cache", "Browsers", (f"{C}/Google/Chrome/*/Cache",
+                                               *(f"{S}/Google/Chrome/*/{c}" for c in chromium)), web, "google chrome"),
+        CacheSpec("Edge cache", "Browsers", (f"{C}/Microsoft Edge/*/Cache",
+                                             *(f"{S}/Microsoft Edge/*/{c}" for c in chromium)), web, "microsoft edge"),
+        CacheSpec("Brave cache", "Browsers", (f"{C}/BraveSoftware/Brave-Browser/*/Cache",
+                                              *(f"{S}/BraveSoftware/Brave-Browser/*/{c}" for c in chromium)), web,
+                  "brave browser"),
+        CacheSpec("Firefox cache", "Browsers", (f"{C}/Firefox/Profiles/*/cache2",), web, "firefox"),
+        CacheSpec("Discord cache", "Apps", tuple(f"{S}/discord/{c}" for c in ("Cache", *chromium)),
+                  "Images and emoji are downloaded again as needed.", "discord"),
+        CacheSpec("Spotify cache", "Apps", (f"{C}/com.spotify.client",),
+                  "Songs stream again instead of playing from the cache. Downloaded playlists are kept.", "spotify"),
+        CacheSpec("Homebrew downloads", "Apps", (f"{C}/Homebrew/downloads",),
+                  "Installers Homebrew already used; it downloads them again only to reinstall.", "brew"),
+        CacheSpec("Adobe media cache", "Creative apps",
+                  tuple(f"{S}/Adobe/Common/{c}" for c in ("Media Cache Files", "Media Cache", "Peak Files")),
+                  "Premiere Pro, After Effects and Media Encoder rebuild it when they open your media. Render "
+                  "files aren't touched.", "adobe premiere pro|after effects|adobe media encoder"),
+        CacheSpec("Lightroom Classic previews", "Creative apps",
+                  tuple(f"{H}/Pictures/Lightroom/{d}*Previews.lrdata" for d in ("", "*/")),
+                  "Lightroom builds previews again as you browse (slower at first). Your edits and photos "
+                  "aren't in here.", "adobe lightroom classic", exclude=("*smart previews.lrdata",)),
+        CacheSpec("Slack cache", "Chat apps",
+                  (*(f"{S}/Slack/{c}" for c in ("Cache", *chromium)),
+                   *(f"{H}/Library/Containers/com.tinyspeck.slackmacgap/Data/Library/Application Support/Slack/{c}"
+                     for c in ("Cache", *chromium))),
+                  "Slack downloads it again as needed.", "slack"),
+        CacheSpec("Teams cache", "Chat apps", (f"{H}/Library/Containers/com.microsoft.teams2/Data/Library/Caches",),
+                  "Teams downloads it again as needed.", "microsoft teams"),
+    ]
+
+
+def specs(platform: str = sys.platform) -> list[CacheSpec]:
+    if platform == "darwin":
+        return mac_specs() + _steam_specs()
+    if platform == "win32":
         L, R, H = env("LOCALAPPDATA"), env("APPDATA"), str(Path.home())
         chromium = ("Cache", "Code Cache", "GPUCache", "Service Worker/CacheStorage")
         s = [
@@ -176,6 +218,9 @@ def running_processes() -> set[str]:
             for line in out.splitlines():
                 if line.startswith('"'):
                     names.add(line.split('","')[0].strip('"').lower().removesuffix(".exe"))
+        elif sys.platform == "darwin":
+            out = subprocess.run(["/bin/ps", "-axo", "comm="], capture_output=True, text=True, timeout=10).stdout
+            names |= mac_process_names(out)
         else:
             for d in Path("/proc").iterdir():
                 if d.name.isdigit():
@@ -187,6 +232,13 @@ def running_processes() -> set[str]:
         from wick.log import ignored
         ignored("cleanup.caches.running_processes")
     return names
+
+
+def mac_process_names(ps_output: str) -> set[str]:
+    """Program names (lower case) from ``ps -axo comm=``, which prints each program's full path: the app's name
+    for a program inside an app (".../Google Chrome.app/Contents/MacOS/Google Chrome": "google chrome"), and its
+    helpers' names too."""
+    return {Path(line.strip()).name.lower() for line in ps_output.splitlines() if line.strip()}
 
 
 LIGHTROOM_BACKUPS_KEPT = 2
