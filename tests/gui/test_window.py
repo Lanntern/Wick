@@ -102,6 +102,20 @@ def test_taskbar_mirrors_the_job(win):
     panel.hide()
 
 
+
+def test_the_dock_menu_has_the_jump_list_shortcuts(win):
+    """Right-clicking Wick in the Dock offers the same shortcuts as the Windows taskbar's jump list; Pause and
+    Stop only while a job runs."""
+    from wick.gui import jumplist
+
+    tb = win.taskbar
+    tb._setup_dock_menu()                    # (built on a Mac when the window opens; here, by hand)
+    shown = [a.text() for a in tb.dock_actions.actions() if a.text() and a.isVisible()]
+    assert shown == [title for title, _target, _d in jumplist.TASKS]
+    history = next(a for a in tb.dock_actions.actions() if a.text() == "History")
+    history.trigger()
+    assert win.pages.currentWidget() is win.history
+
 def test_tray_menu(win):
     if win.tray is None:
         pytest.skip("no system tray here")
