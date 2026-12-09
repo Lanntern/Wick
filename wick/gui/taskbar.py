@@ -10,6 +10,7 @@ to install; off Windows everything here does nothing.
 from __future__ import annotations
 
 import ctypes
+import functools
 import sys
 
 from ..log import log
@@ -214,7 +215,7 @@ class Taskbar:
 
         menu = QMenu(self.window)
         for title, target, _description in TASKS:
-            menu.addAction(title, lambda t=target: self.window.open_target(t))
+            menu.addAction(title, functools.partial(self.window.open_target, target))
         self._dock_separator = menu.addSeparator()
         self._dock_pause = menu.addAction("Pause", lambda: self.clicked(PAUSE_ID))
         self._dock_stop = menu.addAction("Stop After the Current File", lambda: self.clicked(STOP_ID))
