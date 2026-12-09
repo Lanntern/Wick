@@ -1,0 +1,41 @@
+name: Retry Mac jobs that never started
+
+# GitHub sometimes has no Mac (Apple silicon) machine free: the job waits about 15 minutes, is cancelled before
+# any step runs, and says "The job was not acquired by Runner of type hosted even after multiple attempts". A
+# version tag's build then publishes no disk image. When a run's Mac job ended that way, run it again, once (on
+# a run's first attempt only). Jobs cancelled for any other reason (a newer push, by hand) are left alone.
+on:
+  workflow_run:
+    workflows: ["macOS", "Test and build"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write    # to re-run the jobs
+      checks: read      # to read why the job was cancelled
+    steps:
+      # Only GitHub's own data is read (no checkout), so a pull request from a fork can't run code here.
+      - name: Re-run a Mac job that never got a machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" \
+            --jq '.jobs[] | select((.name | test("macos$")) and .conclusion == "cancelled") | .id')
+          for job in $jobs; do
+            if gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' \
+                | grep -q "not acquired by Runner"; then
+              echo "::notice::The Mac job got no machine: running the run's failed and cancelled jobs again"
+              gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
+              exit 0
+            fi
+          done
+          echo "No Mac job went without a machine"
