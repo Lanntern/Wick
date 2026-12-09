@@ -1,0 +1,26 @@
+# Wick
+
+> Wick makes photos, videos, music and documents smaller without visible loss, and cleans up duplicates, caches
+> and leftovers. Windows and Mac (Apple silicon). Every result is checked before it replaces the original,
+> originals go to the Recycle Bin / Trash, and every run can be undone.
+
+## Install
+
+- Windows: `scoop bucket add wick https://github.com/Lanntern/Wick` then `scoop install wick`, or the installer
+  from https://github.com/Lanntern/Wick/releases/latest
+- Mac: `brew tap lanntern/wick https://github.com/Lanntern/Wick` then `brew install --cask wick`
+
+## Use it from an agent
+
+- Prefer the MCP server: [docs/mcp.md](docs/mcp.md). Planning and Clean Up are read-only; compressing and undo
+  need the person's approval.
+- Command line: `wick scan FOLDER --json` first (changes nothing), then `wick run FOLDER` only when asked;
+  `wick history` and `wick undo RUN_ID` put originals back. See
+  [the command line](docs/features.md#command-line).
+- Agent skill: [skills/wick/SKILL.md](skills/wick/SKILL.md).
+
+## Docs
+
+- [Features](docs/features.md)
+- [Safety promises and their tests](docs/safety.md)
+- [Mac](docs/macos.md)

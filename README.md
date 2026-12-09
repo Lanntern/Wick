@@ -64,6 +64,8 @@ original JPEG even after the bin is emptied.
 Wick skips program and game folders, drives without a Recycle Bin, Motion and Live Photos, Dolby Vision video,
 and files that wouldn't get noticeably smaller.
 
+Each of these promises is held by a test: see [Safety](docs/safety.md).
+
 > Wick is designed not to lose files, but it comes with **no warranty**. Keep backups of files that matter,
 > and check the results before you empty the Recycle Bin.
 

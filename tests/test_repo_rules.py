@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = sorted([*ROOT.glob("*.md"), *(ROOT / "docs").glob("**/*.md"), *(ROOT / "packaging").glob("**/*.md")])
+DOCS = sorted([*ROOT.glob("*.md"), *(ROOT / "docs").glob("**/*.md"), *(ROOT / "packaging").glob("**/*.md"),
+               *(ROOT / "skills").glob("**/*.md"), ROOT / "llms.txt"])
 
 
 def _text(p: Path) -> str:
@@ -19,7 +20,7 @@ def _text(p: Path) -> str:
 
 
 def _code_blocks(md: str) -> list[str]:
-    return re.findall(r"^```[^\n]*\n(.*?)^```", md, flags=re.S | re.M)
+    return re.findall(r"^ *```[^\n]*\n(.*?)^ *```", md, flags=re.S | re.M)
 
 
 # ---------------------------------------------------------------- the command line
@@ -111,6 +112,25 @@ def missing_paths(md: str, here: Path) -> list[str]:
 @pytest.mark.parametrize("page", DOCS, ids=lambda p: str(p.relative_to(ROOT)))
 def test_paths_and_links_in_the_docs_exist(page):
     assert not missing_paths(_text(page), page)
+
+
+def missing_tests(md: str) -> list[str]:
+    """``tests/x.py::name`` (or ``::Class::name``) references whose test isn't there."""
+    found = []
+    for file, names in re.findall(r"`(tests/[\w/]+\.py)::([\w:]+)`", md):
+        path = ROOT / file
+        if not path.is_file() or not re.search(rf"^\s*def {names.split('::')[-1]}\(", _text(path), flags=re.M):
+            found.append(f"{file}::{names}")
+    return found
+
+
+def test_the_safety_page_names_real_tests():
+    """docs/safety.md backs each promise with a test; a renamed or removed test must update the page."""
+    md = _text(ROOT / "docs" / "safety.md")
+    assert len(re.findall(r"`tests/", md)) >= 20
+    assert not missing_tests(md)
+    assert missing_tests("`tests/test_mcp.py::test_nope` `tests/nope.py::test_x`") == [
+        "tests/test_mcp.py::test_nope", "tests/nope.py::test_x"]
 
 
 def test_a_dead_link_or_path_is_caught():
