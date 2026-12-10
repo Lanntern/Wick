@@ -17,7 +17,6 @@ and nothing is added to History or to the learned size estimates.
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import io
 import shutil
 import sys
@@ -28,11 +27,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from wick import calibration, journal  # noqa: E402
-from wick.engine import DONE, run_job  # noqa: E402
-from wick.plan import plan_entry  # noqa: E402
-from wick.scanner import scan  # noqa: E402
-from wick.settings import Settings  # noqa: E402
+from wick import calibration, journal
+from wick.engine import DONE, run_job
+from wick.plan import plan_entry
+from wick.scanner import scan
+from wick.settings import Settings
 
 # Job time ÷ reference time, measured on a GitHub ubuntu-24.04 runner and in a cloud session (the larger of the two).
 BASELINE = {
