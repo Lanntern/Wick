@@ -46,8 +46,8 @@ class Ctx:
     plan: Plan
     s: ImageSettings
     out: Path
-    staged: Path = None  # type: ignore[assignment]
     temps: list[Path] = field(default_factory=list)
+    staged: Path = field(init=False)   # (the copy that's worked on: set first thing, so it's never read unset)
 
     @property
     def dir(self) -> Path:

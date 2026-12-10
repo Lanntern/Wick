@@ -262,10 +262,7 @@ def takeout_items(items: list[Candidate], writer: journal.RunWriter, cancel=None
     msg = (f"{res.copied + res.already:,} photos and videos, {res.dated:,} with the date they were taken"
            + (f", {res.linked:,} album copies linked" if res.linked else "")
            + (f", {res.undated:,} without a date file" if res.undated else ""))
-    outs = [Outcome(c, True, msg, 0) for c in items]
-    for o in outs:
-        o.extra = res     # type: ignore[attr-defined]  # (the GUI shows the summary once)
-    return outs
+    return [Outcome(c, True, msg, 0) for c in items]
 
 
 def empty_from_trash(outcomes: list[Outcome], progress: Callable[[str, int, int], None] | None = None,

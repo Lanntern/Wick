@@ -7,7 +7,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
 
@@ -414,7 +414,7 @@ class FileFilterProxy(QSortFilterProxyModel):
         self._refilter(lambda: setattr(self, "group", group))
 
     def filterAcceptsRow(self, source_row, _source_parent):
-        m: FileTableModel = self.sourceModel()  # type: ignore[assignment]
+        m = cast(FileTableModel, self.sourceModel())
         r = m.rows[source_row]
         if self.group:
             from ..summary import group_of
