@@ -212,7 +212,7 @@ def place_output(entry: FileEntry, st: os.stat_result, tmp: Path, dest: Path, s:
         copy_times(st, tmp)
     trashed_at = time.time()
     permanent = False
-    mode = "copy"
+    mode: journal.RecordMode = "copy"
     if s.output_mode == "replace":
         permanent = not trash_available(src)
         if permanent and not s.allow_permanent_delete:
@@ -882,6 +882,7 @@ _NOT_UNDOABLE = {
     "vdisk": "Nothing to undo: compacting only gave unused space back to Windows",
     "system": "Removed by Windows: it can't be put back",
     "docker": "Removed by Docker: it comes back when a project pulls or builds it again",
+    "uninstall": "Removed by the app's own uninstaller: install the app again to get it back",
 }
 
 

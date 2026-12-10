@@ -85,6 +85,10 @@ jobs:
             mypy-${{ runner.os }}-py312-${{ hashFiles('.github/requirements-lint.txt', 'requirements.txt', 'pyproject.toml') }}-
       - name: Lint, code rules, docs and type check (settings in pyproject.toml)
         run: python scripts/check.py ruff vulture rules types
+      # History and resuming are model-checked: the designs Wick uses hold in every state; the old ones still fail.
+      - name: Model-check docs/specs (TLA+)
+        timeout-minutes: 5
+        run: python scripts/check_specs.py
       - uses: actions/cache@v6
         with:
           path: |

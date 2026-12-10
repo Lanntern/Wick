@@ -11,9 +11,9 @@ import os
 import sys
 import threading
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import MISSING, asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from . import APP_NAME, FORMER_NAMES
 
@@ -57,6 +57,17 @@ def runs_dir() -> Path:
     return d
 
 
+RecordMode = Literal[
+    "replace",      # the original went to the bin, the result took its place
+    "deleted",      # the same where there was no bin (only when allowed): rebuilt if reversible
+    "copy",         # the result was saved elsewhere; the original was left alone
+    "moved",        # the original was moved to ``moved_to``, the result is at ``output``
+    "removed",      # Clean Up sent it to the bin
+    "hardlink", "compact", "compactos", "renamed",      # Clean Up changes undone by Clean Up itself
+    "decompact", "vdisk", "system", "docker", "uninstall",   # done, and not undoable from History
+]
+
+
 @dataclass
 class FileRecord:
     original: str
@@ -71,8 +82,7 @@ class FileRecord:
     original_sha256: str = ""     # for reversible JPEG->JXL reconstruction checks
     undone: bool = False
     undo_note: str = ""
-    mode: str = "replace"         # replace (original in bin) | copy (original untouched) | deleted
-    #                               | moved (original moved to ``moved_to``, the result at ``output``)
+    mode: RecordMode = "replace"  # (a newer version's mode is kept as read: History still lists it)
     moved_to: str = ""
     compression: dict[str, Any] = field(default_factory=dict)   # app/game algorithm and exclusions, for later updates
 
@@ -95,6 +105,17 @@ class Run:
 
 
 _id_lock = threading.Lock()
+_file_locks: dict[str, threading.RLock] = {}
+_file_locks_lock = threading.Lock()
+
+
+def _file_lock(path: Path) -> threading.RLock:
+    """One lock per History file, taken by everything in this process that writes it (the job's worker threads,
+    Undo, Remove from History, Delete): a rewrite can't lose a line appended meanwhile. docs/specs/JournalFile.tla
+    checks that this is enough, and finds the lost line without it."""
+    key = os.path.normcase(os.path.abspath(path))
+    with _file_locks_lock:
+        return _file_locks.setdefault(key, threading.RLock())
 
 
 def _new_run_id(claim: bool = True) -> str:
@@ -121,12 +142,13 @@ class RunWriter:
         self.recording = ENABLED          # (decided once, so a run is never half written)
         self.run = Run(_new_run_id(self.recording), time.time(), str(root), settings)
         self.path = runs_dir() / f"{self.run.run_id}.jsonl"
-        self._lock = threading.Lock()
+        self._lock = _file_lock(self.path)
         self._order = threading.Lock()          # (numbering and writing a record are one step)
-        self._numbers: dict[int, int] = {}
+        self._numbers: dict[int, int] = {}      # id(record) -> its number; the keys are exactly run.files' ids
         self._added = 0
-        self._append({"type": "run", "run_id": self.run.run_id, "started": self.run.started,
-                      "root": self.run.root, "settings": settings}, sync=True)
+        self._header = {"type": "run", "run_id": self.run.run_id, "started": self.run.started,
+                        "root": self.run.root, "settings": settings}
+        self._append(self._header, sync=True)
 
     SYNC_EVERY = 0.5   # seconds between forced disk syncs (each record is still written immediately)
 
@@ -134,8 +156,11 @@ class RunWriter:
         if not self.recording:
             return
         with self._lock:
+            # Deleted from History mid-run: start the file again, so what follows is still a run (its records
+            # name originals in the bin, which must stay undoable).
+            header = "" if obj is self._header or self.path.exists() else json.dumps(self._header) + "\n"
             with open(self.path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(obj, ensure_ascii=False) + "\n")
+                f.write(header + json.dumps(obj, ensure_ascii=False) + "\n")
                 f.flush()   # in the OS right away: survives the app crashing
                 # A disk sync per file costs ~5-20 ms; at most twice a second it's nearly free, and the run's
                 # end syncs everything (close()).
@@ -179,47 +204,134 @@ class RunWriter:
 
 def mark_undone(run_id: str, original: str, note: str) -> None:
     path = runs_dir() / f"{run_id}.jsonl"
-    if not path.exists():
-        return
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"type": "undo", "original": original, "note": note,
-                            "at": time.time()}, ensure_ascii=False) + "\n")
+    with _file_lock(path):
+        if not path.exists():
+            return
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "undo", "original": original, "note": note,
+                                "at": time.time()}, ensure_ascii=False) + "\n")
+
+
+# ---- reading a run back: each line is parsed into one of these, or dropped (a torn last line after a crash, or a
+# line that isn't a record). Past the parser no record can lack a field or have one of the wrong type.
+
+_JSON_TYPES: dict[str, tuple[type, ...]] = {
+    "original": (str,), "output": (str,), "original_size": (int,), "output_size": (int,), "kind": (str,),
+    "method": (str,), "reversible": (bool,), "trashed_at": (int, float), "original_mtime_ns": (int,),
+    "original_sha256": (str,), "undone": (bool,), "undo_note": (str,), "mode": (str,), "moved_to": (str,),
+    "compression": (dict,),
+}
+_REQUIRED = frozenset(name for name, f in FileRecord.__dataclass_fields__.items()
+                      if f.default is MISSING and f.default_factory is MISSING)
+
+
+@dataclass(frozen=True)
+class _RunLine:
+    run_id: str
+    started: float
+    root: str
+    settings: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class _FileLine:
+    record: FileRecord
+
+
+@dataclass(frozen=True)
+class _UndoLine:
+    original: str
+    note: str
+
+
+@dataclass(frozen=True)
+class _ChangeLine:
+    """A void (the change didn't happen after all) or an amend (some of its details changed)."""
+    void: bool
+    original: str
+    n: int | None                    # the record's number among the file lines (None: written before numbers)
+    fields: dict[str, Any]           # (amend) the record's fields to change, each of its type
+
+
+_Line = _RunLine | _FileLine | _UndoLine | _ChangeLine
+
+
+def _json_object(line: str) -> dict[str, Any] | None:
+    try:
+        obj = json.loads(line)
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _typed(name: str, value: Any) -> bool:
+    kinds = _JSON_TYPES.get(name)
+    if kinds is None:
+        return False
+    if isinstance(value, bool) and bool not in kinds:      # (JSON true is not a size)
+        return False
+    return isinstance(value, kinds)
+
+
+def _parse_line(line: str) -> _Line | None:
+    obj = _json_object(line)
+    if obj is None:
+        return None
+    kind, original = obj.get("type"), obj.get("original")
+    if kind == "run":
+        run_id, started, root, settings = obj.get("run_id"), obj.get("started"), obj.get("root"), obj.get("settings", {})
+        if (isinstance(run_id, str) and isinstance(started, (int, float)) and not isinstance(started, bool)
+                and isinstance(root, str) and isinstance(settings, dict)):
+            return _RunLine(run_id, float(started), root, settings)
+        return None
+    if not isinstance(original, str):
+        return None
+    if kind == "file":
+        known = {k: v for k, v in obj.items() if k in FileRecord.__dataclass_fields__ and _typed(k, v)}
+        return _FileLine(FileRecord(**known)) if _REQUIRED <= known.keys() else None
+    if kind == "undo":
+        note = obj.get("note", "")
+        return _UndoLine(original, note if isinstance(note, str) else "")
+    if kind in ("void", "amend"):
+        n = obj.get("n")
+        fields = {} if kind == "void" else {k: v for k, v in obj.items()
+                                            if k not in ("type", "original", "n") and _typed(k, v)}
+        return _ChangeLine(kind == "void", original, n if isinstance(n, int) and not isinstance(n, bool) else None,
+                           fields)
+    return None
 
 
 def load_run(path: Path) -> Run | None:
-    run = None
-    by_original: dict[str, FileRecord] = {}
-    numbered: list[FileRecord] = []          # every "file" line, in order (void and amend name one by number)
+    """The run as its writer last left it. Never raises: an unreadable file is None, a line that isn't a record
+    is skipped (as is everything before the run's first line)."""
     try:
-        lines = path.read_text("utf-8").splitlines()
+        lines = path.read_text("utf-8", errors="replace").split("\n")   # (not splitlines: a name may hold U+2028)
     except OSError:
         return None
+    run = None
+    by_original: dict[str, FileRecord] = {}      # the latest live record of each original (what undo names)
+    numbered: list[FileRecord] = []              # every file line, in order (void and amend name one by number)
     for line in lines:
-        try:
-            obj = json.loads(line)
-        except ValueError:
-            continue  # torn last line after a crash
-        t = obj.pop("type", None)
-        if t == "run":
-            run = Run(obj["run_id"], obj["started"], obj["root"], obj.get("settings", {}))
-        elif t == "file" and run is not None:
-            known = {k: v for k, v in obj.items() if k in FileRecord.__dataclass_fields__}
-            rec = FileRecord(**known)
-            run.files.append(rec)
-            numbered.append(rec)
-            by_original[rec.original] = rec
-        elif t == "undo" and obj.get("original") in by_original:
-            rec = by_original[obj["original"]]
-            rec.undone = True
-            rec.undo_note = obj.get("note", "")
-        elif t in ("void", "amend") and run is not None:
-            named = _named(obj, numbered, by_original)
+        parsed = _parse_line(line)
+        if isinstance(parsed, _RunLine):
+            if run is None:
+                run = Run(parsed.run_id, parsed.started, parsed.root, parsed.settings)
+        elif run is None:
+            continue
+        elif isinstance(parsed, _FileLine):
+            run.files.append(parsed.record)
+            numbered.append(parsed.record)
+            by_original[parsed.record.original] = parsed.record
+        elif isinstance(parsed, _UndoLine):
+            if (rec := by_original.get(parsed.original)) is not None:
+                rec.undone, rec.undo_note = True, parsed.note
+        elif isinstance(parsed, _ChangeLine):
+            named = _named(parsed, numbered, by_original)
             if named is None:
                 continue
-            if t == "amend":
-                for k, v in obj.items():
-                    if k in FileRecord.__dataclass_fields__ and k != "original":
-                        setattr(named, k, v)
+            if not parsed.void:
+                for k, v in parsed.fields.items():
+                    setattr(named, k, v)
                 continue
             run.files = [f for f in run.files if f is not named]
             if by_original.get(named.original) is named:
@@ -230,13 +342,13 @@ def load_run(path: Path) -> Run | None:
     return run
 
 
-def _named(obj: dict[str, Any], numbered: list[FileRecord], by_original: dict[str, FileRecord]) -> FileRecord | None:
+def _named(change: _ChangeLine, numbered: list[FileRecord], by_original: dict[str, FileRecord]) -> FileRecord | None:
     """The record a void or amend line is about: by its number, or (journals written before numbers) the latest
     record of its original."""
-    n = obj.pop("n", None)
-    if isinstance(n, int) and 0 <= n < len(numbered) and numbered[n].original == obj.get("original"):
+    n = change.n
+    if n is not None and 0 <= n < len(numbered) and numbered[n].original == change.original:
         return numbered[n]
-    return by_original.get(obj.get("original", ""))
+    return by_original.get(change.original)
 
 
 _cache: dict[str, tuple[int, int, Run | None]] = {}   # path -> (mtime_ns, size, parsed run)
@@ -284,41 +396,55 @@ def delete_runs(run_ids) -> int:
     removed = 0
     for run_id in run_ids:
         p = runs_dir() / f"{run_id}.jsonl"
-        try:
-            p.unlink()
-            removed += 1
-        except OSError:
-            pass
-        _cache.pop(str(p), None)
+        with _file_lock(p):
+            try:
+                p.unlink()
+                removed += 1
+            except OSError:
+                pass
+        with _cache_lock:
+            _cache.pop(str(p), None)
     return removed
 
 
 def forget_files(run_id: str, originals) -> int:
-    """Remove some files' records (names included) from a run; the run goes when none are left."""
+    """Remove some files' records (names included) from a run; the run goes when none are left. Every other line
+    stays as it was, except that void and amend lines are renumbered to name the same records as before."""
     p = runs_dir() / f"{run_id}.jsonl"
     drop = set(originals)
-    try:
-        lines = p.read_text("utf-8").splitlines()
-    except OSError:
-        return 0
-    kept, removed, files_left = [], 0, 0
-    for line in lines:
+    with _file_lock(p):
         try:
-            obj = json.loads(line)
-        except ValueError:
-            continue
-        if obj.get("type") in ("file", "undo") and obj.get("original") in drop:
-            removed += obj.get("type") == "file"
-            continue
-        files_left += obj.get("type") == "file"
-        kept.append(line)
-    if not files_left:
-        delete_runs([run_id])
-    else:
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text("\n".join(kept) + "\n", "utf-8")
-        os.replace(tmp, p)
-        _cache.pop(str(p), None)
+            lines = p.read_text("utf-8").split("\n")
+        except OSError:
+            return 0
+        kept: list[str] = []
+        renumber: dict[int, int] = {}            # a file line's number before -> after
+        removed = files_seen = 0
+        for line in lines:
+            obj = _json_object(line)
+            if obj is None:
+                continue
+            kind = obj.get("type")
+            if kind == "file":
+                files_seen += 1
+                if obj.get("original") in drop:
+                    removed += 1
+                    continue
+                renumber[files_seen - 1] = len(renumber)
+            elif kind in ("undo", "void", "amend") and obj.get("original") in drop:
+                continue
+            elif kind in ("void", "amend") and isinstance(obj.get("n"), int):
+                obj["n"] = renumber.get(obj["n"])
+                line = json.dumps(obj, ensure_ascii=False)
+            kept.append(line)
+        if not renumber:
+            delete_runs([run_id])
+        elif removed:
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text("\n".join(kept) + "\n", "utf-8")
+            os.replace(tmp, p)
+            with _cache_lock:
+                _cache.pop(str(p), None)
     return removed
 
 

@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from .. import cfa, journal, trash_restore
 from ..fileops import (
@@ -28,8 +28,11 @@ from .common import Candidate, folder_size
 from .empties import still_empty
 from .extensions import corrected
 
-TRASH, HARDLINK, COMPACT, TAKEOUT, RENAME = "trash", "hardlink", "compact", "takeout", "rename"
-DECOMPACT, UNINSTALL = "decompact", "uninstall"
+TRASH, TAKEOUT, RENAME = "trash", "takeout", "rename"
+HARDLINK: Final = "hardlink"
+COMPACT: Final = "compact"
+DECOMPACT: Final = "decompact"
+UNINSTALL: Final = "uninstall"
 
 
 @dataclass
@@ -49,7 +52,7 @@ def _failed(item: Candidate, e: BaseException, what: str, path: Path | None = No
     return Outcome(item, False, f"{what}: {e}")
 
 
-def _record(writer: journal.RunWriter, item: Candidate, mode: str, method: str, freed: int,
+def _record(writer: journal.RunWriter, item: Candidate, mode: journal.RecordMode, method: str, freed: int,
             trashed_at: float, output: str = "") -> None:
     writer.add(journal.FileRecord(
         original=str(item.path), output=output, original_size=freed, output_size=0, kind="cleanup",

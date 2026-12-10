@@ -25,6 +25,10 @@ and a promise without a test isn't listed here.
 | Undo either finishes or changes nothing | `tests/test_invariants.py::test_undo_either_finishes_or_changes_nothing` |
 | Undo brings back the file its run put in the bin, not a newer one with the same name | `tests/test_invariants.py::test_undo_finds_the_bin_item_its_run_put_there_not_the_newest` |
 | One file that can't be undone doesn't stop the rest | `tests/test_bug_properties.py::test_one_files_undo_error_never_stops_the_rest` |
+| History keeps every record while a job, Undo and Remove from History write it at once (model-checked: `docs/specs/JournalFile.tla`) | `tests/test_journal_contracts.py::test_a_record_written_while_history_is_being_trimmed_is_kept`, `tests/test_journal_contracts.py::test_many_workers_undo_and_trim_at_once_lose_nothing` |
+| Any file name, Unicode line breaks included, keeps its History record | `tests/test_journal_contracts.py::test_a_file_name_with_a_unicode_line_break_keeps_its_record` |
+| A damaged History file never stops History from opening | `tests/test_journal_contracts.py::test_reading_history_never_raises` |
+| Resuming a job never skips a file it didn't finish, whenever the app stopped (model-checked: `docs/specs/PendingStart.tla`) | `tests/test_journal_contracts.py::test_a_tick_from_an_earlier_job_never_skips_a_file_of_the_next`, `tests/test_journal_contracts.py::test_remaining_is_exactly_the_files_not_done_and_still_there` |
 
 ## Clean Up
 
