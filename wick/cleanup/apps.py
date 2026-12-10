@@ -18,19 +18,16 @@ import re
 import shlex
 import struct
 import subprocess
-import sys
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from .. import powershell, winapi
+from .. import IS_MAC, IS_WINDOWS, powershell, winapi
 from ..formats import plural
 from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size, newest_mtime
 
-IS_WINDOWS = sys.platform == "win32"
-IS_MAC = sys.platform == "darwin"
 UNUSED_DAYS = 180                 # "not opened in months"
 LEFTOVER_QUIET_DAYS = 90          # a leftover folder hasn't changed for this long
 _UNINSTALL_KEYS = (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",

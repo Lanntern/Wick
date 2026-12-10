@@ -276,7 +276,6 @@ def _appcompress_options(sec: ToolSection):
         candidate = chosen[0]
         current = options(candidate.path)
         dialog = QDialog(sec)
-        dialog.setWindowTitle(f'Settings for {candidate.title}')
         layout = dialog_layout(dialog, f'Settings for {candidate.title}',
                                'Saved for this folder, and used again when it\'s recompressed after updates.')
         own_group, combo = algorithm_picker(current['algorithm'])

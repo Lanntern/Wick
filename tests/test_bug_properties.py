@@ -639,3 +639,31 @@ def test_a_setting_reads_back_as_written_and_as_its_type_whatever_is_stored(type
         assert type(got) is kind
         assert got == value
         assert type(stored(again, "junk", default)) is kind
+
+
+_JSON = st.recursive(st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | st.text(max_size=8),
+                     lambda inner: st.lists(inner, max_size=3) | st.dictionaries(st.text(max_size=8), inner, max_size=3),
+                     max_leaves=8)
+
+
+@settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(st.fixed_dictionaries({"jsonrpc": st.just("2.0")}, optional={
+    "id": _JSON, "method": st.sampled_from(["notifications/cancelled", "initialize", "tools/call", "ping", "x"]) | _JSON,
+    "params": _JSON}))
+@example({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": [1]})     # (a list where an object goes)
+@example({"jsonrpc": "2.0", "id": [1]})                                             # (a response with a list as its id)
+@example({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_history", "_meta": "x"}})
+def test_no_message_stops_the_mcp_server(tmp_path, message):
+    """A client is a program reading untrusted text (a web page, a file) into its requests: whatever arrives, the
+    server answers or ignores it and keeps serving, instead of a stray type in one field ending the connection."""
+    import io
+
+    from wick.mcp_server import Server
+
+    out = io.BytesIO()
+    server = Server([str(tmp_path)], confirm=lambda _text: False, out=out)
+    server.handle(message)
+    for t in getattr(server, "_threads", []):
+        t.join(5)
+    server.handle({"jsonrpc": "2.0", "id": 99, "method": "ping"})                 # still serving
+    assert b'"id":99' in out.getvalue()

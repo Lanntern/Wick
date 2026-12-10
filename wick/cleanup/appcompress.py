@@ -11,7 +11,6 @@ import hashlib
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time as _time
@@ -19,13 +18,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-from .. import powershell, tools, walk
+from .. import IS_MAC, IS_WINDOWS, powershell, tools, walk
 from ..fileops import temp_name
 from .caches import steam_libraries
 from .common import Candidate, ProgressFn, ScanResult, cancelled
 
-IS_WINDOWS = sys.platform == "win32"
-IS_MAC = sys.platform == "darwin"
 ALGORITHMS = {
     "xpress4k": ("XPRESS4K", "Fastest reads; smaller savings. Prefer for loading-sensitive games.", 0.80),
     "xpress8k": ("XPRESS8K", "Balanced reads and savings. Recommended starting point.", 0.74),

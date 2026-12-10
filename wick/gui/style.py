@@ -678,6 +678,7 @@ QTableView, QTreeWidget, QListWidget {{
   selection-background-color: {t.accent_soft}; selection-color: {t.text}; gridline-color: transparent;
 }}
 QTableView::item, QTreeWidget::item {{ padding: 0 {S.S}px; border: none; }}
+QTreeView[rows="fixed"]::item {{ height: {Z.ROW}px; }}
 QListWidget::item {{ padding: {S.XXS}px {S.XS}px; border-radius: {R.SMALL}px; }}
 QListWidget::item:hover {{ background: {t.control_hover}; }}
 QTableView::item:selected, QTreeWidget::item:selected, QListWidget::item:selected {{ background: {t.accent_soft}; color: {t.text}; }}

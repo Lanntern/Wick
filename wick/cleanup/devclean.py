@@ -22,10 +22,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import walk
+from .. import IS_WINDOWS, walk
 from ..formats import human, plural
 from ..walk import is_link
-from .caches import IS_WINDOWS
 from .common import Candidate, ProgressFn, ScanResult, cancelled, newest_mtime
 from .devrules import (  # noqa: F401 - the tables, used here and by the page
     AMBIGUOUS,

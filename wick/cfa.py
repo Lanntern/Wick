@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import APP_NAME
+from . import APP_NAME, IS_WINDOWS
 
 _KEYS = (r"SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access",
          r"SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access")
@@ -29,7 +29,6 @@ HOW = ("Windows' Controlled folder access (ransomware protection) only lets appr
        f"access, and add {APP_NAME}. Or leave it on, and {APP_NAME} will skip those folders.")
 
 _cache: tuple[float, dict[str, Any]] | None = None
-IS_WINDOWS = sys.platform == "win32"
 
 
 def _state() -> dict[str, Any]:

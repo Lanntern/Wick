@@ -18,7 +18,7 @@ from ..log import diagnostics
 from . import devmode, integration
 from . import style as _style
 from .controls import ToggleSwitch
-from .dialogs import ask, inform, warn
+from .dialogs import ask, inform
 from .main_window import MainWindow
 from .prefs import stored
 from .scroll_effects import EdgeScrollArea
@@ -590,11 +590,11 @@ class AppSettingsTab(Page):
         try:
             integration.install_context_menu() if on else integration.uninstall_context_menu()
         except OSError as e:
-            warn(self, "Couldn't change the context menu", str(e))
+            inform(self, "Couldn't change the context menu", str(e))
 
     def _autostart_toggled(self, on: bool) -> None:
         try:
             integration.set_autostart(on)
         except OSError as e:
-            warn(self, "Couldn't change the start-up setting", str(e))
+            inform(self, "Couldn't change the start-up setting", str(e))
 

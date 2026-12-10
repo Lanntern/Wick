@@ -98,7 +98,7 @@ def no_dialogs(monkeypatch):
     # Every page module that imported the helpers (not only the ones a test happens to use).
     mods = [importlib.import_module(f"wick.gui.{m.name}") for m in pkgutil.iter_modules(gui.__path__)]
     for mod in mods:
-        for name, fn in (("inform", fake_inform), ("ask", fake_ask), ("warn", fake_inform)):
+        for name, fn in (("inform", fake_inform), ("ask", fake_ask)):
             if hasattr(mod, name):
                 monkeypatch.setattr(mod, name, fn)
     return shown

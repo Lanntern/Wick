@@ -12,10 +12,8 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import tools
+from .. import IS_WINDOWS, tools
 from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size
-
-IS_WINDOWS = sys.platform == "win32"
 
 
 @dataclass(frozen=True)

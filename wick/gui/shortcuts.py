@@ -119,7 +119,7 @@ class ShortcutsDialog(QDialog):
 
 class ShortcutsMixin(Mixin):
     # On a Mac these live in the menu bar (_setup_mac_menus): a key can't be both a menu item and a window shortcut.
-    MAC_MENU_KEYS = {
+    MAC_MENU_KEYS = frozenset({
         "Ctrl+O",
         "Ctrl+Shift+O",
         "Ctrl+,",
@@ -127,7 +127,7 @@ class ShortcutsMixin(Mixin):
         "Ctrl+Q",
         "Ctrl+/",
         *(f"Ctrl+{n}" for n in range(1, 8)),
-    }
+    })
 
     def _setup_shortcuts(self) -> None:
         c = self.compress

@@ -136,7 +136,7 @@ def _clip_size(ffmpeg: str, encoder: str, args: list[str]) -> int | None:
                          timeout=120, check=False, text=False)
     except tools.RUN_ERRORS:
         from wick.log import ignored
-        ignored("video._clip_size")
+        ignored("video_encoders._clip_size")
         return None
     return len(proc.stdout) if proc.returncode == 0 and proc.stdout else None
 
@@ -308,7 +308,7 @@ def _test_encode(ffmpeg: str, encoder: str, options: tuple[str, ...] | None = No
         return proc.returncode == 0 and not (options is not None and rejected)
     except Exception:  # noqa: BLE001 - logged; an encoder that can't be tried isn't offered
         from wick.log import ignored
-        ignored("video._test_encode")
+        ignored("video_encoders._test_encode")
         return False
 
 

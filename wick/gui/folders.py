@@ -67,7 +67,6 @@ class FolderManager(QDialog):
     def __init__(self, parent, paths, defaults, settings, label=str, note="", read_only=False):
         super().__init__(parent)
         self.settings, self.defaults, self.label = settings, defaults, label
-        self.setWindowTitle("Manage Folders")
         self.resize(Size.INSPECTOR_W * 2, Size.ROW * 12)
         layout = dialog_layout(self, "Folders to Scan", note or "These folders are included in scans. Changes take "
                                                                 "effect when you save them.")

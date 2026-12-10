@@ -199,7 +199,6 @@ class CleanupTab(Page):
             inform(self, "Add folders or drives in a file tool first.")
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("Scan Several Tools")
         layout = dialog_layout(dialog, "Scan Several Tools", "Runs the chosen tools on these folders in one go. "
                                                              "Each tool's results show in its own tab, and nothing "
                                                              "is changed until you choose.")

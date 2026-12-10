@@ -71,10 +71,6 @@ def inform(parent: QWidget | None, text: str, info: str = "") -> None:
     box.exec()
 
 
-def warn(parent: QWidget | None, text: str, info: str = "") -> None:
-    inform(parent, text, info)
-
-
 def report_problem(parent: QWidget | None) -> None:
     """Copy the diagnostics (versions, the last crash record, recent log lines) and open the bug report form."""
     from PySide6.QtCore import QUrl
@@ -93,7 +89,10 @@ def report_problem(parent: QWidget | None) -> None:
 
 def dialog_layout(dialog: QWidget, heading: str, intro: str = "") -> QVBoxLayout:
     """Every dialog's frame: the standard margins and spacing, a heading, and an optional line saying what the
-    dialog is for. Returns the layout to add the dialog's content to."""
+    dialog is for. Returns the layout to add the dialog's content to. The heading is also the window's title,
+    unless the dialog set its own."""
+    if not dialog.windowTitle():
+        dialog.setWindowTitle(heading)
     lay = QVBoxLayout(dialog)
     lay.setContentsMargins(Space.XL, Space.XL, Space.XL, Space.XL)
     lay.setSpacing(Space.L)
@@ -141,7 +140,6 @@ def ask_text(parent: QWidget | None, heading: str, intro: str, action: str, plac
     """Ask for one line of text in a dialog like Wick's others (not Qt's plain input box). The action button
     stays off until something is typed. Returns the text without surrounding spaces, or None when cancelled."""
     dialog = QDialog(parent)
-    dialog.setWindowTitle(APP_NAME)
     lay = dialog_layout(dialog, heading, intro)
     field = QLineEdit()
     field.setPlaceholderText(placeholder)

@@ -62,7 +62,7 @@ class FileJobPage(Page):
     """Subclasses define: COLUMNS, STATUS_COL, build_options(card), plan(entry) -> Plan | None (None = skip,
     with self.skip_reason set), row_values(entry, plan) -> list[str], processor(), action_label, tool."""
 
-    COLUMNS: list[str] = ["Name", "Folder", "Type", "Size", "Status"]
+    COLUMNS: tuple[str, ...] = ("Name", "Folder", "Type", "Size", "Status")
     STATUS_COL = 4
     action_label = "Run"
     action_icon: str | None = None
@@ -77,7 +77,7 @@ class FileJobPage(Page):
         # Every list also has Created and Modified, before Status (off until chosen: right-click a heading).
         cols = type(self).COLUMNS
         assert type(self).STATUS_COL == len(cols) - 1
-        self.COLUMNS = [*cols[:-1], "Created", "Modified", cols[-1]]
+        self.COLUMNS = (*cols[:-1], "Created", "Modified", cols[-1])
         self.STATUS_COL = len(self.COLUMNS) - 1
         self.C_CREATED, self.C_MODIFIED = self.STATUS_COL - 2, self.STATUS_COL - 1
         self.win = window

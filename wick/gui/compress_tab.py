@@ -25,15 +25,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import pending, summary, tools
+from .. import IS_WINDOWS, pending, summary, tools
 from ..engine import DONE
-from ..fileops import IS_WINDOWS
 from ..formats import AUDIO, DOCUMENT, KIND_LABEL, VIDEO, human, plural, type_label
 from ..mediainfo import describe
 from ..plan import plan_entry
 from ..settings import Settings
 from .controls import DropZone, StatusDelegate
-from .dialogs import ask, ask_text, inform, warn
+from .dialogs import ask, ask_text, inform
 from .file_model import (
     C_CHECK,
     C_CREATED,
@@ -431,7 +430,7 @@ class CompressTab(QWidget):
             self.add_paths(files)
 
     def type_path(self) -> None:
-        value = ask_text(self, "Add a path", "A folder or file. Separate several with a semicolon.", "Add",
+        value = ask_text(self, "Add a Path", "A folder or file. Separate several with a semicolon.", "Add",
                          r"D:\Photos" if IS_WINDOWS else "~/Pictures")
         if value:
             self.add_paths([p.strip().strip('"') for p in value.split(";") if p.strip()])
@@ -458,7 +457,7 @@ class CompressTab(QWidget):
             self.update_summary()
             return
         if missing:
-            warn(self, "Some items no longer exist", "\n".join(missing))
+            inform(self, "Some items no longer exist", "\n".join(missing))
             self.paths = [p for p in self.paths if p.exists()]
             if not self.paths:
                 self.update_summary()
@@ -545,7 +544,6 @@ class CompressTab(QWidget):
         entries = [e for e in result.entries if os.path.normcase(str(e.path)) not in self.removed]
         if not entries and result.skipped_libraries:  # (only an app's library was given: say why nothing's here)
             from ..protected import describe
-            from .dialogs import inform
 
             inform(
                 self,
@@ -789,7 +787,7 @@ class CompressTab(QWidget):
             needed |= {"cjxl", "djxl"}
         missing = sorted(t for t in needed if not tools.find_tool(t))
         if missing:
-            warn(
+            inform(
                 self,
                 "Missing tools: " + ", ".join(missing),
                 "Put them in the tools folder next to Wick. The README explains how.",
@@ -988,7 +986,7 @@ class CompressTab(QWidget):
 
     def _fail(self, msg: str) -> None:
         self.job_status.hide()
-        warn(self, msg)
+        inform(self, msg)
 
     def _table_menu(self, pos) -> None:
         idx = self.table.indexAt(pos)

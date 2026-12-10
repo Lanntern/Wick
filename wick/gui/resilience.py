@@ -140,13 +140,13 @@ def _log_qt_messages() -> None:
 
 
 def _show_background_error(kind: str, message: str) -> None:
-    from .dialogs import warn
+    from .dialogs import inform
 
     if _state.error_showing:
         return
     _state.error_showing = True
     try:
-        warn(None, "A background task stopped with an error",
+        inform(None, "A background task stopped with an error",
              f"{kind}: {message}\n\nThe task may not have finished. Files are only replaced once their result is "
              f"checked, so none were left half-done. The log has the details: {log_file()}")
     finally:

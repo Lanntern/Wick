@@ -15,7 +15,6 @@ class TradeoffDialog(QDialog):
 
     def __init__(self, parent=None, suggested: tuple[str, str] | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Smaller files, or faster?")
         self.suggested, why = suggested or tradeoff.suggest()
         lay = dialog_layout(self, "Smaller files, or faster?",
                             "Wick can work harder to make files a little smaller. You can change this later in the "

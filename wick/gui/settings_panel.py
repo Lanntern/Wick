@@ -864,7 +864,7 @@ class SettingsPanel(QWidget):
         return True
 
     def _preset_save(self) -> None:
-        name = ask_text(self, "Save as a preset", "Saves these options under a name.", "Save Preset", "Name")
+        name = ask_text(self, "Save as Preset", "Saves these options under a name.", "Save Preset", "Name")
         if not name:
             return
         try:

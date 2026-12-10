@@ -247,6 +247,27 @@ def test_tests_wait_for_conditions_not_times():
         "wait for a condition (or say on the line what the sleep stands for)"
 
 
+def ignored_labels_elsewhere(source: str, module: str) -> list[int]:
+    """Lines whose ``ignored("place")`` names another module: the log would send the reader to the wrong file
+    (after a function moves, its label tends to stay behind)."""
+    found = []
+    for n, line in enumerate(source.splitlines(), 1):
+        for label in re.findall(r"""ignored\(\s*["']([^"']+)["']""", line):
+            place = re.split(r"[:\s]", label)[0].split(".")
+            if not (".".join(place[:len(module.split("."))]) == module or place[0] == module.split(".")[-1]):
+                found.append(n)
+    return found
+
+
+def test_errors_carried_on_after_are_logged_under_their_own_module():
+    found = [f"{p}:{n}" for p in APP for n in ignored_labels_elsewhere(
+        p.read_text(encoding="utf-8"), ".".join(p.relative_to(WICK).with_suffix("").parts))]
+    assert not found, "name the module the ignored() call is in"
+    assert ignored_labels_elsewhere('ignored("video._clip")\n', "video_encoders") == [1]
+    assert not ignored_labels_elsewhere('ignored("gui.background.clear")\nignored("background: x")\n',
+                                        "gui.background")
+
+
 def test_every_module_says_what_it_is_for():
     """The module list lives in the modules (their docstrings), not in a hand-kept map in the docs."""
     assert not [str(p) for p in APP if not ast.get_docstring(ast.parse(p.read_text(encoding="utf-8")))]

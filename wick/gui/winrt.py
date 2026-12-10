@@ -13,7 +13,8 @@ import sys
 from contextlib import contextmanager
 from typing import Any
 
-IS_WINDOWS = sys.platform == "win32"
+from .. import IS_WINDOWS
+
 _combase = None
 
 

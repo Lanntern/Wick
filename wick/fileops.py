@@ -12,11 +12,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import cast
 
+from . import IS_WINDOWS
 from .formats import TEMP_PREFIX
 
 BIN_NAME = "Recycle Bin" if sys.platform == "win32" else "Trash"     # what the person's system calls it
 
-IS_WINDOWS = sys.platform == "win32"
 
 
 def temp_name(directory: Path, suffix: str, tag: str = "") -> Path:

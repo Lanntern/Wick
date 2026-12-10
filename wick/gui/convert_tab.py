@@ -13,10 +13,10 @@ from typing import Any, cast
 from PySide6.QtCore import Qt, QThread
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QSpinBox, QWidget
 
-from .. import addons, convert, icons, tools
+from .. import IS_WINDOWS, addons, convert, icons, tools
 from ..compat import jxl_note
 from ..engine import process_convert, unique_path
-from ..fileops import IS_WINDOWS, move_to_trash, remove_quietly, temp_name
+from ..fileops import move_to_trash, remove_quietly, temp_name
 from ..formats import (
     ARCHIVE,
     AUDIO,
@@ -85,7 +85,7 @@ _FIELDS["image"].add("pdf_page")
 
 
 class ConvertTab(FileJobPage):
-    COLUMNS = ["Name", "Folder", "From", "Size", "To", "Status"]
+    COLUMNS = ("Name", "Folder", "From", "Size", "To", "Status")
     STATUS_COL = 5
     action_label = "Convert"
     action_icon = "convert"
@@ -483,7 +483,7 @@ class ConvertTab(FileJobPage):
     def _save_preset(self) -> None:
         from . import convert_presets
 
-        name = ask_text(self, "Save as a preset", "Saves the choices on this page under a name"
+        name = ask_text(self, "Save as Preset", "Saves the choices on this page under a name"
                         + (", also offered in Explorer's Convert with Wick menu." if IS_WINDOWS else "."),
                         "Save Preset", "Name")
         if not name:
@@ -702,7 +702,6 @@ class ConvertTab(FileJobPage):
 
 
         dlg = QDialog(self)
-        dlg.setWindowTitle(title)
         lay = dialog_layout(dlg, title, text_)
         form = QFormLayout()
         first, again = QLineEdit(), QLineEdit()

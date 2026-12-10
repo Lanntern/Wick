@@ -7,7 +7,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from .caches import IS_WINDOWS, CacheSpec, env
+from .. import IS_WINDOWS
+from .caches import CacheSpec, env
 
 SHARED = "Package caches and tools"
 MIN_SIZE = 1024 * 1024

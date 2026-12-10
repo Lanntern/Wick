@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import os
 from dataclasses import asdict, dataclass, fields, replace
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from PySide6.QtCore import QSettings
 
 IMAGE_FORMATS = ("keep", "jxl", "webp", "avif", "none")
 IMAGE_MODES = ("lossless", "lossy")
@@ -22,6 +25,29 @@ AUDIO_LOSSLESS_MODES = ("flac", "lossy", "keep")   # WAV/AIFF/FLAC/ALAC/APE/WavP
 AUDIO_LOSSY_MODES = ("keep", "reencode")           # MP3/AAC/Vorbis/WMA/Opus
 AUDIO_FORMATS = ("opus", "aac", "mp3")
 AUDIO_QUALITIES = ("high", "balanced", "small")
+
+
+def open_qsettings() -> QSettings:
+    """The app's settings store (an .ini file instead when WICK_SETTINGS_FILE is set, e.g. for tests): the one
+    place it's opened, for the window, the command line, the log and the MCP server alike."""
+    from PySide6.QtCore import QSettings
+
+    from . import APP_NAME
+
+    path = os.environ.get("WICK_SETTINGS_FILE")
+    return QSettings(path, QSettings.Format.IniFormat) if path else QSettings(APP_NAME, APP_NAME)
+
+
+def history_enabled(if_unreadable: bool) -> bool:
+    """The saved "Keep a history and log" choice, readable before any window exists; ``if_unreadable`` when the
+    settings store can't be opened (each caller picks its safer answer)."""
+    from .log import ignored
+
+    try:
+        return bool(open_qsettings().value("history_enabled", True, bool))
+    except Exception:  # noqa: BLE001 - Qt and the settings store can fail in many ways this early
+        ignored("settings: history choice")
+        return if_unreadable
 
 
 def _pick(value, allowed, default):

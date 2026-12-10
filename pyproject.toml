@@ -60,7 +60,12 @@ extend-exclude = ["wick/_ssimulacra2.py"]   # vendored (BSD), kept as published
 [tool.ruff.lint]
 # Bugs first: pyflakes, pycodestyle errors, bugbear, pylint errors. No print() in the app (T20): the log instead.
 # RUF100: a noqa that silences nothing goes.
-select = ["E4", "E7", "E9", "E501", "F", "B", "BLE", "ARG", "S", "T20", "PLE", "W6", "C901", "I", "UP", "RUF100"]
+# PLW1514: a text file read without an encoding reads differently on Windows. PLR1714 / PIE810: one `in` or
+# startswith((...)) instead of a chain of comparisons. RUF012: a list or dict on a class is shared by every instance.
+select = ["E4", "E7", "E9", "E501", "F", "B", "BLE", "ARG", "S", "T20", "PLE", "W6", "C901", "I", "UP", "RUF100",
+          "PLW1514", "PLR1714", "PIE810", "RUF012"]
+preview = true                  # (for PLW1514 only: preview rules are on only where named)
+explicit-preview-rules = true
 ignore = ["S101", "S603"]   # (why: above [tool.ruff.lint.per-file-ignores])
 
 [tool.ruff.lint.isort]
@@ -116,6 +121,7 @@ warn_return_any = true
 disallow_any_generics = true
 warn_redundant_casts = true
 check_untyped_defs = true
+strict_equality = true          # (a comparison that can never be true, e.g. a str against a Path, is an error)
 # Not checked: Qt's "lambda: (a(), b())" slot idiom, and notes about unannotated functions.
 disable_error_code = ["func-returns-value", "annotation-unchecked"]
 # CI checks the code once per system (see build.yml's lint job): --platform plus these constants, so each run

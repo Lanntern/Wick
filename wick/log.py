@@ -77,18 +77,10 @@ def log_file() -> Path:
 
 
 def _journal_enabled() -> bool:
-    """The saved "Keep a history and log" choice (read before the window exists)."""
-    try:
-        from PySide6.QtCore import QSettings
+    """The saved "Keep a history and log" choice (read before the window exists); on when it can't be read."""
+    from .settings import history_enabled
 
-        from . import APP_NAME
-
-        path = os.environ.get("WICK_SETTINGS_FILE")     # (the same store the app uses)
-        qs = QSettings(path, QSettings.Format.IniFormat) if path else QSettings(APP_NAME, APP_NAME)
-        return bool(qs.value("history_enabled", True, bool))
-    except Exception:  # noqa: BLE001 - the settings store can fail in many ways this early; history stays on
-        ignored("log: history setting")
-        return True
+    return history_enabled(if_unreadable=True)
 
 
 def setup() -> None:
@@ -177,12 +169,12 @@ def diagnostics(include_log: bool = True) -> str:
 
         out.append(f"Smart quality metrics: {image_metric()} (images), {'VMAF' if has_vmaf() else 'SSIM'} (videos)")
     except Exception:  # noqa: BLE001 - one part failing mustn't stop the diagnostics report
-        ignored("diagnostics: quality metrics")
+        ignored("log.diagnostics: quality metrics")
     try:
         n, size = index.stats()
         out.append(f"File index: {n} files, {size // 1024} KB")
     except Exception:  # noqa: BLE001 - one part failing mustn't stop the diagnostics report
-        ignored("diagnostics: file index")
+        ignored("log.diagnostics: file index")
     crash = log_dir() / "crash-previous.txt"
     try:
         if crash.is_file() and crash.stat().st_size:

@@ -202,7 +202,7 @@ def thumbnail(path: str, kind: str, max_px: int):
 
     p, max_px = Path(path), int(max_px)
     scale = f"scale={max_px}:{max_px}:force_original_aspect_ratio=decrease"
-    if kind == AUDIO or kind == VIDEO or p.suffix.lower() in (".mp4", ".mkv", ".webm"):
+    if kind in (AUDIO, VIDEO) or p.suffix.lower() in (".mp4", ".mkv", ".webm"):
         ffmpeg = tools.find_tool("ffmpeg")
         if not ffmpeg:
             return {"w": 0, "h": 0}, None

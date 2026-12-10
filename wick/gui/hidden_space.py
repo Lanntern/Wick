@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QDialog, QFrame, QVBoxLayout
 from .. import systemspace, tools
 from ..formats import human
 from .dialogs import ask, dialog_buttons, dialog_layout, inform
+from .shortcuts import native
 from .style import Space, Type
 from .widgets import Card, button, clear_layout, hbox, text
 
@@ -27,10 +28,10 @@ class _Measure(QThread):
     def run(self) -> None:
         try:
             self.done.emit(systemspace.measure(self.drive))
-        except Exception:  # noqa: BLE001 - shown as "nothing found"
+        except Exception:  # noqa: BLE001 - system queries fail in many ways; said in the dialog, logged
             from ..log import ignored
             ignored("gui.hidden_space._Measure")
-            self.done.emit([])
+            self.done.emit(None)
 
 
 class HiddenSpaceDialog(QDialog):
@@ -38,9 +39,8 @@ class HiddenSpaceDialog(QDialog):
 
     def __init__(self, drive: Path, open_tool, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Everything else")
         self.drive, self.open_tool = drive, open_tool
-        lay = dialog_layout(self, "What else takes space",
+        lay = dialog_layout(self, "What Else Takes Space",
                             "Space used by Windows and apps outside your folders. Programs and Windows itself take "
                             "most of it." if systemspace.IS_WINDOWS else
                             "Space used by the system and apps outside your folders. Installed programs take most "
@@ -60,8 +60,14 @@ class HiddenSpaceDialog(QDialog):
         self.worker.done.connect(self._show)
         self.worker.start()
 
-    def _show(self, items) -> None:
+    def _show(self, items: list[systemspace.Hidden] | None) -> None:
+        """``items``: what was found, or None when measuring failed (not the same as finding nothing)."""
         clear_layout(self.list)
+        if items is None:
+            why = (f"Couldn't measure this drive's hidden space. The reason is in Wick's log: press "
+                   f"{native('Ctrl+K')} and choose Open Log Folder.")
+            self.list.addWidget(text(why, Type.BODY, secondary=True, wrap=True))
+            return
         if not items:
             self.list.addWidget(text("Nothing large found outside your folders.", Type.BODY, secondary=True))
             return

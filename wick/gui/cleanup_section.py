@@ -450,7 +450,6 @@ class ToolSection(QWidget):
         from ..cleanup.common import available_drives
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("Drives to Scan")
         layout = dialog_layout(dialog, "Drives to Scan", "Choose the drives to add. System folders, links and "
                                                          "cloud-only files are skipped.")
         choices = []
@@ -887,23 +886,7 @@ class ToolSection(QWidget):
         size = sum(c.size for c in items)
         n = len(items)
         if action_id == actions.TAKEOUT:
-            from PySide6.QtWidgets import QFileDialog
-
-            start = stored(self.qs, "cleanup/takeout/output", str(Path.home() / "Pictures"))
-            out = QFileDialog.getExistingDirectory(self, "Merge the photos into", start)
-            if not out:
-                return
-            self.qs.setValue("cleanup/takeout/output", out)
-            photos = sum(c.extra.get("photos", 0) for c in items)
-            if not ask(self, f"Merge {photos:,} photos and videos into {Path(out).name}?",
-                       f"They're copied into {out}, in Google's folders (\"Photos from 2019\", your albums), with "
-                       "the date each was taken. Your Takeout files aren't changed, and running it again picks up "
-                       "where it stopped. You can remove the merged copy later.", "Merge"):
-                return
-            for c in items:
-                c.extra.update(takeout_out=out, albums=self.takeout_albums.currentData(),
-                               edited=self.takeout_edited.currentData())
-            self._start_apply(items, action_id, Path(out), "Merging…", 0)    # (0: no count, a moving bar)
+            self._run_takeout(items, action_id)
             return
         if action_id == actions.RENAME:
             q = (f"Rename {plural(n, 'file')} to match what {'they are' if n != 1 else 'it is'}?",
@@ -939,24 +922,7 @@ class ToolSection(QWidget):
                  "changes. VirtualBox and VMware only give back space the machine has zeroed. Hyper-V disks ask for "
                  "administrator permission once, and large disks can take a while.", "Compact")
         elif any(c.extra.get("vdisk") for c in items):
-            from ..cleanup import vdisk
-
-            if vdisk.docker_desktop_running():
-                inform(self, "Quit Docker Desktop first",
-                       "Docker Desktop has to be fully closed first. Right-click its icon by the clock, choose Quit "
-                       "Docker Desktop, then try again.")
-                return
-            live = vdisk.running()
-            stops = (f"Running now: {', '.join(live)}. " if live else "")
-            q = ("Shut WSL down and compact its virtual disks?",
-                 "This shuts down WSL completely, so everything must be fully shut down first. " + stops +
-                 "Every Linux distro will stop, along with anything running in it, like terminals, servers, Docker "
-                 "containers and editors connected to WSL. Save your work first, since anything unsaved will be "
-                 "lost.\n\nNo files inside the disks are deleted. Windows only gets back space Linux has already "
-                 "freed. You'll be asked for administrator permission once, and large disks can take several "
-                 "minutes.",
-                 "Shut Down and Compact")
-            if not ask(self, *q, destructive=True):
+            if not self._confirm_wsl_compact():
                 return
             q = None
         elif any(c.extra.get("system") for c in items):
@@ -985,6 +951,47 @@ class ToolSection(QWidget):
         if q is not None and not ask(self, *q):
             return
         self._start_apply(items, action_id, self.folders[0] if self.folders else Path.home(), "Working…", n)
+
+    def _run_takeout(self, items: list[Candidate], action_id: str) -> None:
+        """Merge Google Takeout exports into a folder the person picks."""
+        from PySide6.QtWidgets import QFileDialog
+
+        start = stored(self.qs, "cleanup/takeout/output", str(Path.home() / "Pictures"))
+        out = QFileDialog.getExistingDirectory(self, "Merge the photos into", start)
+        if not out:
+            return
+        self.qs.setValue("cleanup/takeout/output", out)
+        photos = sum(c.extra.get("photos", 0) for c in items)
+        if not ask(self, f"Merge {photos:,} photos and videos into {Path(out).name}?",
+                   f"They're copied into {out}, in Google's folders (\"Photos from 2019\", your albums), with "
+                   "the date each was taken. Your Takeout files aren't changed, and running it again picks up "
+                   "where it stopped. You can remove the merged copy later.", "Merge"):
+            return
+        for c in items:
+            c.extra.update(takeout_out=out, albums=self.takeout_albums.currentData(),
+                           edited=self.takeout_edited.currentData())
+        self._start_apply(items, action_id, Path(out), "Merging…", 0)    # (0: no count, a moving bar)
+
+    def _confirm_wsl_compact(self) -> bool:
+        """Compacting WSL's disks shuts every distro down: only with Docker Desktop closed, and once confirmed."""
+        from ..cleanup import vdisk
+
+        if vdisk.docker_desktop_running():
+            inform(self, "Quit Docker Desktop first",
+                   "Docker Desktop has to be fully closed first. Right-click its icon by the clock, choose Quit "
+                   "Docker Desktop, then try again.")
+            return False
+        live = vdisk.running()
+        stops = (f"Running now: {', '.join(live)}. " if live else "")
+        q = ("Shut WSL down and compact its virtual disks?",
+             "This shuts down WSL completely, so everything must be fully shut down first. " + stops +
+             "Every Linux distro will stop, along with anything running in it, like terminals, servers, Docker "
+             "containers and editors connected to WSL. Save your work first, since anything unsaved will be "
+             "lost.\n\nNo files inside the disks are deleted. Windows only gets back space Linux has already "
+             "freed. You'll be asked for administrator permission once, and large disks can take several "
+             "minutes.",
+             "Shut Down and Compact")
+        return ask(self, *q, destructive=True)
 
     def _start_apply(self, items, action_id: str, root: Path, busy_text: str, steps: int) -> None:
         self.worker = _Apply(items, action_id, self.tool.key, root, self)

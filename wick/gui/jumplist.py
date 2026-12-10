@@ -12,6 +12,7 @@ from __future__ import annotations
 import ctypes
 import sys
 
+from .. import IS_WINDOWS
 from ..log import log
 from .com import GUID, Com, create_instance
 
@@ -26,7 +27,6 @@ TASKS = (
     ("History", "history", "See and undo past runs"),
 )
 
-IS_WINDOWS = sys.platform == "win32"
 
 
 def set_process_app_id() -> None:

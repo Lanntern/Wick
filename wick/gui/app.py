@@ -13,8 +13,9 @@ from typing import cast
 from .. import APP_NAME
 from ..log import log_file
 from ..log import setup as setup_log
+from ..settings import open_qsettings
 from . import devmode, style
-from .main_window import MainWindow, app_icon, carry_over_settings, open_qsettings
+from .main_window import MainWindow, app_icon, carry_over_settings
 from .prefs import stored
 from .theme import apply_theme
 
@@ -131,12 +132,7 @@ def _accept_finder_files(app, win) -> None:
 
 def quick_compress_on() -> bool:
     """Settings › Integration › "Compress right away from the context menu"."""
-    from PySide6.QtCore import QSettings
-
-
-    path = os.environ.get("WICK_SETTINGS_FILE")
-    qs = QSettings(path, QSettings.Format.IniFormat) if path else QSettings(APP_NAME, APP_NAME)
-    return stored(qs, "explorer/quick", False)
+    return stored(open_qsettings(), "explorer/quick", False)
 
 
 def _mention_crash(win) -> None:
@@ -167,11 +163,11 @@ def _report_unexpected_errors() -> None:
 
         def show():
             nonlocal showing
-            from .dialogs import warn
+            from .dialogs import inform
 
             showing = True
             try:
-                warn(None, "Something went wrong", f"{tp.__name__}: {value}\n\nThe details are in the log ({log_file()}); "
+                inform(None, "Something went wrong", f"{tp.__name__}: {value}\n\nThe details are in the log ({log_file()}); "
                      "Settings › Copy diagnostics includes them for a bug report.")
             finally:
                 showing = False
