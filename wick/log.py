@@ -169,12 +169,12 @@ def diagnostics(include_log: bool = True) -> str:
 
         out.append(f"Smart quality metrics: {image_metric()} (images), {'VMAF' if has_vmaf() else 'SSIM'} (videos)")
     except Exception:  # noqa: BLE001 - one part failing mustn't stop the diagnostics report
-        ignored("diagnostics: quality metrics")
+        ignored("log.diagnostics: quality metrics")
     try:
         n, size = index.stats()
         out.append(f"File index: {n} files, {size // 1024} KB")
     except Exception:  # noqa: BLE001 - one part failing mustn't stop the diagnostics report
-        ignored("diagnostics: file index")
+        ignored("log.diagnostics: file index")
     crash = log_dir() / "crash-previous.txt"
     try:
         if crash.is_file() and crash.stat().st_size:

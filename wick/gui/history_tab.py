@@ -61,7 +61,7 @@ class _BinCheck(QThread):
                 if reason:
                     out[(run_id, rec.original)] = reason
         except Exception:  # noqa: BLE001 - a hint, never a reason to fail the page
-            ignored("history: what can't be undone")
+            ignored("gui.history_tab: what can't be undone")
             out = {}
         self.done.emit(out)
 

@@ -82,7 +82,7 @@ def find_large_files(roots: list[Path], min_mb: float, kind: str = "all",
         try:
             found = _from_everything(roots, min_size)
         except Exception:  # noqa: BLE001 - Everything's answer is a bonus: any problem, walk instead
-            ignored("large files: Everything's answer")
+            ignored("cleanup.largefiles: Everything's answer")
             found = None
     if found is None:
         found = _walk(roots, min_size, progress, cancel, kind)

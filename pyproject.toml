@@ -121,6 +121,7 @@ warn_return_any = true
 disallow_any_generics = true
 warn_redundant_casts = true
 check_untyped_defs = true
+strict_equality = true          # (a comparison that can never be true, e.g. a str against a Path, is an error)
 # Not checked: Qt's "lambda: (a(), b())" slot idiom, and notes about unannotated functions.
 disable_error_code = ["func-returns-value", "annotation-unchecked"]
 # CI checks the code once per system (see build.yml's lint job): --platform plus these constants, so each run

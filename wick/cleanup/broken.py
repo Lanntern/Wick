@@ -260,7 +260,7 @@ def find_broken(roots: list[Path], thorough: bool = False, progress: Callable[..
 
             found = broken_check(path, size, thorough)      # (in a decoder worker with fewer rights)
         except Exception:  # noqa: BLE001 - an unexpected error is not proof the file is broken
-            ignored("broken-file check")
+            ignored("cleanup.broken: broken-file check")
             found = None
         with lock:
             done += 1

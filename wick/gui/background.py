@@ -184,7 +184,7 @@ class BackgroundMixin(Mixin):
             except Exception:  # noqa: BLE001 - the notice still goes out
                 from ..log import ignored
 
-                ignored("gui.main_window.check_low_space")
+                ignored("gui.background.check_low_space")
             self._low_space_done.emit(name, int(free), int(freed))
 
         threading.Thread(target=clear, name="low-space-clean", daemon=True).start()

@@ -59,7 +59,7 @@ class _Thumb(QRunnable):
         try:
             data = make_thumbnail(self.path, self.kind, COMPARE_PX) or b""
         except Exception:  # noqa: BLE001 - a picture that can't be shown just isn't compared
-            ignored("job page: before/after picture")
+            ignored("gui.jobstatus: before/after picture")
             data = b""
         self.signals.done.emit(self.which, self.token, data)
 

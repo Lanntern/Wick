@@ -724,7 +724,7 @@ def _save_static(img, target: str, ctx: Ctx, opts: ConvertOptions, meta: md.Meta
             img.save(out, "TIFF", compression="tiff_adobe_deflate",
                      **({**kw, "exif": md.EXIF_HEADER + meta.exif} if meta.exif else kw))
         except Exception:  # noqa: BLE001 - libtiff rejects some EXIF layouts: keep the image, drop EXIF
-            ignored("TIFF with EXIF")
+            ignored("convert: TIFF with EXIF")
             remove_quietly(out)
             img.save(out, "TIFF", compression="tiff_adobe_deflate", **kw)
     elif target == "bmp":
