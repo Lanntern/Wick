@@ -10,7 +10,7 @@ undone).
 
 import sys
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 APP_NAME = "Wick"
 IS_WINDOWS = sys.platform == "win32"     # (the one place each system is named: import these)
 IS_MAC = sys.platform == "darwin"
