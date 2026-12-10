@@ -77,18 +77,10 @@ def log_file() -> Path:
 
 
 def _journal_enabled() -> bool:
-    """The saved "Keep a history and log" choice (read before the window exists)."""
-    try:
-        from PySide6.QtCore import QSettings
+    """The saved "Keep a history and log" choice (read before the window exists); on when it can't be read."""
+    from .settings import history_enabled
 
-        from . import APP_NAME
-
-        path = os.environ.get("WICK_SETTINGS_FILE")     # (the same store the app uses)
-        qs = QSettings(path, QSettings.Format.IniFormat) if path else QSettings(APP_NAME, APP_NAME)
-        return bool(qs.value("history_enabled", True, bool))
-    except Exception:  # noqa: BLE001 - the settings store can fail in many ways this early; history stays on
-        ignored("log: history setting")
-        return True
+    return history_enabled(if_unreadable=True)
 
 
 def setup() -> None:

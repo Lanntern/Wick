@@ -12,11 +12,12 @@ from PySide6.QtWidgets import QAbstractItemView, QDialog, QFrame, QHBoxLayout, Q
 from .. import APP_NAME, __version__
 from ..about import CREDITS, LICENSE_NOTE, PRIVACY, PRIVACY_URL
 from ..components import report, versions
+from ..settings import open_qsettings
 from ..tools import app_dir
 from . import devmode
 from .devmode import CLICKS
 from .filelist import SortItem, make_sortable
-from .main_window import MainWindow, app_icon, open_qsettings
+from .main_window import MainWindow, app_icon
 from .style import Size, Space, Type, show_tip
 from .widgets import button, text
 

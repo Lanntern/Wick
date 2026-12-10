@@ -8,11 +8,11 @@ a PNG of at most the size asked for.
 from __future__ import annotations
 
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
-IS_MAC = sys.platform == "darwin"
+from .. import IS_MAC
+
 PREFERRED = {"heic", "raw", "avif"}    # (kinds Quick Look makes faster than Wick's own decoders)
 
 

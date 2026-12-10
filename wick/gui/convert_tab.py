@@ -13,10 +13,10 @@ from typing import Any, cast
 from PySide6.QtCore import Qt, QThread
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QSpinBox, QWidget
 
-from .. import addons, convert, icons, tools
+from .. import IS_WINDOWS, addons, convert, icons, tools
 from ..compat import jxl_note
 from ..engine import process_convert, unique_path
-from ..fileops import IS_WINDOWS, move_to_trash, remove_quietly, temp_name
+from ..fileops import move_to_trash, remove_quietly, temp_name
 from ..formats import (
     ARCHIVE,
     AUDIO,

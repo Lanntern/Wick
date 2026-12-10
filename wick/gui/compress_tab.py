@@ -25,9 +25,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import pending, summary, tools
+from .. import IS_WINDOWS, pending, summary, tools
 from ..engine import DONE
-from ..fileops import IS_WINDOWS
 from ..formats import AUDIO, DOCUMENT, KIND_LABEL, VIDEO, human, plural, type_label
 from ..mediainfo import describe
 from ..plan import plan_entry

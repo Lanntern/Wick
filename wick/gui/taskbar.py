@@ -13,13 +13,11 @@ import ctypes
 import functools
 import sys
 
+from .. import IS_MAC, IS_WINDOWS
 from ..log import log
 from ..macobjc import Pool, cls, nsstring, sel, send
 from .prefs import stored
 from .style import icon_pixmap
-
-IS_WINDOWS = sys.platform == "win32"
-IS_MAC = sys.platform == "darwin"
 
 # ITaskbarList3
 CLSID_TaskbarList = "56fdf344-fd6d-11d0-958a-006097c9a090"

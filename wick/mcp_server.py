@@ -41,7 +41,7 @@ from .log import log
 from .log import setup as setup_log
 from .plan import plan_entry
 from .scanner import scan
-from .settings import Settings
+from .settings import Settings, history_enabled
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 PLAN_LIFETIME = 30 * 60                 # seconds a plan can be carried out
@@ -181,16 +181,7 @@ class Server:
 
     # ---------------------------------------------------------------- settings
     def _history_on(self) -> bool:
-        try:
-            from PySide6.QtCore import QSettings
-
-            path = os.environ.get("WICK_SETTINGS_FILE")
-            qs = QSettings(path, QSettings.Format.IniFormat) if path else QSettings(APP_NAME, APP_NAME)
-            return bool(qs.value("history_enabled", True, bool))
-        except Exception:  # noqa: BLE001 - assume the safer answer
-            from wick.log import ignored
-            ignored("mcp_server._history_on")
-            return False
+        return history_enabled(if_unreadable=False)        # (unknown: assume no History, so nothing is replaced)
 
     def replaces_originals(self) -> bool:
         return not self.keep_originals and self._history_on()

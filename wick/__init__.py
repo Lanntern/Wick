@@ -8,7 +8,11 @@ replaces the original (which goes to the Recycle Bin / Trash so it can be
 undone).
 """
 
+import sys
+
 __version__ = "0.3.0"
 APP_NAME = "Wick"
+IS_WINDOWS = sys.platform == "win32"     # (the one place each system is named: import these)
+IS_MAC = sys.platform == "darwin"
 FORMER_NAMES = ("Compressor",)   # earlier names: settings and History are carried over from them once
 DESCRIPTION = "Shrink photos, videos and music safely: every result verified, every change undoable."

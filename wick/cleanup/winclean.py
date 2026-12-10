@@ -17,10 +17,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .. import powershell, tools, walk
+from .. import IS_WINDOWS, powershell, tools, walk
 from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size
 
-IS_WINDOWS = sys.platform == "win32"
 SYSTEM = "Windows (one administrator prompt)"
 ACCOUNT = "Your account (Recycle Bin)"
 _NOWINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)

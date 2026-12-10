@@ -13,10 +13,8 @@ from typing import Any, cast
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-from .. import APP_NAME, formats, powershell, presets
+from .. import APP_NAME, IS_MAC, IS_WINDOWS, formats, powershell, presets
 
-IS_WINDOWS = sys.platform == "win32"
-IS_MAC = sys.platform == "darwin"
 TRAY = "menu bar" if IS_MAC else "tray"     # (where the small icon lives: the Mac's menu bar, Windows' tray)
 HAS_MENU = True                # (macOS: Finder Quick Actions, see quickactions.py)
 _MENU_KEYS = (r"Software\Classes\*\shell\Wick", r"Software\Classes\Directory\shell\Wick")
@@ -100,7 +98,7 @@ def _convert_items(kind: str, presets: dict[str, Any] | None = None) -> list[tup
     from . import convert_presets
 
     if presets is None:
-        from .main_window import open_qsettings
+        from ..settings import open_qsettings
 
         presets = convert_presets.load(open_qsettings())     # ({} when none are saved or they can't be read)
     items = [(label, ["--convert", target]) for label, target in CONVERT_MENUS[kind]]

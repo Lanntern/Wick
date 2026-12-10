@@ -12,7 +12,8 @@ import ctypes
 import sys
 from pathlib import Path
 
-IS_WINDOWS = sys.platform == "win32"
+from .. import IS_WINDOWS
+
 IID_IShellItemImageFactory = "bcc18b79-ba16-442f-80c4-8a59c30c463b"
 SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY, SIIGBF_INCACHEONLY = 0x01, 0x08, 0x10
 

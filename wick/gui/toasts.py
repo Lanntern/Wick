@@ -14,12 +14,11 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
-from .. import APP_NAME
+from .. import APP_NAME, IS_WINDOWS
 from ..log import log
 from .jumplist import APP_ID
 
 SCHEME = "wick"            # wick:open/history  ->  --open=history
-IS_WINDOWS = sys.platform == "win32"
 _registered = False
 
 

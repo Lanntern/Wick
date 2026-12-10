@@ -13,8 +13,9 @@ from typing import cast
 from .. import APP_NAME
 from ..log import log_file
 from ..log import setup as setup_log
+from ..settings import open_qsettings
 from . import devmode, style
-from .main_window import MainWindow, app_icon, carry_over_settings, open_qsettings
+from .main_window import MainWindow, app_icon, carry_over_settings
 from .prefs import stored
 from .theme import apply_theme
 
@@ -131,12 +132,7 @@ def _accept_finder_files(app, win) -> None:
 
 def quick_compress_on() -> bool:
     """Settings › Integration › "Compress right away from the context menu"."""
-    from PySide6.QtCore import QSettings
-
-
-    path = os.environ.get("WICK_SETTINGS_FILE")
-    qs = QSettings(path, QSettings.Format.IniFormat) if path else QSettings(APP_NAME, APP_NAME)
-    return stored(qs, "explorer/quick", False)
+    return stored(open_qsettings(), "explorer/quick", False)
 
 
 def _mention_crash(win) -> None:

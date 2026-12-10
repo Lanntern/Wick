@@ -20,17 +20,16 @@ import os
 import plistlib
 import re
 import subprocess
-import sys
 import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .. import IS_MAC
 from .apps import opened_ago
 from .common import Candidate, ProgressFn, ScanResult, cancelled, folder_size, newest_mtime
 
-IS_MAC = sys.platform == "darwin"
 UNUSED_DAYS = 180
 LEFTOVER_QUIET_DAYS = 90
 LEFTOVER_MIN = 1024 * 1024

@@ -10,6 +10,7 @@ from PySide6.QtCore import QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea, QHeaderView, QTableView, QTreeView, QWidget
 
+from ..settings import open_qsettings
 from .style import Size, Space, Type, assets, tokens, ui_font
 
 if TYPE_CHECKING:
@@ -73,7 +74,6 @@ class Header(QHeaderView):
     def remember(self, key: str) -> None:
         """Keep this list's sort column and order, and column widths dragged by hand, between sessions (under
         ``key``). Double-clicking the headings goes back to fitted widths."""
-        from .main_window import open_qsettings
 
         self._remember_key = key
         qs = open_qsettings()
@@ -104,7 +104,6 @@ class Header(QHeaderView):
         self.sortIndicatorChanged.connect(self._save_sort)
 
     def _save_sort(self, column: int, order) -> None:
-        from .main_window import open_qsettings
 
         qs = open_qsettings()
         qs.setValue(f"lists/{self._remember_key}/sort_column", int(column))
@@ -114,7 +113,6 @@ class Header(QHeaderView):
         """Called when the person has dragged a column edge."""
         key = self._remember_key
         if key:
-            from .main_window import open_qsettings
 
             open_qsettings().setValue(f"lists/{key}/widths", [self.sectionSize(i) for i in range(self.count())])
 
@@ -125,7 +123,6 @@ class Header(QHeaderView):
             fitter.user_sized = False
             key = self._remember_key
             if key:
-                from .main_window import open_qsettings
 
                 open_qsettings().remove(f"lists/{key}/widths")
             fitter.fit_soon()
@@ -138,7 +135,6 @@ class Header(QHeaderView):
         self, key: str, optional: list[int], hidden_by_default: set[int] | frozenset[int] = frozenset()
     ) -> None:
         """Right-click on the headings: tick the ``optional`` columns to show. Remembered under ``key``."""
-        from .main_window import open_qsettings
 
         self._menu_key, self._optional = key, list(optional)
         saved = open_qsettings().value(f"columns/{key}/hidden", None)
@@ -179,7 +175,6 @@ class Header(QHeaderView):
 
 
     def set_column_shown(self, column: int, shown: bool) -> None:
-        from .main_window import open_qsettings
 
         if shown:
             self.user_hidden.discard(column)

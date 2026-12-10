@@ -34,6 +34,7 @@ from .settings import (
     VIDEO_ENCODERS,
     VIDEO_QUALITIES,
     Settings,
+    open_qsettings,
 )
 from .video_encoders import available_encoders
 
@@ -332,9 +333,7 @@ def _installer_setup(args: list[str]) -> int:
     are added; unticked ones are left as they are (on an upgrade they may have been turned on in Settings since).
     ``updates`` is how often to check (launch, weekly, monthly or never; older installers sent 1 or 0). It's only
     set on a first install, so a choice made in Settings later is kept."""
-    from PySide6.QtCore import QSettings
-
-    from . import APP_NAME, updates
+    from . import updates
     from .gui import integration
 
     opts = dict(a.split("=", 1) for a in args if "=" in a)
@@ -353,8 +352,7 @@ def _installer_setup(args: list[str]) -> int:
     from .gui.main_window import carry_over_settings
 
     carry_over_settings()          # (before writing anything under the new name, which would stop the carry-over)
-    path = os.environ.get("WICK_SETTINGS_FILE")
-    qs = QSettings(path, QSettings.Format.IniFormat) if path else QSettings(APP_NAME, APP_NAME)
+    qs = open_qsettings()
     freq = {"1": updates.DEFAULT_FREQUENCY, "0": "never"}.get(opts.get("updates", ""), opts.get("updates", ""))
     chosen_before = qs.contains("updates/frequency") or qs.contains("updates/auto")
     if freq in updates.FREQUENCIES and not on.get("upgrade") and not chosen_before:

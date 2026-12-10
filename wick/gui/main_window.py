@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import APP_NAME, FORMER_NAMES, __version__, tools, tradeoff
-from ..settings import Settings
+from ..settings import Settings, open_qsettings
 from . import style
 from .background import BackgroundMixin
 from .compress_tab import CompressTab
@@ -44,12 +44,6 @@ SIDEBAR_COMPACT_BELOW = 1040   # window width at which the sidebar shows icons o
 LAZY_PAGES = {"history": (".history_tab", "HistoryTab"),
               "converter": (".convert_tab", "ConvertTab"), "metadata": (".metadata_tab", "MetadataTab"),
               "cleanup": (".cleanup_tab", "CleanupTab"), "app_settings": (".app_settings_tab", "AppSettingsTab")}
-
-
-def open_qsettings() -> QSettings:
-    """The app's settings store (an .ini file instead when WICK_SETTINGS_FILE is set, e.g. for tests)."""
-    path = os.environ.get("WICK_SETTINGS_FILE")
-    return QSettings(path, QSettings.Format.IniFormat) if path else QSettings(APP_NAME, APP_NAME)
 
 
 def carry_over_settings() -> int:
