@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from .. import APP_NAME
 from ..log import diagnostics
@@ -135,3 +135,23 @@ def dialog_buttons(
         stop.clicked.connect(dialog.reject)
         row.addWidget(stop)
     return row
+
+
+def ask_text(parent: QWidget | None, heading: str, intro: str, action: str, placeholder: str = "") -> str | None:
+    """Ask for one line of text in a dialog like Wick's others (not Qt's plain input box). The action button
+    stays off until something is typed. Returns the text without surrounding spaces, or None when cancelled."""
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(APP_NAME)
+    lay = dialog_layout(dialog, heading, intro)
+    field = QLineEdit()
+    field.setPlaceholderText(placeholder)
+    field.setAccessibleName(heading)
+    field.setMinimumWidth(DIALOG_TEXT_WIDTH)
+    lay.addWidget(field)
+    lay.addLayout(dialog_buttons(dialog, primary=(action, dialog.accept)))
+    go = primary_button(dialog)
+    go.setEnabled(False)
+    field.textChanged.connect(lambda value: go.setEnabled(bool(value.strip())))
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return field.text().strip() or None

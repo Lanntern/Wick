@@ -238,10 +238,8 @@ def test_trim_from_convert(win, tmp_path, monkeypatch):
 
 
 def test_convert_presets_from_the_page_and_the_context_menu(win, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QInputDialog
-
     from wick import engine, journal
-    from wick.gui import convert_presets, integration
+    from wick.gui import convert_presets, convert_tab, integration
 
     conv = win.converter
     conv.clear()
@@ -249,7 +247,7 @@ def test_convert_presets_from_the_page_and_the_context_menu(win, tmp_path, monke
     conv.output.setCurrentIndex(conv.output.findData("beside"))
     conv.originals.setCurrentIndex(conv.originals.findData("move"))
     conv.originals_dir.setText(str(tmp_path / "done"))
-    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Web pictures", True))
+    monkeypatch.setattr(convert_tab, "ask_text", lambda *a, **k: "Web pictures")
     conv._save_preset()
     presets = convert_presets.load(conv.qs)
     assert "image" in convert_presets.kinds(presets["Web pictures"])     # (and whatever else the page converts)

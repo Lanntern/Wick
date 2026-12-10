@@ -760,3 +760,72 @@ def test_an_options_section_slides_open_and_shut(win):
     assert body.isVisible()                                                             # still sliding shut
     assert _wait(lambda: not sec.clip.isVisible(), 5) and not body.isVisible()
     sec.close()
+
+
+def test_every_check_box_and_radio_button_is_drawn_by_wick(win):
+    """A checkable row in a list (the file types to skip) drew the platform's bare tick next to Wick's boxes
+    elsewhere, and radio buttons the platform's circle: every kind now draws Wick's own, in the accent color."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import (
+        QApplication,
+        QCheckBox,
+        QListWidget,
+        QListWidgetItem,
+        QRadioButton,
+        QTreeWidget,
+        QTreeWidgetItem,
+    )
+
+    from wick.gui.style import tokens
+
+    accent = QColor(tokens().accent)
+
+    def shows_accent(widget) -> bool:
+        widget.resize(220, 60)
+        widget.show()
+        QApplication.processEvents()
+        image = widget.grab().toImage()
+        widget.close()
+        return any(image.pixelColor(x, y).rgb() == accent.rgb() for x in range(image.width())
+                   for y in range(image.height()))
+
+    box = QCheckBox("On")
+    box.setChecked(True)
+    radio = QRadioButton("On")
+    radio.setChecked(True)
+    listed = QListWidget()
+    row = QListWidgetItem(".7z")
+    row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+    row.setCheckState(Qt.CheckState.Checked)
+    listed.addItem(row)
+    tree = QTreeWidget()
+    branch = QTreeWidgetItem(tree, ["Folder"])
+    branch.setCheckState(0, Qt.CheckState.Checked)
+    for widget in (box, radio, listed, tree):
+        assert shows_accent(widget), type(widget).__name__
+
+
+def test_asking_for_a_name_looks_like_wicks_other_dialogs(win, monkeypatch):
+    """Naming a preset or typing a path used Qt's plain input box; it's a Wick dialog now, whose action stays off
+    until something is typed."""
+    from PySide6.QtWidgets import QDialog, QLineEdit
+
+    from wick.gui.dialogs import ask_text, primary_button
+
+    seen = {}
+
+    def answer(dialog):
+        field = dialog.findChild(QLineEdit)
+        go = primary_button(dialog)
+        seen["off while empty"] = not go.isEnabled()
+        field.setText("  Web pictures  ")
+        seen["on when typed"] = go.isEnabled()
+        seen["label"] = go.text()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", answer)
+    assert ask_text(win, "Save as a preset", "Saves these options under a name.", "Save Preset") == "Web pictures"
+    assert seen == {"off while empty": True, "on when typed": True, "label": "Save Preset"}
+    monkeypatch.setattr(QDialog, "exec", lambda dialog: QDialog.DialogCode.Rejected)
+    assert ask_text(win, "Add a path", "", "Add") is None

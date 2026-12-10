@@ -1,5 +1,5 @@
-# After a release is published (by hand, from the draft the build attaches files to): point Scoop's manifest and
-# the Homebrew cask in this repo at it, and send the new version to winget.
+# After a release is published (by hand, from the draft the build attaches files to): open a pull request that
+# points Scoop's manifest and the Homebrew cask in this repo at it, and send the new version to winget.
 name: package managers
 
 on:
@@ -18,7 +18,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     permissions:
-      contents: write      # commit the updated bucket/wick.json to main
+      contents: write        # push the update to its own branch (main only takes pull requests)
+      pull-requests: write   # and open a pull request for it
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
@@ -32,13 +33,22 @@ jobs:
             "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/SHA256SUMS.txt"
           python3 scripts/update_scoop.py "$TAG" "$RUNNER_TEMP/SHA256SUMS.txt"
           python3 scripts/update_cask.py "$TAG" "$RUNNER_TEMP/SHA256SUMS.txt"     # (the Mac disk image, if any)
-      - name: Commit
+      - name: Open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git diff --quiet bucket/wick.json Casks/wick.rb && { echo "Already up to date"; exit 0; }
+          branch="package-managers/$TAG"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
           git commit -m "Scoop and Homebrew: Wick ${TAG#v}" bucket/wick.json Casks/wick.rb
-          git push origin HEAD:main
+          git push --force origin "$branch"
+          # (A pull request opened with this workflow's token starts no checks, so main's required ones never
+          # report: merge it as an admin, bypassing them. It only changes two version numbers and checksums.)
+          gh pr view "$branch" --json url --jq .url 2>/dev/null || gh pr create --base main --head "$branch" \
+            --title "Scoop and Homebrew: Wick ${TAG#v}" \
+            --body "Points \`bucket/wick.json\` and \`Casks/wick.rb\` at the $TAG release (checksums from its SHA256SUMS.txt)."
 
   winget:
     if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease

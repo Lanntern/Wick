@@ -164,6 +164,7 @@ class Header(QHeaderView):
 
         model = self.model()
         menu = QMenu(self)
+        menu.setObjectName("checkMenu")      # (room for the check marks: style.py)
         for c in self._optional:
             name = (
                 str(model.headerData(c, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole) or "")

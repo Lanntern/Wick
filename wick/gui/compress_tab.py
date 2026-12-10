@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QScrollArea,
     QStackedWidget,
     QStyledItemDelegate,
@@ -28,12 +27,13 @@ from PySide6.QtWidgets import (
 
 from .. import pending, summary, tools
 from ..engine import DONE
+from ..fileops import IS_WINDOWS
 from ..formats import AUDIO, DOCUMENT, KIND_LABEL, VIDEO, human, plural, type_label
 from ..mediainfo import describe
 from ..plan import plan_entry
 from ..settings import Settings
 from .controls import DropZone, StatusDelegate
-from .dialogs import ask, inform, warn
+from .dialogs import ask, ask_text, inform, warn
 from .file_model import (
     C_CHECK,
     C_CREATED,
@@ -431,8 +431,9 @@ class CompressTab(QWidget):
             self.add_paths(files)
 
     def type_path(self) -> None:
-        value, ok = QInputDialog.getText(self, "Add a path", "Folder or file path. Separate several with a semicolon:")
-        if ok and value.strip():
+        value = ask_text(self, "Add a path", "A folder or file. Separate several with a semicolon.", "Add",
+                         r"D:\Photos" if IS_WINDOWS else "~/Pictures")
+        if value:
             self.add_paths([p.strip().strip('"') for p in value.split(";") if p.strip()])
 
     def clear(self) -> None:

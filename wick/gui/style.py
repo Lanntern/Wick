@@ -487,6 +487,35 @@ def _checkbox_svg(fill: str, border: str, check: str | None) -> str:
             f'rx="6" fill="{fill}" stroke="{border}" stroke-width="1.6"/>{mark}</svg>')
 
 
+def _radio_svg(fill: str, border: str, dot: str | None) -> str:
+    mark = f'<circle cx="12" cy="12" r="4.5" fill="{dot}"/>' if dot else ""
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" '
+            f'fill="{fill}" stroke="{border}" stroke-width="1.6"/>{mark}</svg>')
+
+
+# Everything that shows a check box: a QCheckBox and a checkable row in any list, table or tree. They all draw
+# Wick's box, so none falls back to the platform's own; a menu's check item shows Wick's tick.
+_CHECKABLE = ("QCheckBox", "QTableView", "QTreeView", "QListView")
+
+
+def _indicators(a: dict[str, str], size: int) -> str:
+    def rule(state: str, image: str, kinds=_CHECKABLE, part="indicator") -> str:
+        return f"{', '.join(f'{k}::{part}{state}' for k in kinds)} {{ image: url({a[image]}); }}"
+    radio = ("QRadioButton",)
+    return "\n".join([
+        f"{', '.join(f'{k}::indicator' for k in (*_CHECKABLE, *radio, 'QMenu'))} {{ width: {size}px; height: {size}px; }}",
+        rule(":unchecked", "box"), rule(":unchecked:hover", "box_hover"), rule(":checked", "box_checked"),
+        rule(":indeterminate", "box_mixed"),
+        rule(":unchecked:disabled", "box_disabled"), rule(":checked:disabled", "box_checked_disabled"),
+        # (Like the system's menus: a tick beside a checked item, nothing beside an unchecked one.)
+        "QMenu::indicator:unchecked { image: none; }",
+        rule(":checked", "tick", ("QMenu",)), rule(":checked:selected", "tick_selected", ("QMenu",)),
+        rule(":unchecked", "radio", radio), rule(":unchecked:hover", "radio_hover", radio),
+        rule(":checked", "radio_checked", radio), rule(":unchecked:disabled", "radio_disabled", radio),
+        rule(":checked:disabled", "radio_checked_disabled", radio),
+    ])
+
+
 def assets(t: Tokens) -> dict[str, str]:
     return {
         "down": _asset("down", _stroke_svg('<path d="m7 10 5 5 5-5"/>', t.text2)),
@@ -500,6 +529,13 @@ def assets(t: Tokens) -> dict[str, str]:
             "</svg>", '<path d="M7 12h10" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/></svg>')),
         "box_disabled": _asset("box", _checkbox_svg(t.card_alt, t.border, None)),
         "box_checked_disabled": _asset("box", _checkbox_svg(t.neutral_soft, t.border, t.text3)),
+        "tick": _asset("tick", _stroke_svg('<path d="m5 12.5 4.5 4.5 9.5-10"/>', t.text, 2.4)),
+        "tick_selected": _asset("tick", _stroke_svg('<path d="m5 12.5 4.5 4.5 9.5-10"/>', t.on_accent, 2.4)),
+        "radio": _asset("radio", _radio_svg(t.control, t.control_border, None)),
+        "radio_hover": _asset("radio", _radio_svg(t.control, t.accent, None)),
+        "radio_checked": _asset("radio", _radio_svg(t.accent, t.accent, "#FFFFFF")),
+        "radio_disabled": _asset("radio", _radio_svg(t.card_alt, t.border, None)),
+        "radio_checked_disabled": _asset("radio", _radio_svg(t.neutral_soft, t.border, t.text3)),
     }
 
 
@@ -632,13 +668,9 @@ QComboBox QAbstractItemView::item:hover {{ background: {t.accent_soft}; color: {
 QComboBox QAbstractItemView::item:selected {{ background: {t.accent}; color: {t.on_accent}; }}
 QCheckBox {{ spacing: {S.S}px; }}
 QCheckBox[kbfocus="true"]:focus {{ color: {t.accent_text}; }}
-QCheckBox::indicator, QTableView::indicator, QTreeView::indicator, QListView::indicator {{ width: {ind}px; height: {ind}px; }}
-QCheckBox::indicator:unchecked, QTableView::indicator:unchecked, QTreeView::indicator:unchecked {{ image: url({a["box"]}); }}
-QCheckBox::indicator:unchecked:hover, QTableView::indicator:unchecked:hover, QTreeView::indicator:unchecked:hover {{ image: url({a["box_hover"]}); }}
-QCheckBox::indicator:checked, QTableView::indicator:checked, QTreeView::indicator:checked {{ image: url({a["box_checked"]}); }}
-QTreeView::indicator:indeterminate {{ image: url({a["box_mixed"]}); }}
-QCheckBox::indicator:unchecked:disabled, QTableView::indicator:unchecked:disabled, QTreeView::indicator:unchecked:disabled {{ image: url({a["box_disabled"]}); }}
-QCheckBox::indicator:checked:disabled, QTableView::indicator:checked:disabled, QTreeView::indicator:checked:disabled {{ image: url({a["box_checked_disabled"]}); }}
+{_indicators(a, ind)}
+QRadioButton {{ spacing: {S.S}px; }}
+QRadioButton[kbfocus="true"]:focus {{ color: {t.accent_text}; }}
 
 /* ---- table & tree */
 QTableView, QTreeWidget, QListWidget {{
@@ -646,6 +678,8 @@ QTableView, QTreeWidget, QListWidget {{
   selection-background-color: {t.accent_soft}; selection-color: {t.text}; gridline-color: transparent;
 }}
 QTableView::item, QTreeWidget::item {{ padding: 0 {S.S}px; border: none; }}
+QListWidget::item {{ padding: {S.XXS}px {S.XS}px; border-radius: {R.SMALL}px; }}
+QListWidget::item:hover {{ background: {t.control_hover}; }}
 QTableView::item:selected, QTreeWidget::item:selected, QListWidget::item:selected {{ background: {t.accent_soft}; color: {t.text}; }}
 /* No ring around a whole list: keyboard focus shows on the current row instead. */
 QTableView:focus, QTreeWidget:focus, QListWidget:focus {{ border: none; outline: none; }}
@@ -693,6 +727,8 @@ QMenu {{ background: {t.card}; border: 1px solid {t.border}; border-radius: {R.C
 QMenu::item {{ min-height: {h2}px; padding: 0 {S.XL}px 0 {S.M}px; border-radius: {R.SMALL}px; }}
 QMenu::item:disabled {{ color: {t.text3}; }}
 QMenu::item:selected {{ background: {t.accent}; color: {t.on_accent}; }}
+QMenu#checkMenu::item {{ padding-left: {S.M + ind + S.S}px; }}
+QMenu#checkMenu::indicator {{ left: {S.S}px; }}
 QMenu::separator {{ height: 1px; background: {t.separator}; margin: {S.XS}px {S.S}px; }}
 QMessageBox {{ background: {t.window}; }}
 QSlider::groove:horizontal {{ height: {S.XS}px; background: {t.neutral_soft}; border-radius: {S.XXS}px; }}
