@@ -7,7 +7,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
@@ -438,7 +438,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         self.watch.refresh_presets()
 
     # --open=TARGET → the page's attribute name (see app.open_target).
-    OPEN_PAGES = {
+    OPEN_PAGES: ClassVar[dict[str, str]] = {
         "home": "home",
         "compress": "compress",
         "convert": "converter",

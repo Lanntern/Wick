@@ -598,7 +598,7 @@ def _make_icon_or_svg(ctx: Ctx, target: str, opts: ConvertOptions) -> None:
         try:
             with Image.open(ctx.out) as im:
                 im.load()
-                if im.size != (1024, 1024) and im.size != (512, 512):
+                if im.size not in ((1024, 1024), (512, 512)):
                     raise VerificationFailed(f"The icon's largest picture is {im.size}")
         except VerificationFailed:
             raise

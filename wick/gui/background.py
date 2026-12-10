@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from PySide6.QtCore import QThread, QTimer, Signal
 
@@ -114,7 +114,8 @@ class BackgroundMixin(Mixin):
     # When a drive is almost full (Settings › When a drive is almost full): "off", "notify", or "clean", which
     # also clears the app caches Clean Up marks as safe. Those are deleted for good: on a full drive, moving them
     # to the Recycle Bin (on the same drive) wouldn't free anything. Apps rebuild them.
-    LOW_SPACE_CHOICES = {"off": "Do nothing", "notify": "Let me know", "clean": "Let me know and clear app caches"}
+    LOW_SPACE_CHOICES: ClassVar[dict[str, str]] = {
+        "off": "Do nothing", "notify": "Let me know", "clean": "Let me know and clear app caches"}
     LOW_SPACE_FRACTION = 0.10  # almost full: less than 10% free…
     LOW_SPACE_CAP = 20 * 1024**3  # …or less than 20 GB on big drives
 

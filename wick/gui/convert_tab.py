@@ -85,7 +85,7 @@ _FIELDS["image"].add("pdf_page")
 
 
 class ConvertTab(FileJobPage):
-    COLUMNS = ["Name", "Folder", "From", "Size", "To", "Status"]
+    COLUMNS = ("Name", "Folder", "From", "Size", "To", "Status")
     STATUS_COL = 5
     action_label = "Convert"
     action_icon = "convert"

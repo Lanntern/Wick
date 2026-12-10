@@ -147,7 +147,7 @@ def find(active: dict[str, str] | None = None, idle_days: int = 30) -> tuple[lis
 def _project_of(name: str, active: dict[str, str]) -> str | None:
     """The Compose project in use that an image ``name`` was built for, if any."""
     low = name.lower().rsplit("/", 1)[-1]
-    return next((p for p in active if low == p or low.startswith(p + "-") or low.startswith(p + "_")), None)
+    return next((p for p in active if low == p or low.startswith((p + "-", p + "_"))), None)
 
 
 def _unused_images(df: dict[str, Any], active: dict[str, str], idle_days: int) -> list[Candidate]:

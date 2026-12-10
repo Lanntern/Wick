@@ -68,7 +68,7 @@ class CompareStrip(QWidget):
     """A photo just compressed, before and after, side by side and small: it shows the quality was kept
     (and how much smaller it got). One every few seconds; pictures only."""
 
-    PICTURE_KINDS = {"jpeg", "png", "webp", "heic", "avif", "tiff", "bmp"}
+    PICTURE_KINDS = frozenset({"jpeg", "png", "webp", "heic", "avif", "tiff", "bmp"})
 
     def __init__(self, parent=None):
         super().__init__(parent)

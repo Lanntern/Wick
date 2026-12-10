@@ -8,9 +8,10 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, cast
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, QUrl
@@ -29,7 +30,7 @@ SHOW_IN_FOLDER = ("Show in Explorer" if sys.platform == "win32" else
 class SortItem(QTreeWidgetItem):
     """Tree item that sorts by SORT_ROLE when set (sizes, dates), else by text, case-insensitively."""
 
-    sort_keys: dict[int, Any] = {}     # (set_sort_keys gives each item its own)
+    sort_keys: Mapping[int, Any] = MappingProxyType({})   # (read-only: set_sort_keys gives each item its own)
 
     def __lt__(self, other: QTreeWidgetItem) -> bool:
         # Called ~16 times per row when sorting (40,000 rows on Home): keys are kept on the Python side,
@@ -568,7 +569,7 @@ def keyboard_list(view, open_menu: Callable[..., Any]) -> None:
 # ---------------------------------------------------------------- context menu
 
 
-def file_tree(name: str, columns: list[str], *, flat: bool = True, fixed_rows: bool = True) -> QTreeWidget:
+def file_tree(name: str, columns: Sequence[str], *, flat: bool = True, fixed_rows: bool = True) -> QTreeWidget:
     """A list as the pages show one: no frame, alternating rows of one height, several rows selectable, the last
     column stretched, headings on the left. ``flat``: no expand arrows. ``fixed_rows``: every row Size.ROW high."""
     from PySide6.QtWidgets import QAbstractItemView, QFrame

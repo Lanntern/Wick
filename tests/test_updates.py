@@ -205,7 +205,7 @@ def test_a_mac_checks_certificates_against_the_system_roots(monkeypatch):
 
     paths = ssl.get_default_verify_paths()
     cafile = Path(paths.cafile or paths.openssl_cafile)
-    pem = cafile.read_text() if cafile.is_file() else ""
+    pem = cafile.read_text(encoding="ascii") if cafile.is_file() else ""
     if "BEGIN CERTIFICATE" not in pem:
         pytest.skip("no system certificate file to borrow a root from")
     first = pem[:pem.index("-----END CERTIFICATE-----") + len("-----END CERTIFICATE-----")] + "\n"

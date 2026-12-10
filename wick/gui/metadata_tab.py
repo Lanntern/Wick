@@ -34,7 +34,7 @@ OUTPUTS = [(f"Replace originals ({BIN_NAME}, can be undone)", "replace"), ("Save
 
 
 class MetadataTab(FileJobPage):
-    COLUMNS = ["Name", "Location", "Camera", "Date taken", "Other", "Status"]
+    COLUMNS = ("Name", "Location", "Camera", "Date taken", "Other", "Status")
     STATUS_COL = 5
     action_label = "Clean"
     action_icon = "tag"

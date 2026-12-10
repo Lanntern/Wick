@@ -235,7 +235,7 @@ class WindowFrame:
         put(hwnd, gwl_style, get(hwnd, gwl_style) | ws)
 
         class MARGINS(ct.Structure):  # type: ignore[name-defined]  # (ctypes, loaded on Windows only)
-            _fields_ = [("l", ct.c_int), ("r", ct.c_int), ("t", ct.c_int), ("b", ct.c_int)]
+            _fields_ = [("l", ct.c_int), ("r", ct.c_int), ("t", ct.c_int), ("b", ct.c_int)]  # noqa: RUF012 - ctypes
 
         try:
             dwm = ct.windll.dwmapi
@@ -329,7 +329,8 @@ class WindowFrame:
         hwnd = ct.c_void_p(msg.hWnd)
         if user32.IsZoomed(hwnd):
             class MONITORINFO(ct.Structure):  # type: ignore[name-defined]
-                _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT),
+                _fields_ = [("cbSize", wt.DWORD),  # noqa: RUF012 - ctypes reads it
+                            ("rcMonitor", wt.RECT), ("rcWork", wt.RECT),
                             ("dwFlags", wt.DWORD)]
 
             user32.MonitorFromWindow.restype = ct.c_void_p

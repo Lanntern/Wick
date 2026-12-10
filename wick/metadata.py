@@ -196,14 +196,14 @@ def jpeg_write_meta(data: bytes, meta: Meta, drop_other: bool) -> bytes:
     kept: list[bytes] = []
     for marker, seg in segs:
         body = seg[4:]
-        is_meta = (marker == 0xE1 and (body.startswith(EXIF_HEADER) or body.startswith(XMP_JPEG_HEADER))) \
+        is_meta = (marker == 0xE1 and body.startswith((EXIF_HEADER, XMP_JPEG_HEADER))) \
             or (marker == 0xE2 and body.startswith(ICC_JPEG_HEADER))
         if is_meta:
             continue
         if marker == 0xE0 and body.startswith(b"JFIF") and not head and not kept:
             head.append(seg)
             continue
-        if drop_other and (marker == 0xFE or marker == 0xED or (0xE1 <= marker <= 0xEF and marker != 0xEE)):
+        if drop_other and (marker in (0xFE, 0xED) or (0xE1 <= marker <= 0xEF and marker != 0xEE)):
             continue  # COM, APP13 (IPTC/Photoshop), other APPn; keep APP14 (Adobe color transform)
         kept.append(seg)
 

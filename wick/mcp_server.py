@@ -788,7 +788,7 @@ def parse_args(argv: list[str]) -> tuple[list[str], bool, int]:
 
 def main(argv: list[str]) -> int:
     stdin, stdout = _std_streams()
-    sys.stdout = sys.stderr if sys.stderr is not None else open(os.devnull, "w")
+    sys.stdout = sys.stderr if sys.stderr is not None else open(os.devnull, "w", encoding="utf-8")
     setup_log()
     folders, keep, max_files = parse_args(argv)
     server = Server(folders, keep_originals=keep, max_files=max_files, out=stdout)

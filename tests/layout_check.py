@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import ClassVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 HOME = tempfile.mkdtemp(prefix="layout-check-")
@@ -75,7 +76,7 @@ from wick.settings import Settings  # noqa: E402
 class _StrayWindows(QObject):
     """A widget shown before it has a parent becomes a window of its own for a moment (a flash on screen)."""
 
-    seen: list[str] = []
+    seen: ClassVar[list[str]] = []      # (shared on purpose: one list for the whole check)
 
     def eventFilter(self, obj, ev):
         if ev.type() == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow() and obj.parentWidget() is None \

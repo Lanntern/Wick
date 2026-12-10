@@ -3,6 +3,8 @@ the size input. Sizes, spacing and colors come only from style.py scales."""
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QDoubleValidator, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
@@ -327,7 +329,7 @@ PROGRESS_ROLE = Qt.ItemDataRole.UserRole + 11  # 0..1 while running
 class StatusDelegate(QStyledItemDelegate):
     """Draws the Status column as a colored pill with a symbol (color is never the only cue)."""
 
-    _SYMBOL = {
+    _SYMBOL: ClassVar[dict[str, str | None]] = {
         "done": "check",
         "failed": "xmark",
         "skipped": "minus",
