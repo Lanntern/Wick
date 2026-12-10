@@ -125,6 +125,11 @@ class _Plan:
     preset: str = ""
 
 
+def _valid_id(value: object) -> bool:
+    """A JSON-RPC id (and a progress token): a string, a number or null. Anything else can't be a key."""
+    return value is None or (isinstance(value, (str, int, float)) and not isinstance(value, bool))
+
+
 class Server:
     def __init__(self, folders: list[str], keep_originals: bool = False, max_files: int = DEFAULT_MAX_FILES,
                  confirm=None, out=None, forbidden: list[Path] | None = None):
@@ -269,7 +274,8 @@ class Server:
                              "idempotentHint": False, "openWorldHint": False}},
         ]
 
-    def call_tool(self, name: str, args: dict[str, Any], request_id=None, progress_token=None) -> dict[str, Any]:
+    def call_tool(self, name: str, args: object, request_id=None, progress_token=None) -> dict[str, Any]:
+        """Run one tool. ``args`` is whatever the client sent: checked against the tool's schema first."""
         handlers: dict[str, Callable[..., dict[str, Any]]] = {
             "list_allowed_folders": self.t_list_allowed_folders, "plan_compression": self.t_plan,
             "compress_planned_files": self.t_compress, "list_history": self.t_history,
@@ -628,18 +634,27 @@ class Server:
 
     def handle(self, msg) -> None:
         """One incoming message (requests that take long run on their own thread)."""
-        if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
+        # (Every field is checked before it's used: a client passes on text it read from anywhere, and an error
+        # here, outside the per-request handling below, would end the whole connection.)
+        rid = msg.get("id") if isinstance(msg, dict) else None
+        if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not _valid_id(rid):
             self.send({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}})
             return
         if "method" not in msg:                             # a response to one of our requests
-            slot = self._pending.get(msg.get("id"))
+            slot = self._pending.get(rid)
             if slot is not None:
                 slot[1] = msg
                 slot[0].set()
             return
-        method, rid, params = msg["method"], msg.get("id"), msg.get("params") or {}
+        method, params = msg["method"], msg.get("params") or {}
+        if not isinstance(method, str) or not isinstance(params, dict):
+            if rid is not None:
+                self.send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32600 if not isinstance(method, str)
+                           else -32602, "message": "Invalid request" if not isinstance(method, str)
+                           else "Params must be an object"}})
+            return
         if rid is None:                                     # notifications
-            if method == "notifications/cancelled":
+            if method == "notifications/cancelled" and _valid_id(params.get("requestId")):
                 ev = self._cancels.get(params.get("requestId"))
                 if ev is not None:
                     ev.set()
@@ -647,7 +662,8 @@ class Server:
         try:
             if method == "initialize":
                 asked = params.get("protocolVersion")
-                self.client_caps = params.get("capabilities") or {}
+                caps = params.get("capabilities")
+                self.client_caps = caps if isinstance(caps, dict) else {}
                 self.reply(rid, {"protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                                  "capabilities": {"tools": {"listChanged": False}},
                                  "serverInfo": {"name": "wick", "title": APP_NAME, "version": __version__},
@@ -666,7 +682,9 @@ class Server:
                                "error": {"code": -32602, "message": f"Unknown tool: {clean(name, 80)}"}})
                     return
                 self._cancels[rid] = threading.Event()
-                token = (params.get("_meta") or {}).get("progressToken")
+                meta = params.get("_meta")
+                token = meta.get("progressToken") if isinstance(meta, dict) else None
+                token = token if _valid_id(token) and token is not None else None
 
                 def run():
                     try:
