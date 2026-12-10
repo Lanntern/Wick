@@ -1,0 +1,54 @@
+# Start a release from the Actions tab (Release › Run workflow), without pushing a tag by hand: tags main's
+# commit as v<the version in wick/__init__.py> and starts the build on that tag, which attaches the files to a
+# draft release. Nothing is published: check the draft and publish it as before (docs/releasing.md).
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write      # create the tag
+      actions: write       # start the build on it
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+      - name: Check the version has release notes and isn't tagged yet
+        id: version
+        run: |
+          version=$(python3 -c "import re; print(re.search(r'^__version__ = \"([^\"]+)\"', open('wick/__init__.py', encoding='utf-8').read(), re.M).group(1))")
+          tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ ! -f "docs/releases/$tag.md" ]; then
+            echo "::error::docs/releases/$tag.md is missing: write the release notes first"; exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "::error::$tag already exists: bump __version__ in wick/__init__.py for a new release"; exit 1
+          fi
+          echo "Releasing $tag from $(git rev-parse --short HEAD)"
+      - name: Tag main
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
+      # (A tag pushed with this workflow's token starts no workflows, so the build is started on the tag here.)
+      - name: Build the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+          echo "::notice::Building $TAG: its files go to a draft release (Releases), published by hand."

@@ -2,7 +2,9 @@
 
 1. Write the notes in a new `docs/releases/vX.Y.Z.md` (the tag's name, e.g. `v0.3.0.md`). A published version's
    notes stay as they were: what's changed since goes into the next version's file. Bump `__version__` in
-   `wick/__init__.py`, merge, and push a tag: `git tag v0.3.0 && git push origin v0.3.0`.
+   `wick/__init__.py` and merge. Then start **Actions › Release › Run workflow** (on main): it checks the notes
+   exist, tags main as `v<version>` and starts the build on that tag. (Pushing the tag yourself works too:
+   `git tag v0.3.0 && git push origin v0.3.0`.)
 2. The build attaches `Wick-setup.exe`, `Wick-windows.zip`, `Wick.mcpb`, the Mac `Wick-macos-arm64.dmg` (when the
    macOS job made one) and `SHA256SUMS.txt` to a **draft** release, with the notes from step 1. Check it and
    publish it.
