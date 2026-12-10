@@ -108,7 +108,8 @@ source = ["wick", "*/wick", "*\\wick"]
 [tool.coverage.report]
 show_missing = true
 skip_empty = true
-fail_under = 65    # (69 % when this was added: a drop below this fails CI)
+fail_under = 73    # (75 % on Linux and Windows together when raised: a drop below this fails CI; modules that
+                   # touch people's files have their own floors in scripts/coverage_floors.py)
 
 [tool.mypy]
 python_version = "3.12"     # (CI's Python; numpy's own type stubs need 3.12 syntax)
