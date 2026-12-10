@@ -51,6 +51,7 @@ def summary(run: Run | None) -> list[tuple[Any, ...]]:
 
 # ---------------------------------------------------------------- resuming a job (pending)
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows file names can't hold a line break")
 def test_a_file_name_with_a_line_break_ticks_off_only_itself(history, tmp_path):
     """Counterexample: the done list was one path per line, so finishing "<dir>/c\\n<dir>/a" ticked off "<dir>/a"
     (never done: skipped on resume) and left itself on the list (done twice)."""
