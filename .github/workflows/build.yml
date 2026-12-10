@@ -200,6 +200,12 @@ jobs:
           --timeout=300 --timeout-method=thread -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=True
           --junitxml=test-results/gui.xml --cov --cov-append --cov-report= --cov-fail-under=0
           -n auto --dist loadgroup tests/gui tests/test_layout.py tests/test_style.py
+      # A few fixed jobs timed against a CPU workload on the same runner: fails on a real slowdown, not a slow runner.
+      - name: Speed check
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          { echo "### Speed check"; echo; python scripts/speed_check.py; } >> "$GITHUB_STEP_SUMMARY"
       # Both runs measured together (settings in pyproject.toml): the Linux share in the job summary. The coverage
       # job adds Windows' and holds the total to the floor.
       - name: Test coverage
