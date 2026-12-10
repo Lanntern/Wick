@@ -35,7 +35,7 @@ from .filelist import (
 )
 from .jobstatus import save_report
 from .settings_panel import BIN_NAME, OUTPUT_CHOICES
-from .style import Size, Space, Type, tokens
+from .style import Space, Type, tokens
 from .widgets import Card, Page, StatTile, button, hbox, set_compact, text
 from .workers import UndoThread
 
@@ -133,7 +133,7 @@ class HistoryTab(Page):
         self.tree.setColumnWidth(1, 220)
         self.tree.setColumnWidth(2, 64)
         self.tree.setColumnWidth(3, 96)
-        self.tree.setStyleSheet(f"QTreeView::item {{ height: {Size.ROW}px; }}")
+        self.tree.setProperty("rows", "fixed")
         make_sortable(self.tree, 0, Qt.SortOrder.DescendingOrder).remember("history")  # newest first
         self.placeholder = ListPlaceholder(self.tree)
         self.tree.itemExpanded.connect(self._expanded)

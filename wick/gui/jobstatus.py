@@ -564,7 +564,7 @@ def save_report(parent, rows) -> None:
     """Ask where, then write the CSV report (``rows()`` makes its rows) and offer to show it."""
     from PySide6.QtWidgets import QFileDialog
 
-    from .dialogs import warn
+    from .dialogs import inform
 
     start = Path.home() / "Documents"
     start = start if start.is_dir() else Path.home()
@@ -576,7 +576,7 @@ def save_report(parent, rows) -> None:
     try:
         report.write(rows(), path)
     except OSError as e:
-        warn(parent, "The report couldn't be saved", str(e))
+        inform(parent, "The report couldn't be saved", str(e))
         return
     from .file_model import open_in_file_manager
 

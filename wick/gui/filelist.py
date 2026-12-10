@@ -574,7 +574,6 @@ def file_tree(name: str, columns: Sequence[str], *, flat: bool = True, fixed_row
     column stretched, headings on the left. ``flat``: no expand arrows. ``fixed_rows``: every row Size.ROW high."""
     from PySide6.QtWidgets import QAbstractItemView, QFrame
 
-    from .style import Size
 
     tree = QTreeWidget()
     tree.setAccessibleName(name)
@@ -586,7 +585,7 @@ def file_tree(name: str, columns: Sequence[str], *, flat: bool = True, fixed_row
     tree.setUniformRowHeights(True)
     tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
     if fixed_rows:
-        tree.setStyleSheet(f"QTreeView::item {{ height: {Size.ROW}px; }}")
+        tree.setProperty("rows", "fixed")          # (one row height for every list: style.py)
     tree.header().setStretchLastSection(True)
     tree.header().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     return tree

@@ -450,7 +450,6 @@ class ToolSection(QWidget):
         from ..cleanup.common import available_drives
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("Drives to Scan")
         layout = dialog_layout(dialog, "Drives to Scan", "Choose the drives to add. System folders, links and "
                                                          "cloud-only files are skipped.")
         choices = []

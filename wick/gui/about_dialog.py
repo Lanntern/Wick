@@ -117,7 +117,7 @@ class AboutDialog(QDialog):
         self.tree.setFrameShape(QFrame.Shape.NoFrame)
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.tree.setStyleSheet(f"QTreeView::item {{ height: {Size.ROW}px; }}")
+        self.tree.setProperty("rows", "fixed")
 
         found = versions()
         for c in CREDITS:

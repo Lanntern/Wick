@@ -73,7 +73,6 @@ def _name_fields(form: QFormLayout) -> None:
 class ConvertSettingsDialog(QDialog):
     def __init__(self, opts: convert.ConvertOptions, kinds: set[str], title: str, note: str = "", parent=None):
         super().__init__(parent)
-        self.setWindowTitle(title)
         self.opts = opts
         lay = dialog_layout(self, title, note)
 

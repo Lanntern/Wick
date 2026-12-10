@@ -14,7 +14,6 @@ from .widgets import button, text
 class LanguageDialog(QDialog):
     def __init__(self, chosen: list[str], parent=None):
         super().__init__(parent)
-        self.setWindowTitle("My Languages")
         self.resize(Size.INSPECTOR_W, Size.ROW * 12)  # (a starting size: a set minimum would override the layout's)
         lay = dialog_layout(self, "My Languages", "Audio and subtitle tracks in these languages are kept, along "
                             "with each video's main soundtrack and tracks with no language set.")

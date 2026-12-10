@@ -74,7 +74,6 @@ class ActivityMonitor:
     def show(self):
         if self.dialog is None:
             self.dialog = QDialog(self.window)
-            self.dialog.setWindowTitle("Running Tasks")
             self.dialog.resize(Size.INSPECTOR_W * 2 + Size.ROW, Size.ROW * 10)
             layout = dialog_layout(self.dialog, "Running Tasks", "Work going on across every page. Double-click a "
                                    "task to go to it.")

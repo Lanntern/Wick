@@ -38,9 +38,8 @@ class HiddenSpaceDialog(QDialog):
 
     def __init__(self, drive: Path, open_tool, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Everything else")
         self.drive, self.open_tool = drive, open_tool
-        lay = dialog_layout(self, "What else takes space",
+        lay = dialog_layout(self, "What Else Takes Space",
                             "Space used by Windows and apps outside your folders. Programs and Windows itself take "
                             "most of it." if systemspace.IS_WINDOWS else
                             "Space used by the system and apps outside your folders. Installed programs take most "

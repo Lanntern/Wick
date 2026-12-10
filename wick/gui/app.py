@@ -163,11 +163,11 @@ def _report_unexpected_errors() -> None:
 
         def show():
             nonlocal showing
-            from .dialogs import warn
+            from .dialogs import inform
 
             showing = True
             try:
-                warn(None, "Something went wrong", f"{tp.__name__}: {value}\n\nThe details are in the log ({log_file()}); "
+                inform(None, "Something went wrong", f"{tp.__name__}: {value}\n\nThe details are in the log ({log_file()}); "
                      "Settings › Copy diagnostics includes them for a bug report.")
             finally:
                 showing = False

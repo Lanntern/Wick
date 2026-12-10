@@ -22,7 +22,6 @@ class _ResultItem(QTableWidgetItem):
 class GameResultsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Community Results")
         self.resize(Size.INSPECTOR_W * 2 + Size.ROW * 2, Size.ROW * 14)
         self.data = game_results.load()
         self.reply = None

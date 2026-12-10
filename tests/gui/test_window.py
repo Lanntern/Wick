@@ -466,7 +466,7 @@ def test_background_errors_are_shown_and_quitting_never_destroys_a_running_task(
     from wick.gui import resilience
 
     shown = []
-    monkeypatch.setattr("wick.gui.dialogs.warn", lambda _p, title, info="": shown.append((title, info)))
+    monkeypatch.setattr("wick.gui.dialogs.inform", lambda _p, title, info="": shown.append((title, info)))
     if resilience._state.bridge is None:
         resilience._state.bridge = resilience._Bridge()
         resilience._state.bridge.error.connect(resilience._show_background_error)
@@ -829,3 +829,29 @@ def test_asking_for_a_name_looks_like_wicks_other_dialogs(win, monkeypatch):
     assert seen == {"off while empty": True, "on when typed": True, "label": "Save Preset"}
     monkeypatch.setattr(QDialog, "exec", lambda dialog: QDialog.DialogCode.Rejected)
     assert ask_text(win, "Add a path", "", "Add") is None
+
+
+def test_lists_share_one_row_height_and_dialogs_are_titled_by_their_heading(win):
+    """Each list set its own row height with its own small stylesheet, and some dialogs had a window title that
+    didn't match their heading ("Manage Folders" over "Folders to Scan"): both come from one place now."""
+    from PySide6.QtWidgets import QApplication, QDialog, QTreeWidgetItem
+
+    from wick.gui.dialogs import dialog_layout
+    from wick.gui.filelist import file_tree
+    from wick.gui.style import Size
+
+    tree = file_tree("Files", ["Name", "Size"])
+    QTreeWidgetItem(tree, ["a.jpg", "1 MB"])
+    tree.resize(300, 200)
+    tree.show()
+    QApplication.processEvents()
+    assert tree.visualItemRect(tree.topLevelItem(0)).height() == Size.ROW
+    tree.close()
+
+    dialog = QDialog(win)
+    dialog_layout(dialog, "Folders to Scan")
+    assert dialog.windowTitle() == "Folders to Scan"
+    named = QDialog(win)
+    named.setWindowTitle("Preview")
+    dialog_layout(named, "Something else")
+    assert named.windowTitle() == "Preview"

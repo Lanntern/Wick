@@ -483,7 +483,7 @@ class ConvertTab(FileJobPage):
     def _save_preset(self) -> None:
         from . import convert_presets
 
-        name = ask_text(self, "Save as a preset", "Saves the choices on this page under a name"
+        name = ask_text(self, "Save as Preset", "Saves the choices on this page under a name"
                         + (", also offered in Explorer's Convert with Wick menu." if IS_WINDOWS else "."),
                         "Save Preset", "Name")
         if not name:
@@ -702,7 +702,6 @@ class ConvertTab(FileJobPage):
 
 
         dlg = QDialog(self)
-        dlg.setWindowTitle(title)
         lay = dialog_layout(dlg, title, text_)
         form = QFormLayout()
         first, again = QLineEdit(), QLineEdit()
