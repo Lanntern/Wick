@@ -457,6 +457,9 @@ jobs:
           python -m coverage html -q -d coverage-html --fail-under=0
           { echo "### Test coverage (Linux and Windows)"; echo; python -m coverage report --format=markdown --skip-covered --fail-under=0; } >> "$GITHUB_STEP_SUMMARY"
           python -m coverage report --format=total
+      - name: Coverage of the code that touches people's files (each with its own floor)
+        run: |
+          { echo; echo "### Files people care about"; echo; python scripts/coverage_floors.py; } >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the coverage report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
