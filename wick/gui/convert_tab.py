@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QL
 from .. import addons, convert, icons, tools
 from ..compat import jxl_note
 from ..engine import process_convert, unique_path
-from ..fileops import move_to_trash, remove_quietly, temp_name
+from ..fileops import IS_WINDOWS, move_to_trash, remove_quietly, temp_name
 from ..formats import (
     ARCHIVE,
     AUDIO,
@@ -40,7 +40,7 @@ from ..formats import (
 from ..plan import Plan
 from ..scanner import FileEntry
 from ..settings import Settings
-from .dialogs import ask, dialog_buttons, dialog_layout, inform, primary_button
+from .dialogs import ask, ask_text, dialog_buttons, dialog_layout, inform, primary_button
 from .filejob_page import ROLE_ROW, FileJobPage, option_row, set_visible
 from .filelist import MenuAction, MenuEntry, top_items
 from .prefs import stored
@@ -481,13 +481,12 @@ class ConvertTab(FileJobPage):
         menu.setToolTipsVisible(True)
 
     def _save_preset(self) -> None:
-        from PySide6.QtWidgets import QInputDialog
-
         from . import convert_presets
 
-        name, ok = QInputDialog.getText(self, "Save as Preset", "Name in Explorer's menu:")
-        name = name.strip()
-        if not ok or not name:
+        name = ask_text(self, "Save as a preset", "Saves the choices on this page under a name"
+                        + (", also offered in Explorer's Convert with Wick menu." if IS_WINDOWS else "."),
+                        "Save Preset", "Name")
+        if not name:
             return
         presets = convert_presets.load(self.qs)
         if name in presets and not ask(self, f"Replace the preset “{name}”?", "It gets the choices on this page now.",

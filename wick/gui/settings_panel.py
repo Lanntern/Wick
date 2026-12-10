@@ -29,7 +29,7 @@ from ..fileops import BIN_NAME
 from ..settings import Settings
 from ..video_encoders import GPU_ENCODERS
 from .controls import SizeInput
-from .dialogs import ask, inform
+from .dialogs import ask, ask_text, inform
 from .language_dialog import LanguageDialog
 from .style import Size, Space, Type, text_scale
 from .widgets import Section, button, text
@@ -864,11 +864,8 @@ class SettingsPanel(QWidget):
         return True
 
     def _preset_save(self) -> None:
-        from PySide6.QtWidgets import QInputDialog
-
-
-        name, ok = QInputDialog.getText(self, "Save preset", "Name for these options:")
-        if not ok or not name.strip():
+        name = ask_text(self, "Save as a preset", "Saves these options under a name.", "Save Preset", "Name")
+        if not name:
             return
         try:
             presets.save(name, self.settings())

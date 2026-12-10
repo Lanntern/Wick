@@ -391,6 +391,7 @@ def _kinds_button(sec: ToolSection):
 
     btn = button("Show", "", "eye", "Choose which kinds of folders and caches to look for")
     menu = QMenu(btn)
+    menu.setObjectName("checkMenu")      # (room for the check marks: style.py)
 
     def toggle(kind: str, on: bool) -> None:
         off = [k for k in _dev_off(sec, "kinds") if k != kind]
