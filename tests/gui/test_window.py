@@ -855,3 +855,27 @@ def test_lists_share_one_row_height_and_dialogs_are_titled_by_their_heading(win)
     named.setWindowTitle("Preview")
     dialog_layout(named, "Something else")
     assert named.windowTitle() == "Preview"
+
+
+def test_hidden_space_says_when_it_couldnt_measure(win, monkeypatch, tmp_path):
+    """A failed measurement was shown as "Nothing large found", which tells the person their drive is fine."""
+    from PySide6.QtWidgets import QLabel
+
+    from wick import systemspace
+    from wick.gui import hidden_space
+
+    from .conftest import _wait
+
+    def broken(_drive):
+        raise OSError("no access")
+
+    monkeypatch.setattr(systemspace, "measure", broken)
+    dialog = hidden_space.HiddenSpaceDialog(tmp_path, lambda _key: None, win)
+
+    def shown() -> str:
+        return " ".join(label.text() for label in dialog.findChildren(QLabel))
+
+    assert _wait(lambda: "Couldn't measure" in shown(), 5), shown()
+    assert "Nothing large found" not in shown()
+    dialog.worker.wait()
+    dialog.close()
