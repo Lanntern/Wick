@@ -7,8 +7,10 @@
    macOS job made one) and `SHA256SUMS.txt` to a **draft** release, with the notes from step 1. Check it and
    publish it.
 3. Publishing runs `.github/workflows/package-managers.yml`:
-   - **Scoop:** `bucket/wick.json` is pointed at the new zip (checksum from `SHA256SUMS.txt`) and committed to
-     `main`. People who added the bucket get it with `scoop update wick`.
+   - **Scoop and Homebrew:** a pull request points `bucket/wick.json` and `Casks/wick.rb` at the new files
+     (checksums from `SHA256SUMS.txt`). A pull request opened by a workflow starts no checks, so merge it as an
+     admin, bypassing the required ones. Then `scoop update wick` and `brew upgrade wick` get it. (The repository
+     needs Settings › Actions › General › **Allow GitHub Actions to create and approve pull requests** on.)
    - **winget:** a pull request with the new version is opened on
      [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs); Microsoft's checks and a moderator merge
      it, usually within a day or two.
