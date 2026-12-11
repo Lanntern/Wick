@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast, runtime_checkable
 
-from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidgetItem,
 )
 
-from .style import Size, Space, Type, icon, tokens, ui_font
+from .style import Size, Space, Type, icon, safe_filter, tokens, ui_font
 
 QWIDGETSIZE_MAX = (1 << 24) - 1      # (Qt's "no maximum")
 
@@ -538,6 +538,28 @@ class BodyScroll(QScrollArea):
         self.verticalScrollBar().rangeChanged.connect(
             lambda _lo, hi: body.setContentsMargins(0, 0, Space.M if hi > 0 else 0, 0)
         )
+        self._remeasure_pending = False
+        holder.installEventFilter(self)
+
+    @safe_filter
+    def eventFilter(self, obj, ev):
+        # Content that adapts to its width (toolbars compacting, columns hiding) changes while Qt lays the page out,
+        # and Qt keeps the sizes it measured before that: the page stayed wider than the window, now and then.
+        # When the content is wider than the page, measure it again once that pass is over (no change if it
+        # really is that wide: then it scrolls).
+        content = self.widget()
+        if obj is content and content is not None and ev.type() == QEvent.Type.Resize \
+                and content.width() > self.viewport().width() and not self._remeasure_pending:
+            self._remeasure_pending = True
+            QTimer.singleShot(0, self._remeasure)
+        return super().eventFilter(obj, ev)
+
+    def _remeasure(self) -> None:
+        self._remeasure_pending = False
+        content = self.widget()
+        if content is not None:
+            for w in content.findChildren(QWidget):
+                w.updateGeometry()
 
     def minimumSizeHint(self) -> QSize:
         # Never forces the page wider or taller than the window: the content adapts to the real width (code
