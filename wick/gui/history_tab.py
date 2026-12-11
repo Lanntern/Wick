@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QMenu, QTreeWidget
 
@@ -91,6 +91,7 @@ class HistoryTab(Page):
         self.blocked: dict[tuple[str, str], str] = {}              # (run_id, original) -> why it can't be undone any more
         self._bin_check: _BinCheck | None = None
         self._bin_checked = 0.0
+        self._bin_check_again = False
 
         self.report_btn = button("Export Report…", "", None, "Save the selected runs, or all of them, as a CSV "
                                                              "spreadsheet listing every file, its sizes and what "
@@ -195,6 +196,8 @@ class HistoryTab(Page):
     def check_bin(self, force: bool = False) -> None:
         """Look (in the background) for originals that can't be restored any more; mark them."""
         if self._bin_check is not None and self._bin_check.isRunning():
+            # (it looks at the runs from when it started: look again once it's done, for runs added since)
+            self._bin_check_again = self._bin_check_again or force
             return
         if not force and time.monotonic() - self._bin_checked < 10:
             return
@@ -206,6 +209,9 @@ class HistoryTab(Page):
     def _bin_checked_result(self, blocked: dict[tuple[str, str], str]) -> None:
         self.blocked = blocked
         self._mark_blocked()
+        if self._bin_check_again:
+            self._bin_check_again = False
+            QTimer.singleShot(0, lambda: self.check_bin(force=True))
 
     def _mark_blocked(self) -> None:
         from PySide6.QtGui import QColor

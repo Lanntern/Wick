@@ -808,7 +808,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 app = QApplication([])
 font = app.font()
-font.setPointSizeF(13)          # a Mac's text size: the list's toolbar is then wider than this window
+font.setPointSizeF(13)          # a Mac's text size: the list's toolbar doesn't fit this window at first
 app.setFont(font)
 qs = QSettings(os.environ["WICK_SETTINGS_FILE"], QSettings.IniFormat)
 for key in ("welcome_done", "tradeoff/asked"):
@@ -843,7 +843,19 @@ while not (page.model.rows and not page.busy()) and time.monotonic() < end:
     settle(0.1)
 settle(1)
 body = next(sc for sc in page.findChildren(BodyScroll) if sc.isVisible())
-print(body.widget().width(), body.viewport().width())
+def measure():   # the content's width, and what it really needs: measured afresh (not what Qt kept)
+    content = body.widget()
+    width = content.width()
+    for x in content.findChildren(type(content)):
+        x.updateGeometry()
+    return width, max(body.viewport().width(), content.minimumSizeHint().width())
+added = measure()
+settle(0.5)
+w.resize(1400, 600)
+settle(0.5)
+w.resize(760, 600)
+settle(0.5)
+print(*added, *measure())
 w._quitting = True
 w.close()
 """
@@ -858,5 +870,9 @@ def test_the_list_fits_a_narrow_window_once_files_are_added():
 
     proc = subprocess.run([sys.executable, "-c", NARROW_WINDOW], capture_output=True, text=True, timeout=300,
                           cwd=Path(__file__).resolve().parents[2])
-    content, visible = (int(n) for n in proc.stdout.split()[-2:])
-    assert content <= visible + 1, proc.stderr[-2000:]
+    numbers = [int(n) for n in proc.stdout.split()[-4:]]
+    assert len(numbers) == 4, proc.stderr[-2000:]
+    # Once files are added, and after the window was wider: never wider than the page unless it needs to be
+    # (then it scrolls).
+    (added, room_added), (resized, room_resized) = numbers[:2], numbers[2:]
+    assert added <= room_added + 1 and resized <= room_resized + 1, proc.stderr[-2000:]

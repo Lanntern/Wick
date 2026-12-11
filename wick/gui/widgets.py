@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast, runtime_checkable
 
-from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer
+from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidgetItem,
 )
 
-from .style import Size, Space, Type, icon, safe_filter, tokens, ui_font
+from .style import Size, Space, Type, icon, tokens, ui_font
 
 QWIDGETSIZE_MAX = (1 << 24) - 1      # (Qt's "no maximum")
 
@@ -252,6 +252,37 @@ def set_compact(b: QPushButton, compact: bool) -> None:
         b.setProperty("fullText", b.text())
         full = b.text()
     b.setText("" if compact and b.property("iconName") else full)
+
+
+def label_width(b: QPushButton, compact: bool) -> int:
+    """The width ``b`` would take with its full label, or icon-only (``set_compact``), without changing it: code
+    that fits a row runs while Qt lays the page out, and trying the labels on the real buttons made the page wider
+    than the window for a moment, a width it then kept."""
+    full = b.property("fullText")
+    text = "" if compact and b.property("iconName") else (b.text() if full is None else full)
+    if text == b.text():
+        return b.sizeHint().width()
+    parent = b.parentWidget()
+    probe = getattr(parent, "_label_probe", None)
+    if probe is None:
+        probe = QPushButton(parent)
+        probe.hide()                                 # (never shown, never in a layout)
+        if parent is not None:
+            parent._label_probe = probe  # type: ignore[attr-defined]
+    probe.setObjectName(b.objectName())
+    for name in b.dynamicPropertyNames():
+        key = bytes(name.data()).decode()
+        try:
+            probe.setProperty(key, b.property(key))
+        except RuntimeError:                         # (some of Qt's own can't be read from Python; not styled)
+            continue
+    probe.setStyleSheet(b.styleSheet())
+    probe.setFont(b.font())
+    probe.setIcon(b.icon())
+    probe.setIconSize(b.iconSize())
+    probe.setText(text)
+    probe.ensurePolished()
+    return probe.sizeHint().width()
 
 
 def refresh_icons(root: QWidget) -> None:
@@ -538,28 +569,6 @@ class BodyScroll(QScrollArea):
         self.verticalScrollBar().rangeChanged.connect(
             lambda _lo, hi: body.setContentsMargins(0, 0, Space.M if hi > 0 else 0, 0)
         )
-        self._remeasure_pending = False
-        holder.installEventFilter(self)
-
-    @safe_filter
-    def eventFilter(self, obj, ev):
-        # Content that adapts to its width (toolbars compacting, columns hiding) changes while Qt lays the page out,
-        # and Qt keeps the sizes it measured before that: the page stayed wider than the window, now and then.
-        # When the content is wider than the page, measure it again once that pass is over (no change if it
-        # really is that wide: then it scrolls).
-        content = self.widget()
-        if obj is content and content is not None and ev.type() == QEvent.Type.Resize \
-                and content.width() > self.viewport().width() and not self._remeasure_pending:
-            self._remeasure_pending = True
-            QTimer.singleShot(0, self._remeasure)
-        return super().eventFilter(obj, ev)
-
-    def _remeasure(self) -> None:
-        self._remeasure_pending = False
-        content = self.widget()
-        if content is not None:
-            for w in content.findChildren(QWidget):
-                w.updateGeometry()
 
     def minimumSizeHint(self) -> QSize:
         # Never forces the page wider or taller than the window: the content adapts to the real width (code
