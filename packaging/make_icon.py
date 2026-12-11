@@ -1,5 +1,6 @@
 """Write the app icon (wick.gui.main_window.app_icon, drawn in code) as a multi-size .ico for the .exe and
-the installer. Usage: python packaging/make_icon.py OUT.ico"""
+the installer, or as an .icns for the Mac app (drawn on macOS's icon grid, so it's the size of the other icons in
+the Dock). Usage: python packaging/make_icon.py OUT.ico | OUT.icns"""
 
 import io
 import os
@@ -16,7 +17,14 @@ def main(out: str) -> int:
     app = QApplication([])  # noqa: F841 - the icon is drawn with Qt
     from wick.gui.main_window import app_icon
 
-    icon = app_icon()
+    if out.endswith(".icns"):
+        buf = QBuffer()
+        buf.open(QIODevice.WriteOnly)
+        app_icon(mac_grid=True).pixmap(1024, 1024).save(buf, "PNG")
+        Image.open(io.BytesIO(bytes(buf.data()))).convert("RGBA").save(out, format="ICNS")
+        print(f"Wrote {out}")
+        return 0
+    icon = app_icon(mac_grid=False)
     sizes = (16, 20, 24, 32, 40, 48, 64, 128, 256)
     frames = []
     for size in sizes:

@@ -231,6 +231,16 @@ VBR with pre-analysis and adaptive quantization, matched to the size its constan
 - **Compress right away** (Settings › Integration): files sent from File Explorer's menu are compressed without
   opening the window.
 
+## Compress for Discord
+
+Copy a picture or video (in Finder or File Explorer, or a screenshot copied to the clipboard), press `Ctrl+Shift+B`
+(`⌘⇧B` on a Mac) anywhere, then paste into Discord. It fits Discord's upload limit at the best quality that does:
+photos become JPEG, pictures with transparency WebP, and videos MP4 (H.264, which every Discord app plays), made
+smaller in size only when they have to be. What already fits and plays is pasted as it is. A small panel shows
+progress when it takes more than a moment. The original isn't changed. Choose the shortcut and your limit (10 MB,
+or Nitro's 50 or 500 MB) in Settings › Integration. It isn't plain `Ctrl+B`/`⌘B`, because that's Bold in Discord.
+On a Mac, the menu bar icon's panel shows what's running, what Home found and this action too.
+
 ## Home, Convert and Metadata
 
 - **Home** reads the headers of the files in your Pictures, Videos, Downloads, Desktop and Documents folders in
@@ -355,6 +365,7 @@ wick speedtest                        # time compression on generated samples
 | Menu key or `Shift+F10` | A file's actions |
 | `Ctrl+Enter` | Run the page's main action |
 | `Esc` | Stop |
+| `Ctrl+Shift+B` (`⌘⇧B`), anywhere | Compress the clipboard for Discord |
 
 ## Updates and verifying a release
 

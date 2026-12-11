@@ -177,8 +177,9 @@ class AppSettingsTab(Page):
         self.close_to_tray.setChecked(stored(self.qs, "close_to_tray", True))
         self.close_to_tray.toggled.connect(lambda on: self.qs.setValue("close_to_tray", on))
         card.lay.addWidget(setting_row(f"Keep running in the {integration.TRAY}",
-                                       "Closing the window doesn't stop watched folders.",
-                                       self.close_to_tray))
+                                       "Closing the window doesn't stop watched folders or the Compress for Discord "
+                                       "shortcut.", self.close_to_tray))
+        self._discord_rows(card)
         if integration.IS_MAC:
             card.lay.addWidget(separator())
             self.taskbar_progress = ToggleSwitch("Progress on the Dock icon")
@@ -591,6 +592,43 @@ class AppSettingsTab(Page):
             integration.install_context_menu() if on else integration.uninstall_context_menu()
         except OSError as e:
             inform(self, "Couldn't change the context menu", str(e))
+
+    def _discord_rows(self, card: Card) -> None:
+        """Compress for Discord: the system-wide shortcut (where there can be one) and the upload limit."""
+        from .. import share
+        from . import hotkey
+
+        if hotkey.available():
+            card.lay.addWidget(separator())
+            self.discord_key = QComboBox()
+            for key, (label, _mod, _k) in hotkey.CHOICES.items():
+                self.discord_key.addItem(label, key)
+            self.discord_key.addItem("Off", "off")
+            chosen = str(stored(self.qs, "discord/shortcut", hotkey.DEFAULT))
+            self.discord_key.setCurrentIndex(max(0, self.discord_key.findData(chosen)))
+            self.discord_key.currentIndexChanged.connect(self._discord_key_changed)
+            card.lay.addWidget(setting_row(
+                "Compress for Discord shortcut",
+                "Copy a picture or video, press this anywhere, then paste: it fits Discord's upload limit in a "
+                "format Discord shows. Not plain " + ("⌘B" if integration.IS_MAC else "Ctrl+B") + ": that's Bold "
+                "in Discord.", self.discord_key))
+        card.lay.addWidget(separator())
+        self.discord_limit = QComboBox()
+        for key, label in share.LIMIT_LABELS.items():
+            self.discord_limit.addItem(label, key)
+        self.discord_limit.setCurrentIndex(max(0, self.discord_limit.findData(
+            str(stored(self.qs, "discord/limit", "discord")))))
+        self.discord_limit.currentIndexChanged.connect(
+            lambda _i: (self.qs.setValue("discord/limit", self.discord_limit.currentData()),
+                        self.win.apply_discord_settings()))
+        card.lay.addWidget(setting_row("Discord upload limit", "Free accounts can send 10 MB; Nitro more.",
+                                       self.discord_limit))
+
+    def _discord_key_changed(self, _index: int) -> None:
+        self.qs.setValue("discord/shortcut", self.discord_key.currentData())
+        if not self.win.apply_discord_settings():
+            inform(self, "That shortcut is taken",
+                   "Another app already uses it. Choose another one.")
 
     def _autostart_toggled(self, on: bool) -> None:
         try:

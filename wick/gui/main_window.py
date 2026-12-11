@@ -66,40 +66,77 @@ def carry_over_settings() -> int:
     return 0
 
 
-def app_icon() -> QIcon:
-    """The app icon: arrows squeezing a frame, on the accent color."""
+def _draw_mark(p: QPainter, unit: float, color: QColor, ox: float = 0.0, oy: float = 0.0) -> None:
+    """The arrows squeezing a bar, on a 64-unit square whose origin is (ox, oy)."""
+    def pt(x: float, y: float) -> QPointF:
+        return QPointF(ox + x * unit, oy + y * unit)
+
+    p.setPen(QPen(color, max(1.5, 5 * unit), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                  Qt.PenJoinStyle.RoundJoin))
+    path = QPainterPath()
+    for x0, x1 in ((12, 26), (52, 38)):
+        path.moveTo(pt(x0, 32))
+        path.lineTo(pt(x1, 32))
+        d = 6 if x1 > x0 else -6
+        path.moveTo(pt(x1 - d, 26))
+        path.lineTo(pt(x1, 32))
+        path.lineTo(pt(x1 - d, 38))
+    p.drawPath(path)
+    p.setPen(QPen(color, max(1.0, 3 * unit), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(pt(32, 18), pt(32, 46))
+
+
+def app_icon(mac_grid: bool = sys.platform == "darwin") -> QIcon:
+    """The app icon: arrows squeezing a frame, on the accent color. ``mac_grid``: drawn as macOS draws app icons
+    (the rounded square 824/1024 of the canvas, centred, with its soft shadow), so it's the size of the other
+    icons in the Dock rather than larger."""
     icon = QIcon()
-    for size in (16, 20, 24, 32, 48, 64, 128, 256):
+    for size in (16, 20, 24, 32, 48, 64, 128, 256, 512, 1024):
         pm = QPixmap(size, size)
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        s = size / 64
-        p.setBrush(QColor("#0A6CDB"))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawRoundedRect(QRectF(2 * s, 2 * s, 60 * s, 60 * s), 15 * s, 15 * s)
-        p.setPen(
-            QPen(
-                QColor("white"),
-                max(1.5, 5 * s),
-                Qt.PenStyle.SolidLine,
-                Qt.PenCapStyle.RoundCap,
-                Qt.PenJoinStyle.RoundJoin,
-            )
-        )
-        path = QPainterPath()
-        for x0, x1 in ((12, 26), (52, 38)):
-            path.moveTo(x0 * s, 32 * s)
-            path.lineTo(x1 * s, 32 * s)
-            d = 6 if x1 > x0 else -6
-            path.moveTo((x1 - d) * s, 26 * s)
-            path.lineTo(x1 * s, 32 * s)
-            path.lineTo((x1 - d) * s, 38 * s)
-        p.drawPath(path)
-        p.setPen(QPen(QColor("white"), max(1.0, 3 * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawLine(QPointF(32 * s, 18 * s), QPointF(32 * s, 46 * s))
+        if mac_grid:
+            body = size * 824 / 1024
+            inset = (size - body) / 2
+            radius = body * 0.2237
+            p.setPen(Qt.PenStyle.NoPen)
+            for i in range(8, 0, -1):       # the shadow: 28/1024 blur, 12/1024 down, as Apple's template
+                spread = size * 28 / 1024 * i / 8
+                p.setBrush(QColor(0, 0, 0, 10))
+                p.drawRoundedRect(QRectF(inset - spread / 2, inset + size * 12 / 1024 - spread / 2 + spread / 4,
+                                         body + spread, body + spread), radius + spread / 2, radius + spread / 2)
+            p.setBrush(QColor("#0A6CDB"))
+            p.drawRoundedRect(QRectF(inset, inset, body, body), radius, radius)
+            unit = body / 60
+            _draw_mark(p, unit, QColor("white"), inset - 2 * unit, inset - 2 * unit)
+        else:
+            s = size / 64
+            p.setBrush(QColor("#0A6CDB"))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawRoundedRect(QRectF(2 * s, 2 * s, 60 * s, 60 * s), 15 * s, 15 * s)
+            _draw_mark(p, s, QColor("white"))
         p.end()
         icon.addPixmap(pm)
+    return icon
+
+
+def tray_icon() -> QIcon:
+    """The menu bar / tray icon. On a Mac a template image (the mark alone, in black: macOS colours it for the
+    menu bar's light or dark look, as every other menu bar icon); elsewhere the app icon."""
+    if sys.platform != "darwin":
+        return app_icon()
+    icon = QIcon()
+    for size in (16, 18, 22, 32, 36, 44):
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        unit = size / 52                    # (the mark spans 12..52 across: it fills the height, centred)
+        _draw_mark(p, unit, QColor("black"), -6 * unit, -6 * unit)
+        p.end()
+        icon.addPixmap(pm)
+    icon.setIsMask(True)
     return icon
 
 
@@ -193,6 +230,9 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         from .activity import ActivityMonitor
 
         self._activity_monitor = ActivityMonitor(self)
+        self.last_overview = None                  # Home's latest analysis (the menu bar panel's suggestion)
+        self.home.analyzed.connect(lambda ov: setattr(self, "last_overview", ov))
+        self._setup_discord()
         self.watch.state_changed.connect(self._update_tray)
         from .. import power
 
@@ -623,12 +663,42 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         self.raise_()
         self.activateWindow()
 
+    # ------------------------------------------------------------------ Compress for Discord
+    def _setup_discord(self) -> None:
+        from .clipboard_share import ClipboardShare
+        from .hotkey import GlobalHotkey
+
+        self.clipboard_share = ClipboardShare(self)
+        self._hotkey = GlobalHotkey(self)
+        self._hotkey.pressed.connect(self.compress_clipboard_for_discord)
+        self._hotkey_on = False
+        self.apply_discord_settings()
+
+    def apply_discord_settings(self) -> bool:
+        """Register the shortcut chosen in Settings (or none) and use the chosen limit. False if the system
+        refused the shortcut (another app has it)."""
+        from . import hotkey
+
+        self.clipboard_share.limit_key = str(stored(self.qsettings, "discord/limit", "discord"))
+        choice = str(stored(self.qsettings, "discord/shortcut", hotkey.DEFAULT))
+        self._hotkey.unregister()
+        self._hotkey_on = choice in hotkey.CHOICES and self._hotkey.register(choice)
+        return self._hotkey_on or choice not in hotkey.CHOICES
+
+    def discord_shortcut_label(self) -> str:
+        from . import hotkey
+
+        return hotkey.label(str(stored(self.qsettings, "discord/shortcut", hotkey.DEFAULT))) if self._hotkey_on else ""
+
+    def compress_clipboard_for_discord(self) -> None:
+        self.clipboard_share.run()
+
     # ------------------------------------------------------------------ tray
     def _setup_tray(self) -> None:
         self.tray = None
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
-        self.tray = QSystemTrayIcon(app_icon(), self)
+        self.tray = QSystemTrayIcon(tray_icon(), self)
         menu = QMenu()
         open_app = menu.addAction(f"Open {APP_NAME}", self.show_window)
         menu.setDefaultAction(open_app)  # (bold: what clicking the icon does)
@@ -636,6 +706,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         # The same shortcuts as the taskbar's jump list (jumplist.TASKS).
         menu.addAction("Compress Files…", lambda: self.open_target("compress-files"))
         menu.addAction("Convert Files…", lambda: self.open_target("convert-files"))
+        menu.addAction("Compress Clipboard for Discord", self.compress_clipboard_for_discord)
         menu.addAction("Clean Up", lambda: self.open_target("cleanup"))
         menu.addAction("History", lambda: self.open_target("history"))
         menu.addSeparator()
@@ -648,12 +719,33 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         menu.addSeparator()
         menu.addAction("Quit", self.quit)
         self.tray.setContextMenu(menu)
-        self.tray.activated.connect(
-            lambda reason: self.show_window() if reason == QSystemTrayIcon.ActivationReason.Trigger else None
-        )
+        self.tray.activated.connect(self._tray_clicked)
         # A notification clicked: open where it happened (Compress for a finished job, and so on).
         self.tray.messageClicked.connect(lambda: self.open_target(getattr(self, "_last_launch", "") or "home"))
         self._tray_menu = menu
+
+    def _tray_clicked(self, reason) -> None:
+        """A click on the icon: on a Mac the menu bar panel drops down (what's running, suggestions, quick
+        actions), as menu bar icons do; elsewhere the window opens."""
+        if reason != QSystemTrayIcon.ActivationReason.Trigger or self.tray is None:
+            return
+        if sys.platform != "darwin":
+            self.show_window()
+            return
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QCursor
+
+        from .tray_panel import TrayPanel
+
+        panel = self.__dict__.get("tray_panel")
+        if panel is None:
+            panel = self.tray_panel = TrayPanel(self)
+        if panel.isVisible():
+            panel.hide()
+            return
+        geo = self.tray.geometry()
+        anchor = QPoint(geo.center().x(), geo.bottom()) if geo.isValid() and not geo.isEmpty() else QCursor.pos()
+        panel.show_below(anchor)
 
     def _update_tray(self, watching: bool) -> None:
         if self.tray is None:
@@ -662,7 +754,9 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         self.tray_watch.setChecked(watching)
         self.tray_watch.blockSignals(False)
         self.tray.setToolTip(f"{APP_NAME}: {'watching folders' if watching else 'idle'}")
-        self.tray.setVisible(watching or not self.isVisible())
+        # On a Mac the menu bar icon stays (its panel is the quick way in); elsewhere it shows while there's
+        # something going on in the background.
+        self.tray.setVisible(sys.platform == "darwin" or watching or not self.isVisible())
 
     def tray_message(self, message: str, force: bool = False, actions=(), launch: str = "") -> None:
         """A notification: a Windows notification when that's on (Settings › Integration; ``actions``:
@@ -701,7 +795,8 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         keep_running = (
             not self._quitting
             and self.tray is not None
-            and ((self.watch.watching and stored(self.qsettings, "close_to_tray", True)) or game_watch)
+            and (((self.watch.watching or self._hotkey_on) and stored(self.qsettings, "close_to_tray", True))
+                 or game_watch)
         )
         if keep_running:
             self.save_settings()
@@ -714,7 +809,10 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
 
             power.set_efficiency_mode(True)  # hidden, only watching: Windows' efficiency mode
             if not self._tray_hint_shown:
-                self.tray_message("Still watching folders in the background. Quit from the tray icon.")
+                place = "menu bar" if sys.platform == "darwin" else "tray"
+                doing = ("watching folders" if self.watch.watching else
+                         f"ready for {self.discord_shortcut_label()} (Compress for Discord)")
+                self.tray_message(f"Still {doing} in the background. Quit from the {place} icon.")
                 self._tray_hint_shown = True
             return
         lazy = [p for p in (self.built("cleanup"), self.built("converter"), self.built("metadata")) if p is not None]
