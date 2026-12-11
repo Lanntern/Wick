@@ -971,3 +971,33 @@ def test_settings_are_read_with_the_defaults_type(tmp_path):
     assert stored(qs, "flag", False) is True and stored(qs, "off", True) is False
     assert stored(qs, "number", 0) == 5 and stored(qs, "ratio", 0.0) == 0.5 and stored(qs, "word", "") == "hello"
     assert stored(qs, "missing", 7) == 7 and stored(qs, "bad", 3) == 3     # unset, or not a number: the default
+
+
+def test_the_mac_disk_image_is_made_again_when_hdiutil_is_busy(tmp_path, monkeypatch):
+    """hdiutil create now and then fails with "Resource busy" on the build machines, which failed the Mac build."""
+    import subprocess
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "packaging"))
+    import make_dmg
+
+    calls = []
+
+    def run(args, check):
+        calls.append(args[1])
+        if len(calls) < 3:
+            raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(make_dmg.subprocess, "run", run)
+    make_dmg.create(tmp_path, tmp_path / "Wick.dmg", wait=0)
+    assert calls == ["create"] * 3
+
+    def busy(args, check):
+        calls.append(args[1])
+        raise subprocess.CalledProcessError(1, args)
+
+    calls.clear()
+    monkeypatch.setattr(make_dmg.subprocess, "run", busy)
+    with pytest.raises(subprocess.CalledProcessError):        # (busy every time: it gives up)
+        make_dmg.create(tmp_path, tmp_path / "Wick.dmg", wait=0)
+    assert len(calls) == make_dmg.CREATE_TRIES
