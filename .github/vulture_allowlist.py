@@ -72,3 +72,5 @@ _.stall_timer  # kept so the GUI thread's heartbeat timer lives on (wick/gui/res
 _.reads_back  # Hypothesis state machine invariant (tests/test_bug_properties.py)
 _.teardown  # Hypothesis state machine hook (tests/test_bug_properties.py)
 test_journal_reads_back_what_was_written  # collected by pytest (tests/test_bug_properties.py)
+_.nativeEventFilter  # Qt calls it (wick/gui/hotkey.py)
+_.tray_panel  # kept so the menu bar panel is built once (wick/gui/main_window.py)

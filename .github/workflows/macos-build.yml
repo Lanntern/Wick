@@ -79,8 +79,8 @@ jobs:
         run: |
           uv pip install pyinstaller
           mkdir -p build
-          python packaging/make_icon.py build/Wick.ico
-          pyinstaller --noconfirm --windowed --name Wick --icon build/Wick.ico \
+          python packaging/make_icon.py build/Wick.icns
+          pyinstaller --noconfirm --windowed --name Wick --icon build/Wick.icns \
             --osx-bundle-identifier com.lanntern.wick \
             --collect-submodules wick \
             --collect-all pillow_heif --collect-all imagequant \
