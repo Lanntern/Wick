@@ -20,9 +20,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SPECS = ROOT / "docs" / "specs"
-JAR = ROOT / "tools" / "tla2tools-1.8.0.jar"
-URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
-SHA256 = "28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b"
+JAR = ROOT / "tools" / "tla2tools-1.7.4.jar"
+# A fixed release: v1.8.0 is a rolling pre-release, rebuilt in place (its checksum changes).
+URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar"
+SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 
 
 def _jar() -> Path:
