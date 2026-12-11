@@ -208,7 +208,9 @@ def test_a_mac_checks_certificates_against_the_system_roots(monkeypatch):
     pem = cafile.read_text(encoding="ascii") if cafile.is_file() else ""
     if "BEGIN CERTIFICATE" not in pem:
         pytest.skip("no system certificate file to borrow a root from")
-    first = pem[:pem.index("-----END CERTIFICATE-----") + len("-----END CERTIFICATE-----")] + "\n"
+    # (a Mac's cert.pem starts with notes before its first certificate)
+    start, end = pem.index("-----BEGIN CERTIFICATE-----"), pem.index("-----END CERTIFICATE-----")
+    first = pem[start:end + len("-----END CERTIFICATE-----")] + "\n"
     der = ssl.PEM_cert_to_DER_cert(first)
     monkeypatch.setattr(https, "keychain_pem", lambda: first)
     https.context.cache_clear()

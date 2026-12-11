@@ -254,6 +254,37 @@ def set_compact(b: QPushButton, compact: bool) -> None:
     b.setText("" if compact and b.property("iconName") else full)
 
 
+def label_width(b: QPushButton, compact: bool) -> int:
+    """The width ``b`` would take with its full label, or icon-only (``set_compact``), without changing it: code
+    that fits a row runs while Qt lays the page out, and trying the labels on the real buttons made the page wider
+    than the window for a moment, a width it then kept."""
+    full = b.property("fullText")
+    text = "" if compact and b.property("iconName") else (b.text() if full is None else full)
+    if text == b.text():
+        return b.sizeHint().width()
+    parent = b.parentWidget()
+    probe = getattr(parent, "_label_probe", None)
+    if probe is None:
+        probe = QPushButton(parent)
+        probe.hide()                                 # (never shown, never in a layout)
+        if parent is not None:
+            parent._label_probe = probe  # type: ignore[attr-defined]
+    probe.setObjectName(b.objectName())
+    for name in b.dynamicPropertyNames():
+        key = bytes(name.data()).decode()
+        try:
+            probe.setProperty(key, b.property(key))
+        except RuntimeError:                         # (some of Qt's own can't be read from Python; not styled)
+            continue
+    probe.setStyleSheet(b.styleSheet())
+    probe.setFont(b.font())
+    probe.setIcon(b.icon())
+    probe.setIconSize(b.iconSize())
+    probe.setText(text)
+    probe.ensurePolished()
+    return probe.sizeHint().width()
+
+
 def refresh_icons(root: QWidget) -> None:
     """Re-render icons after a theme change."""
     for b in root.findChildren(QAbstractButton):

@@ -155,6 +155,40 @@ def test_history_marks_what_cant_be_undone(win, tmp_path, no_dialogs):
     assert any("Nothing here can be undone" in m for m in no_dialogs)
 
 
+
+def test_a_run_added_while_the_bin_is_being_checked_is_checked_too(win, tmp_path, monkeypatch):
+    """A check already running looked only at the runs from when it started, and a new one wasn't started: a run
+    added meanwhile was never marked (slow machines: History opening while a job finished)."""
+    import threading
+    import time as _time
+
+    from wick import journal
+    from wick.gui import history_tab
+
+    def a_run(name: str) -> tuple[str, str]:
+        w = journal.RunWriter(tmp_path, {"tool": "compress"})
+        out = tmp_path / f"{name}.webp"
+        out.write_bytes(b"x" * 10)
+        w.add(journal.FileRecord(str(tmp_path / f"{name}.png"), str(out), 1000, 10, "png", "PNG → WebP", False,
+                                 _time.time()))
+        w.close()
+        return w.run.run_id, str(tmp_path / f"{name}.png")
+
+    first = a_run("first")
+    h = win.history
+    win.go_to(h)
+    h.refresh(force=True)
+    assert _wait(lambda: first in h.blocked and not h._bin_check.isRunning(), 30)
+    release = threading.Event()
+    real = history_tab.trash_restore.index
+    monkeypatch.setattr(history_tab.trash_restore, "index", lambda paths: release.wait(10) and real(paths))
+    h.check_bin(force=True)                              # (busy: waits for the bin)
+    second = a_run("second")
+    h.refresh(force=True)                                # asks again while that check runs
+    release.set()
+    assert _wait(lambda: second in h.blocked, 30)
+
+
 def test_reports_from_a_job_and_from_history(win, tmp_path, no_dialogs, monkeypatch):
     import csv
 

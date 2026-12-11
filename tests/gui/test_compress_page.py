@@ -793,3 +793,86 @@ def test_before_and_after_show_in_whichever_order_they_arrive(win, tmp_path):
     strip._got("before", 7, png.read_bytes())
     assert not strip.isHidden() and "50% smaller" in strip.note.text()
     strip._got("after", 6, png.read_bytes())               # (a stale one from an earlier file is ignored)
+
+
+
+NARROW_WINDOW = r"""
+import os, sys, tempfile, time
+from pathlib import Path
+home = Path(tempfile.mkdtemp())
+os.environ.update(WICK_NO_NETWORK="1", WICK_SETTINGS_FILE=str(home / "s.ini"), WICK_DATA_DIR=str(home / "data"))
+if os.name != "nt":
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PIL import Image
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication
+app = QApplication([])
+font = app.font()
+font.setPointSizeF(13)          # a Mac's text size: the list's toolbar doesn't fit this window at first
+app.setFont(font)
+qs = QSettings(os.environ["WICK_SETTINGS_FILE"], QSettings.IniFormat)
+for key in ("welcome_done", "tradeoff/asked"):
+    qs.setValue(key, True)
+qs.setValue("home/auto_analyze", False)
+qs.sync()
+for i in range(3):
+    Image.effect_noise((200, 150), 40).convert("RGB").save(home / f"a_rather_long_photo_name_from_a_camera_{i}.png")
+Image.effect_noise((200, 150), 40).convert("RGB").save(
+    home / ("PXL_20240612_183512345.PORTRAIT.ORIGINAL_with_some_extra_words_from_an_export_" * 2 + ".png"))
+from wick import tools
+if tools.find_tool("ffmpeg"):
+    tools.run([tools.find_tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30", "-t", "2",
+               "-c:v", "libx264", "-pix_fmt", "yuv420p", str(home / "clip.mp4")], timeout=120)
+from wick.gui.main_window import MainWindow
+from wick.gui.widgets import BodyScroll
+w = MainWindow()
+w.setMinimumSize(760, 540)
+w.resize(760, 600)
+w.show()
+def settle(seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.02)
+page = w.compress
+w.go_to(page)
+settle(0.5)
+page.add_paths([str(home)])
+end = time.monotonic() + 60
+while not (page.model.rows and not page.busy()) and time.monotonic() < end:
+    settle(0.1)
+settle(1)
+body = next(sc for sc in page.findChildren(BodyScroll) if sc.isVisible())
+def measure():   # the content's width, and what it really needs: measured afresh (not what Qt kept)
+    content = body.widget()
+    width = content.width()
+    for x in content.findChildren(type(content)):
+        x.updateGeometry()
+    return width, max(body.viewport().width(), content.minimumSizeHint().width())
+added = measure()
+settle(0.5)
+w.resize(1400, 600)
+settle(0.5)
+w.resize(760, 600)
+settle(0.5)
+print(*added, *measure())
+w._quitting = True
+w.close()
+"""
+
+
+def test_the_list_fits_a_narrow_window_once_files_are_added():
+    """The list's toolbar and columns fit themselves while Qt lays the page out, and the page kept the width it
+    measured before that: on a Mac the page stayed wider than the window now and then (BodyScroll measures again).
+    In its own process: the text size has to be set before the window is built."""
+    import subprocess
+    import sys
+
+    proc = subprocess.run([sys.executable, "-c", NARROW_WINDOW], capture_output=True, text=True, timeout=300,
+                          cwd=Path(__file__).resolve().parents[2])
+    numbers = [int(n) for n in proc.stdout.split()[-4:]]
+    assert len(numbers) == 4, proc.stderr[-2000:]
+    # Once files are added, and after the window was wider: never wider than the page unless it needs to be
+    # (then it scrolls).
+    (added, room_added), (resized, room_resized) = numbers[:2], numbers[2:]
+    assert added <= room_added + 1 and resized <= room_resized + 1, proc.stderr[-2000:]

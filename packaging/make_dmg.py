@@ -11,7 +11,25 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
+
+CREATE_TRIES = 4
+
+
+def create(stage: Path, dmg: Path, wait: float = 5.0) -> None:
+    """hdiutil now and then fails with "Resource busy" (a disk image service still holding something): try again
+    a few times before giving up."""
+    for attempt in range(1, CREATE_TRIES + 1):
+        try:
+            subprocess.run(["hdiutil", "create", "-volname", "Wick", "-srcfolder", str(stage), "-fs", "HFS+",
+                            "-format", "UDZO", "-imagekey", "zlib-level=9", "-ov", str(dmg)], check=True)
+            return
+        except subprocess.CalledProcessError:
+            if attempt == CREATE_TRIES:
+                raise
+            print(f"hdiutil create failed (try {attempt} of {CREATE_TRIES}); trying again", flush=True)
+            time.sleep(wait * attempt)
 
 
 def main(app: str, out: str) -> int:
@@ -26,8 +44,7 @@ def main(app: str, out: str) -> int:
         for name in ("README.md", "LICENSE", "THIRD-PARTY-NOTICES.md"):
             shutil.copy2(root / name, stage / name)
         dmg.unlink(missing_ok=True)
-        subprocess.run(["hdiutil", "create", "-volname", "Wick", "-srcfolder", str(stage), "-fs", "HFS+",
-                        "-format", "UDZO", "-imagekey", "zlib-level=9", "-ov", str(dmg)], check=True)
+        create(stage, dmg)
     subprocess.run(["hdiutil", "verify", str(dmg)], check=True)
     print(f"{dmg}: {dmg.stat().st_size / 1e6:.0f} MB")
     return 0

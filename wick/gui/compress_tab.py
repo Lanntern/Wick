@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QPushButton,
     QScrollArea,
     QStackedWidget,
     QStyledItemDelegate,
@@ -66,6 +67,7 @@ from .widgets import (
     clear_layout,
     hbox,
     keys,
+    label_width,
     page_top,
     set_compact,
     text,
@@ -361,25 +363,31 @@ class CompressTab(QWidget):
 
     def _fit_toolbar(self) -> None:
         """The list's toolbar never squeezes its buttons: first Select All/None go (the checkbox in the list's
-        header does the same), then Preview, Retry and Rescan show only their icons."""
+        header does the same), then Preview, Retry and Rescan show only their icons. Decided from widths worked
+        out beforehand: this runs while Qt lays the page out, and the buttons change only once it's decided."""
         room = min(self.table.width(), available_width(self.table) - 2 * CARD_INSET)
         selects = (self.select_all, self.select_none)
         iconic = (self.preview_btn, self.retry_btn, self.rescan_btn, self.clear_btn)
+        gap = self._list_bar.spacing()
 
-        def need() -> int:  # the row's real minimum (its margins, spacing and every shown control)
-            self._list_bar.invalidate()
-            return self._list_bar.minimumSize().width()
+        def part(b: QPushButton, shown: bool, compact: bool) -> int:
+            return label_width(b, compact) + gap if shown and not (b not in selects and b.isHidden()) else 0
 
-        for b in iconic:
-            set_compact(b, False)
+        def now(b: QPushButton) -> int:
+            return part(b, not b.isHidden(), not b.text() and bool(b.property("iconName")))
+
+        base = self._list_bar.minimumSize().width() - sum(now(b) for b in (*selects, *iconic))
+
+        def need(show_selects: bool, compact: bool) -> int:
+            return base + sum(part(b, show_selects, False) for b in selects) + sum(
+                part(b, True, compact) for b in iconic)
+
+        show_selects, compact = next(((s, c) for s, c in ((True, False), (False, False)) if need(s, c) <= room),
+                                     (False, True))
         for b in selects:
-            b.setVisible(True)
-        if need() > room:
-            for b in selects:
-                b.setVisible(False)
-        if need() > room:
-            for b in iconic:
-                set_compact(b, True)
+            b.setVisible(show_selects)
+        for b in iconic:
+            set_compact(b, compact)
 
     @safe_filter
     def eventFilter(self, obj, ev):

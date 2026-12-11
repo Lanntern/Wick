@@ -60,6 +60,7 @@ def test_an_uninstalled_apps_folders_are_found_but_shared_names_are_not(tmp_path
 def test_leftovers_of_removed_apps_are_only_quiet_unclaimed_folders(tmp_path, monkeypatch):
     roaming, local, _ = _appdata(tmp_path, monkeypatch)
     monkeypatch.setattr(apps, "IS_WINDOWS", True)
+    monkeypatch.setattr(apps, "IS_MAC", False)   # (a Mac looks in its own places, in macapps)
     monkeypatch.setattr(apps, "_running_folders", lambda: set())
     old = time.time() - 200 * 86400
 
