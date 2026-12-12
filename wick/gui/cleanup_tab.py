@@ -5,13 +5,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QStandardItemModel
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
-    QComboBox,
     QDialog,
-    QListView,
+    QPushButton,
     QSizePolicy,
     QStackedWidget,
     QTabBar,
@@ -23,9 +22,49 @@ from .cleanup_tools import tools
 from .dialogs import dialog_buttons, dialog_layout, inform
 from .prefs import stored
 from .style import Space
-from .widgets import Page, button
+from .widgets import FlowLayout, Page, button
 
 # ---------------------------------------------------------------- page
+
+
+class ToolChoice(QWidget):
+    """The tools as buttons that wrap onto more lines, for windows too narrow for the row of tabs. (It was a
+    drop-down: only the tool on screen showed, and people didn't find the others.)"""
+
+    currentIndexChanged = Signal(int)
+
+    def __init__(self, names: list[str], parent=None):
+        super().__init__(parent)
+        self.setAccessibleName("Clean-up tool")
+        lay = FlowLayout(self, spacing=Space.S, line_spacing=Space.S)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        for i, name in enumerate(names):
+            b = QPushButton(name)
+            b.setCheckable(True)
+            self.group.addButton(b, i)
+            lay.add_group(b)
+        self.group.idClicked.connect(self.currentIndexChanged.emit)
+
+    def offer(self, index: int, on: bool) -> None:
+        self.group.button(index).setVisible(on)
+
+    def offered(self, index: int) -> bool:
+        return not self.group.button(index).isHidden()
+
+    def setCurrentIndex(self, index: int) -> None:
+        b = self.group.button(index)
+        if b is not None and not b.isChecked():
+            b.setChecked(True)
+            self.currentIndexChanged.emit(index)
+
+    def currentIndex(self) -> int:
+        return self.group.checkedId()
+
+    def currentText(self) -> str:
+        b = self.group.checkedButton()
+        return b.text() if b is not None else ""
 
 class CleanupTab(Page):
     def __init__(self, window):
@@ -53,27 +92,21 @@ class CleanupTab(Page):
             self.tabs.setCurrentIndex(index)
         self.tabs.currentChanged.connect(
             lambda i: self.win.qsettings.setValue("cleanup/last_tool", self._tools[i].key) if 0 <= i < len(self._tools) else None)
-        # Too narrow for every tab: the same choice as a drop-down (no scroll arrows, nothing cut off).
-        self.picker = QComboBox()
-        self.picker.setAccessibleName("Clean-up tool")
-        for tool in self._tools:
-            self.picker.addItem(tool.tab)
+        # Too narrow for every tab: the same choice as buttons on more lines (no scroll arrows, nothing cut off,
+        # every tool still in sight).
+        self.picker = ToolChoice([tool.tab for tool in self._tools])
         # Tools for another system (Windows' on a Mac, and so on) aren't offered: they could never run here.
-        # They stay in the list, hidden, so a link to one still opens it with its explanation.
-        view, model = self.picker.view(), self.picker.model()
+        # They stay, hidden, so a link to one still opens it with its explanation.
         for i, tool in enumerate(self._tools):
             if tool.available():
                 self.tabs.setTabVisible(i, False)
-                if isinstance(view, QListView):
-                    view.setRowHidden(i, True)
-                if isinstance(model, QStandardItemModel) and (item := model.item(i)) is not None:
-                    item.setEnabled(False)       # (skipped by the arrow keys too)
+                self.picker.offer(i, False)
         self.picker.setCurrentIndex(self.tabs.currentIndex())    # (the tool it was left on, restored above)
         self.picker.currentIndexChanged.connect(self.tabs.setCurrentIndex)
         self.tabs.currentChanged.connect(self.picker.setCurrentIndex)
         self.picker.hide()
         self.body.addWidget(self.tabs)
-        self.body.addWidget(self.picker, 0, Qt.AlignmentFlag.AlignLeft)
+        self.body.addWidget(self.picker)
         common = button("Scan Several Tools…", "", "broom",
                         "Run several tools on the same folders in one pass, then review the results in each tool")
         common.clicked.connect(self.scan_common)
