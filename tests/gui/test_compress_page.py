@@ -876,3 +876,106 @@ def test_the_list_fits_a_narrow_window_once_files_are_added():
     # (then it scrolls).
     (added, room_added), (resized, room_resized) = numbers[:2], numbers[2:]
     assert added <= room_added + 1 and resized <= room_resized + 1, proc.stderr[-2000:]
+
+
+def test_the_first_pictures_ask_jpeg_xl_or_webp_once(win, tmp_path, no_dialogs, monkeypatch):
+    """JPEG XL was the default without a word: smaller, but many apps can't open it. The first time pictures are
+    compressed Wick compares the two and asks; the answer sets the format (and the list is planned again)."""
+    from PySide6.QtWidgets import QRadioButton
+
+    from wick.gui import photo_format_dialog
+    from wick.settings import Settings
+
+    def pick(dlg, key):
+        for b in dlg.findChildren(QRadioButton):
+            b.setChecked(b.property("choice") == key)
+
+    assert photo_format_dialog.PhotoFormatDialog(viewable_here=False).choice() == "webp"   # (it wouldn't open here)
+    assert photo_format_dialog.PhotoFormatDialog(viewable_here=True).choice() == "jxl"
+
+    shown = []
+
+    def answer(dlg):
+        shown.append(dlg.windowTitle())
+        pick(dlg, "webp")
+        return 1
+
+    monkeypatch.setattr(photo_format_dialog.PhotoFormatDialog, "exec", answer)
+    page = win.compress
+    page.panel.load(Settings(min_image_kb=0))
+    assert page.panel.preset.currentText() == "Recommended"          # (not "Custom" before anything changed)
+    win.qsettings.setValue(page.PHOTO_FORMAT_ASKED, False)
+    Image.effect_noise((300, 200), 60).convert("RGB").save(tmp_path / "photo.jpg", quality=95)
+    page.clear()
+    page.add_paths([str(tmp_path)])
+    assert _wait(lambda: page.model.rows and not page.busy())
+    assert page.model.rows[0].plan.target_ext == ".jxl"
+    try:
+        assert page.start_job(confirm=True)
+        assert _wait(lambda: not page.busy(), 120)
+        assert shown == ["Which format for your pictures?"]
+        s = page.panel.settings()
+        assert (s.image_format, s.jpeg_mode) == ("webp", "lossy") and (tmp_path / "photo.webp").exists()
+        assert page.panel.preset.currentText() == "Recommended"      # (keeps the answer)
+        page.clear()
+        again = tmp_path / "again"
+        again.mkdir()
+        Image.effect_noise((300, 200), 60).convert("RGB").save(again / "next.jpg", quality=95)
+        page.add_paths([str(again)])
+        assert _wait(lambda: page.model.rows and not page.busy())
+        page.start_job(confirm=True)
+        _wait(lambda: not page.busy(), 120)
+        assert shown == ["Which format for your pictures?"]           # (once)
+    finally:
+        page.clear()
+        page.panel.load(Settings())
+        win.qsettings.setValue(page.PHOTO_FORMAT_ASKED, True)
+
+
+def test_files_with_the_same_name_say_their_folder_when_the_folder_column_is_hidden(win, tmp_path):
+    """Two "IMG_0001.jpg" from two folders looked the same in a narrow window (no Folder column)."""
+    from wick.gui.file_model import C_NAME, FileTableModel
+    from wick.scanner import FileEntry
+    from wick.settings import Settings
+
+    def entry(folder: str) -> FileEntry:
+        return FileEntry(tmp_path / folder / "IMG_0001.jpg", 1000, "jpeg", 0, root=tmp_path)
+
+    model = FileTableModel()
+    model.set_entries([entry("Trip"), entry("Phone backup"), FileEntry(tmp_path / "solo.jpg", 9, "jpeg", 0)],
+                      Settings())
+    names = lambda: sorted(model.data(model.index(i, C_NAME)) for i in range(3))  # noqa: E731
+    assert names() == ["IMG_0001.jpg", "IMG_0001.jpg", "solo.jpg"]
+    model.set_folder_in_name(True)
+    assert names() == [f"IMG_0001.jpg  ·  {Path(tmp_path.name) / 'Phone backup'}",
+                       f"IMG_0001.jpg  ·  {Path(tmp_path.name) / 'Trip'}", "solo.jpg"]
+
+
+def test_header_buttons_show_their_labels_whenever_they_fit(win):
+    """The header's buttons went icon-only while there was still room for their labels: checked against the
+    page as laid out, at widths around where they switch."""
+    from PySide6.QtWidgets import QApplication
+
+    from wick.gui.widgets import label_width
+
+    page = win.compress
+    win.go_to(page)
+    buttons = (page.add_files_btn, page.add_folder_btn, page.options_btn)
+    seen = set()
+    try:
+        for width in range(1150, 1350, 10):
+            win.resize(width, 820)
+            for _ in range(5):
+                QApplication.processEvents()
+            title = page.page.title
+            spare = title.width() - title.sizeHint().width()     # (the title takes the room nothing else needs)
+            labelled = all(b.text() for b in buttons)
+            seen.add(labelled)
+            if labelled:
+                assert spare >= 0, width
+            else:
+                more = sum(label_width(b, False) - b.width() for b in buttons)
+                assert more > spare, (width, more, spare)
+    finally:
+        win.resize(1440, 900)
+    assert seen == {True, False}          # (both happened in this range of widths)

@@ -114,8 +114,10 @@ class VideoBudgetTests(unittest.TestCase):
             self.assertFalse(out.exists())
             self.assertEqual(src.read_bytes(), b"original")
 
-    def test_conversion_defaults_reject_larger_results_and_allow_explicit_opt_out(self):
-        self.assertTrue(convert.ConvertOptions().only_if_smaller)
+    def test_conversion_keeps_larger_results_unless_asked_not_to(self):
+        """Converting to a format someone chose keeps the result even when it's larger (JPEG to PNG almost always
+        is: every photo was converted and then thrown away); "Only keep a result if it's smaller" still works."""
+        self.assertFalse(convert.ConvertOptions().only_if_smaller)
         with tempfile.TemporaryDirectory() as d:
             src, out, dest = Path(d) / "input.mp4", Path(d) / "temp.mp4", Path(d) / "output.mp4"
             src.write_bytes(b"original")
@@ -128,7 +130,8 @@ class VideoBudgetTests(unittest.TestCase):
 
             with patch.object(convert, "convert_video", side_effect=encode) as encode_mock, \
                     patch.object(engine, "_place", return_value=dest) as place:
-                result = engine.process_convert(entry, plan, Settings(), None, opts=convert.ConvertOptions())
+                result = engine.process_convert(entry, plan, Settings(), None,
+                                                opts=convert.ConvertOptions(only_if_smaller=True))
                 self.assertEqual(result.status, engine.SKIPPED)
                 place.assert_not_called()
                 self.assertFalse(out.exists())

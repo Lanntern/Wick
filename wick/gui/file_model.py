@@ -79,6 +79,24 @@ class FileTableModel(QAbstractTableModel):
         self.rows: list[Row] = []
         self._index: dict[int, int] = {}
         self.locked = False  # no edits while a job runs
+        # Names that more than one listed file has: while the Folder column is hidden (narrow windows) their
+        # folder goes after the name, or two "IMG_0001.jpg" rows can't be told apart.
+        self.folder_in_name = False
+        self._shared_names: set[str] = set()
+        self.modelReset.connect(self._find_shared_names)
+
+    def _find_shared_names(self) -> None:
+        seen: set[str] = set()
+        self._shared_names = set()
+        for r in self.rows:
+            name = r.entry.path.name.lower()
+            (self._shared_names if name in seen else seen).add(name)
+
+    def set_folder_in_name(self, on: bool) -> None:
+        if on != self.folder_in_name:
+            self.folder_in_name = on
+            if self.rows:
+                self.dataChanged.emit(self.index(0, C_NAME), self.index(len(self.rows) - 1, C_NAME))
 
     # ---- data loading
     def set_entries(self, entries: list[FileEntry], settings: Settings) -> None:
@@ -297,6 +315,8 @@ class FileTableModel(QAbstractTableModel):
     def _display(self, r, c: int):
         e = r.entry
         if c == C_NAME:
+            if self.folder_in_name and e.path.name.lower() in self._shared_names:
+                return f"{e.path.name}  ·  {_short_folder(e)}"
             return e.path.name
         if c == C_FOLDER:
             return _short_folder(e)

@@ -331,7 +331,7 @@ def test_clean_up_offers_only_this_systems_tools_and_matches_other_pages(win):
     hidden = [i for i, t in enumerate(cu._tools) if t.available()]
     assert hidden, "this test needs a tool that can't run here (Windows', Mac's or both)"
     for i in hidden:
-        assert not cu.tabs.isTabVisible(i) and cu.picker.view().isRowHidden(i)
+        assert not cu.tabs.isTabVisible(i) and not cu.picker.offered(i)
     # Ctrl+Tab goes around only the tools offered here.
     seen = set()
     for _ in range(len(cu._tools) + 2):
@@ -350,3 +350,27 @@ def test_clean_up_offers_only_this_systems_tools_and_matches_other_pages(win):
     # "Scan Several Tools" is a page action, in the header like other pages' actions.
     assert any(cu.action_bar.itemAt(i).widget().text() == "Scan Several Tools…" for i in range(cu.action_bar.count()))
     assert len(tools()) == len(cu._tools)
+
+
+def test_a_narrow_window_still_shows_every_clean_up_tool(win):
+    """Too narrow for the row of tabs, the tools were a drop-down that showed only the one on screen; now they
+    are buttons on more lines, and clicking one opens it."""
+    from PySide6.QtWidgets import QPushButton
+
+    cu = win.cleanup
+    win.go_to(cu)
+    size, minimum = win.size(), win.minimumSize()
+    win.setMinimumSize(0, 0)
+    try:
+        win.resize(700, 700)
+        _wait(lambda: cu.picker.isVisible(), 5)
+        assert cu.picker.isVisible() and not cu.tabs.isVisible()
+        shown = [b for b in cu.picker.findChildren(QPushButton) if b.isVisible()]
+        assert len(shown) == sum(not t.available() for t in cu._tools) > 3
+        target = next(b for b in shown if b.text() == "Large Files")
+        target.click()
+        assert cu._tools[cu.tabs.currentIndex()].key == "large" and target.isChecked()
+        assert all(b.geometry().right() <= cu.picker.width() for b in shown)      # (wrapped, not cut off)
+    finally:
+        win.setMinimumSize(minimum)
+        win.resize(size)

@@ -136,3 +136,20 @@ def test_clicking_the_tray_icon(win, monkeypatch, platform):
         win.tray_panel.hide()
     else:
         assert shown
+
+
+def test_home_says_compress_for_discord_exists(win, monkeypatch):
+    """It was only in Settings and the tray's menu: Home says how to use it, with the shortcut when there is one."""
+    from PySide6.QtWidgets import QPushButton
+
+    home = win.home
+    home.set_discord_shortcut("Ctrl+Alt+D")
+    assert "press Ctrl+Alt+D anywhere" in home.discord_hint.text()
+    home.set_discord_shortcut("")
+    assert "press the button below" in home.discord_hint.text()
+    ran = []
+    monkeypatch.setattr(win, "compress_clipboard_for_discord", lambda: ran.append(1))
+    next(b for b in home.findChildren(QPushButton) if b.text() == "Compress Clipboard").click()
+    assert ran == [1]
+    win.apply_discord_settings()           # (as Wick starts: the shortcut it got, if any)
+    assert (win.discord_shortcut_label() or "the button below") in home.discord_hint.text()

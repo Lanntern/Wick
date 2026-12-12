@@ -24,7 +24,13 @@ PRESET_KEYS = (
     "fit_under_kb", "video_crop_bars",
 )
 
+# Left to the first-run questions (wick/photo_format.py, wick/tradeoff.py): "Recommended" keeps their answers.
+_ASKED_KEYS = ("image_format", "jpeg_mode", "png_mode", "image_effort")
+_DEFAULTS = Settings()
+
 BUILTIN: dict[str, tuple[str, dict[str, Any]]] = {
+    "Recommended": ("Wick's defaults, with the picture format and speed you chose.",
+                    {k: getattr(_DEFAULTS, k) for k in PRESET_KEYS if k not in _ASKED_KEYS}),
     "Photo archive": ("Lossless and reversible: JPEG XL, every bit kept, metadata kept; FLAC for music.", {
         "image_format": "jxl", "jpeg_mode": "lossless", "png_mode": "lossless", "metadata": "keep",
         "resize_mode": "none", "video_codec": "av1", "video_quality": "high", "video_max_height": 0,

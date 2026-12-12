@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from PIL import Image
+
 from .conftest import _wait
 
 
@@ -17,8 +19,9 @@ def test_metadata_streams_bounded_batches_without_recounting_the_table(win, monk
     page = win.metadata
     win.go_to(page)
     page.clear()
-    old_filter = page.show_filter.currentIndex()
+    old_filter, old_policy = page.show_filter.currentIndex(), page.policy.currentIndex()
     page.show_filter.setCurrentIndex(0)
+    page.policy.setCurrentIndex(page.policy.findData("strip_private"))     # (which takes out camera details)
     release = threading.Event()
     beats = []
     timer = QTimer(page, interval=5)
@@ -77,6 +80,7 @@ def test_metadata_streams_bounded_batches_without_recounting_the_table(win, monk
         assert _wait(lambda: not page.busy(), 10)
         page.clear()
         page.show_filter.setCurrentIndex(old_filter)
+        page.policy.setCurrentIndex(old_policy)
 
 
 def test_metadata_stop_releases_a_producer_waiting_for_ui_capacity(win, monkeypatch):
@@ -134,3 +138,36 @@ def test_metadata_stop_cancels_an_active_probe(win, monkeypatch, tmp_path):
         worker.cancel.set()
         assert worker.wait(3000)
     assert not worker.error
+
+
+def test_only_files_with_what_is_removed_are_selected(win, monkeypatch, tmp_path):
+    """Removing the location selected every file with any metadata (a video with only its encoder's name: "Clean 2
+    Files" while each row said there was nothing to remove). Now it depends on what's removed, and the list shows
+    the files with metadata unless asked for all of them."""
+    from wick import metaclean
+
+    for name in ("trip.jpg", "edited.jpg"):
+        Image.new("RGB", (40, 30), "teal").save(tmp_path / name)
+    found = {"trip.jpg": metaclean.MetaSummary(gps="59.3293, 18.0686", camera="Phone"),
+             "edited.jpg": metaclean.MetaSummary(software="Editor 2")}
+    monkeypatch.setattr(metaclean, "summarize", lambda path: found[Path(path).name])
+    page = win.metadata
+    win.go_to(page)
+    page.clear()
+    old_filter, old_policy = page.show_filter.currentIndex(), page.policy.currentIndex()
+    try:
+        page.show_filter.setCurrentIndex(page.show_filter.findData("any"))
+        page.policy.setCurrentIndex(page.policy.findData("strip_gps"))
+        page.add_paths([str(tmp_path)])
+        assert _wait(lambda: not page.busy() and len(page.summaries) == 2, 30)
+        assert {e.path.name for e, _ in page.selected()} == {"trip.jpg"}
+        edited = next(e for e in page.entries if e.path.name == "edited.jpg")
+        assert page.rows[id(edited)].text(page.STATUS_COL) == "No location to remove"
+        page.policy.setCurrentIndex(page.policy.findData("strip_private"))
+        assert {e.path.name for e, _ in page.selected()} == {"trip.jpg", "edited.jpg"}
+    finally:
+        page.clear()
+        page.show_filter.setCurrentIndex(old_filter)
+        page.policy.setCurrentIndex(old_policy)
+    s = metaclean.MetaSummary(taken="2025:06:14")
+    assert not s.removed_by("strip_all_keep_date") and s.removed_by("strip_all") and not s.removed_by("strip_gps")

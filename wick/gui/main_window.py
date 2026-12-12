@@ -683,6 +683,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         choice = str(stored(self.qsettings, "discord/shortcut", hotkey.DEFAULT))
         self._hotkey.unregister()
         self._hotkey_on = choice in hotkey.CHOICES and self._hotkey.register(choice)
+        self.home.set_discord_shortcut(self.discord_shortcut_label())
         return self._hotkey_on or choice not in hotkey.CHOICES
 
     def discord_shortcut_label(self) -> str:

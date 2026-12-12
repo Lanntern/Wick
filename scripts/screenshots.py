@@ -124,7 +124,7 @@ def main(out: Path, home: Path | None = None) -> None:
     app = QApplication.instance() or QApplication([])
     qs = QSettings(os.environ["WICK_SETTINGS_FILE"], QSettings.IniFormat)
     for key, value in {"home/auto_analyze": False, "welcome_done": True, "tradeoff/asked": True,
-                       "support/asked": True}.items():
+                       "photo_format/asked": True, "support/asked": True}.items():
         qs.setValue(key, value)
     qs.sync()
 
@@ -145,7 +145,7 @@ def main(out: Path, home: Path | None = None) -> None:
 
     sec = next(s for s in win.cleanup.sections if s.tool.key == "duplicates")
     win.go_to(win.cleanup)
-    win.cleanup.picker.setCurrentIndex(next(i for i, s in win.cleanup.built_sections() if s is sec))
+    win.cleanup.tabs.setCurrentIndex(next(i for i, s in win.cleanup.built_sections() if s is sec))
     sec.scan()
     _wait(lambda: not sec.busy() and sec.result is not None)
     win.grab().save(str(out / "cleanup.png"))
