@@ -293,3 +293,26 @@ def test_what_is_already_in_the_chosen_format_and_keeping_larger_results(win):
     photo = FileEntry(Path("a.jpeg"), 1, PICTURE, 0)
     assert already(photo, ("jpeg", ".jpg")) == "JPEG" and already(photo, ("png", ".png")) == ""
     assert not win.converter.smaller.isChecked() and not win.converter.opts().only_if_smaller
+
+
+def test_music_in_the_list_points_to_music_for_your_phone(win, tmp_path):
+    """"Music for your phone" converts a whole library, but it lived only on Watch Folders, where nobody looking
+    to convert music would find it: Convert mentions it once there's music in the list."""
+    import wave
+
+    with wave.open(str(tmp_path / "song.wav"), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(8000)
+        w.writeframes(b"\0\0" * 800)
+    conv = win.converter
+    conv.clear()
+    assert conv.music_note.isHidden()
+    conv.add_paths([str(tmp_path)])
+    assert _wait(lambda: not conv.busy() and conv.tree.topLevelItemCount() == 1, 30)
+    assert not conv.music_note.isHidden()
+    conv.music_note.linkActivated.emit("music")
+    assert win.pages.currentWidget() is win.watch
+    conv.clear()
+    assert conv.music_note.isHidden()
+    win.go_to(conv)

@@ -187,6 +187,14 @@ class ConvertTab(FileJobPage):
 
         self.jxl_note = text(jxl_note(), Type.FOOTNOTE, secondary=True, wrap=True)
         card.lay.addWidget(self.jxl_note)
+        # (the music copy lives on Watch Folders, since it keeps itself in sync: say so where people convert music)
+        self.music_note = text('Keeping a smaller copy of your whole music library on a phone? '
+                               '<a href="music">Music for your phone</a> on Watch Folders converts it and keeps it '
+                               'in sync.', Type.FOOTNOTE, secondary=True, wrap=True)
+        self.music_note.setTextFormat(Qt.TextFormat.RichText)
+        self.music_note.linkActivated.connect(lambda _href: self.win.go_to(self.win.watch))
+        self.music_note.setVisible(False)            # (shown once there's music in the list)
+        card.lay.addWidget(self.music_note)
         # Documents need Pandoc: downloaded on request (Windows), else installed from the system's packages.
 
         self.pandoc_note = text("", Type.FOOTNOTE, wrap=True)
@@ -274,7 +282,7 @@ class ConvertTab(FileJobPage):
 
     def after_scan(self) -> None:
         self._show_pandoc()
-
+        self.music_note.setVisible(any(e.kind == AUDIO for e in self.entries))
     # ---- Explorer's "Convert with Wick"
     _quick: tuple[str, set[str]] | None = None
 
@@ -470,6 +478,7 @@ class ConvertTab(FileJobPage):
         if not self.busy():
             self.overrides.clear()
         super().clear()
+        self.after_scan()          # (notes about the list go with it)
 
     # ---- presets
     def _presets_button(self):

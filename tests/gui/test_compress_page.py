@@ -949,3 +949,33 @@ def test_files_with_the_same_name_say_their_folder_when_the_folder_column_is_hid
     model.set_folder_in_name(True)
     assert names() == [f"IMG_0001.jpg  ·  {Path(tmp_path.name) / 'Phone backup'}",
                        f"IMG_0001.jpg  ·  {Path(tmp_path.name) / 'Trip'}", "solo.jpg"]
+
+
+def test_header_buttons_show_their_labels_whenever_they_fit(win):
+    """The header's buttons went icon-only while there was still room for their labels: checked against the
+    page as laid out, at widths around where they switch."""
+    from PySide6.QtWidgets import QApplication
+
+    from wick.gui.widgets import label_width
+
+    page = win.compress
+    win.go_to(page)
+    buttons = (page.add_files_btn, page.add_folder_btn, page.options_btn)
+    seen = set()
+    try:
+        for width in range(1150, 1350, 10):
+            win.resize(width, 820)
+            for _ in range(5):
+                QApplication.processEvents()
+            title = page.page.title
+            spare = title.width() - title.sizeHint().width()     # (the title takes the room nothing else needs)
+            labelled = all(b.text() for b in buttons)
+            seen.add(labelled)
+            if labelled:
+                assert spare >= 0, width
+            else:
+                more = sum(label_width(b, False) - b.width() for b in buttons)
+                assert more > spare, (width, more, spare)
+    finally:
+        win.resize(1440, 900)
+    assert seen == {True, False}          # (both happened in this range of widths)

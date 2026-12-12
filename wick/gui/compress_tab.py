@@ -349,15 +349,18 @@ class CompressTab(QWidget):
         h.resize_freely(C_NAME, max(NAME_MIN, name))
         h.fill_last()
         self._fit_toolbar()
-        # Icon-only header buttons only when their labels really don't fit next to the title.
+        self._fit_header()
+
+    def _fit_header(self) -> None:
+        """Icon-only header buttons only when their labels really don't fit next to the title: the page's two
+        side margins, the title, and the buttons with the header's gaps between them."""
         buttons = (self.add_files_btn, self.add_folder_btn, self.options_btn)
-        for b in buttons:
-            set_compact(b, False)
         needed = (
             self.page.title.sizeHint().width()
-            + Space.XXL * 3
+            + Space.XXL * 2
             + Space.S * 4
-            + sum(b.sizeHint().width() for b in (*buttons, self.compress_btn))
+            + sum(label_width(b, False) for b in buttons)
+            + self.compress_btn.sizeHint().width()
         )
         compact = self.page.width() < needed
         for b in buttons:
@@ -653,6 +656,7 @@ class CompressTab(QWidget):
         self.clear_btn.setEnabled(bool(self.model.rows or self.paths) and not self.busy())
         self.compress_btn.setEnabled(n > 0 and not self.busy())
         self.compress_btn.setText(f"Compress {plural(n, 'File')}" if n else "Compress")
+        self._fit_header()   # (a longer label can take the room the other buttons' labels had)
 
         names = ", ".join(p.name or str(p) for p in self.paths[:3]) + (
             f" and {len(self.paths) - 3} more" if len(self.paths) > 3 else ""
@@ -692,7 +696,7 @@ class CompressTab(QWidget):
         else:
             self.tile_save.label.setText("Could save")
             pct = f"about {100 * (size - est) / size:.0f}% smaller" if size else ""
-            self.tile_save.set(f"−{human(size - est)}" if n else "—", pct)
+            self.tile_save.set(human(max(size - est, 0)) if n else "—", pct)
 
     # ------------------------------------------------------------------ preview
     def _row_at(self, proxy_index):

@@ -113,7 +113,8 @@ class AppSettingsTab(Page):
         self.hover = ToggleSwitch("Preview on hover")
         self.hover.setChecked(stored(self.qs, "hover_preview", True))
         self.hover.toggled.connect(self._hover_toggled)
-        card.lay.addWidget(setting_row("Preview on hover", "Press Space to preview the selected file.",
+        card.lay.addWidget(setting_row("Preview on hover", "Rest the pointer on a file to see it. Space previews "
+                                                           "the selected file either way.",
                                        self.hover))
         card.lay.addWidget(separator())
         self.auto = ToggleSwitch("Scan when Wick starts")
