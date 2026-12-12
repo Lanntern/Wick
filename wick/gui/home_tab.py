@@ -201,7 +201,7 @@ class HomeTab(Page):
         self.discord_hint = text("", Type.BODY, secondary=True, wrap=True)
         side.lay.addWidget(self.discord_hint)
         self.set_discord_shortcut("")
-        discord = button("Compress Clipboard", "", "compress",
+        discord = button("Compress Clipboard", "", None,     # (no icon: the side card sets the page's narrowest width)
                          "Makes the picture or video you copied fit Discord's upload limit, ready to paste")
         discord.clicked.connect(lambda: self.win.compress_clipboard_for_discord())
         side.lay.addWidget(discord, 0, Qt.AlignmentFlag.AlignLeft)
