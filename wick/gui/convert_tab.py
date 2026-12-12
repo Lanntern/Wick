@@ -61,6 +61,25 @@ def _same_format(src_ext: str, target_ext: str) -> bool:
     return a == b or any(a in g and b in g for g in _SAME)
 
 
+_FORMAT_NAMES = {".jpg": "JPEG", ".tif": "TIFF", ".m4a": "AAC", ".heic": "HEIC"}
+_CODEC_NAMES = {"h264": "H.264", "hevc": "HEVC", "av1": "AV1", "vp9": "VP9"}
+
+
+def already(e: FileEntry, target: tuple[str, str]) -> str:
+    """The format's name when ``e`` is already what ``target`` makes ("" when converting would change it). For a
+    video the codec counts, not only the extension: an HEVC MP4 isn't already an H.264 MP4."""
+    route, ext = target
+    if not _same_format(e.path.suffix, ext):
+        return ""
+    name = _FORMAT_NAMES.get(ext.lower(), ext.lstrip(".").upper())
+    codec = convert.VIDEO_TARGETS[route][2] if e.kind == VIDEO and route in convert.VIDEO_TARGETS else ""
+    if codec in _CODEC_NAMES:
+        if e.video is None or e.video.codec.lower() != codec:
+            return ""
+        name = f"{_CODEC_NAMES[codec]} {name}"
+    return name
+
+
 def _combo(items, current, tip=""):
     c = QComboBox()
     for label, value in items:
@@ -161,7 +180,8 @@ class ConvertTab(FileJobPage):
         self.dates = QCheckBox("Keep original file dates")
         self.dates.setChecked(stored(qs, "convert/dates", True))
         self.smaller = QCheckBox("Only keep a result if it's smaller")
-        self.smaller.setChecked(stored(qs, "convert/smaller", True))
+        # (a new key: the old one was saved on every change, so it held the old default, on, for nearly everyone)
+        self.smaller.setChecked(stored(qs, "convert/only_smaller", False))
         card.lay.addLayout(option_row(("", self.dates), ("", self.smaller), ("", self.more_btn),
                                       ("", self._presets_button())))
 
@@ -381,7 +401,7 @@ class ConvertTab(FileJobPage):
         qs.setValue("convert/originals_dir", self.originals_dir.text())
         qs.setValue("convert/metadata", self.metadata.currentData())
         qs.setValue("convert/dates", self.dates.isChecked())
-        qs.setValue("convert/smaller", self.smaller.isChecked())
+        qs.setValue("convert/only_smaller", self.smaller.isChecked())
         self._visibility()
         self._show_pandoc()
         if self.entries and not self.busy():
@@ -874,8 +894,7 @@ class ConvertTab(FileJobPage):
                 from wick.log import ignored
                 ignored("gui.convert_tab.plan")
                 return None
-        if _same_format(e.path.suffix, t[1]) and t[0] not in ("webp_anim", "svg", "ico", "keep") \
-                and e.kind not in (PDF, ARCHIVE):
+        if already(e, t) and t[0] not in ("webp_anim", "svg", "ico", "keep") and e.kind not in (PDF, ARCHIVE):
             return None
         own = " · own settings" if self._key(e) in self.overrides else ""
         return Plan(True, convert.describe(e.kind, opts) + own, t[1], route=t[0])
@@ -924,8 +943,8 @@ class ConvertTab(FileJobPage):
             status = "Only animations can become videos."
         elif t is not None and t[0] == "svg":
             status = "Only SVG drawings can be optimized."
-        elif t is not None and _same_format(e.path.suffix, t[1]):
-            status = f"Already {KIND_LABEL.get(e.kind, e.kind)}"
+        elif t is not None and already(e, t):
+            status = f"Already {already(e, t)}"
         elif self.output.currentData() == "folder" and not self.folder.text().strip():
             status = "Choose an output folder"
         elif e.kind == PDF and t is None:

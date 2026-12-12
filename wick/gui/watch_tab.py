@@ -272,9 +272,7 @@ class WatchTab(Page):
     def add_folder(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Watch a folder", str(Path.home()))
         if d and os.path.normpath(d) not in [str(p) for p in self.folder_paths()]:
-            self._add_item(os.path.normpath(d))
-            self._save()
-            self._restart()
+            self._add_chosen(os.path.normpath(d))
 
     def refresh_suggestions(self) -> None:
         clear_layout(self.suggest_row)
@@ -293,10 +291,19 @@ class WatchTab(Page):
         if p not in [str(x) for x in self.folder_paths()]:
             if preset:
                 self.folder_presets[p] = preset
-            self._add_item(p)
-            self._save()
-            self._restart()
+            self._add_chosen(p)
         self.refresh_suggestions()
+
+    def _add_chosen(self, path: str) -> None:
+        """A folder someone chose. The first one also starts watching: adding it and then finding that nothing
+        happened (the switch, off, was elsewhere on the page) is what people ran into."""
+        first = not self.folder_paths()
+        self._add_item(path)
+        self._save()
+        if first and not self.watching:
+            self.switch.setChecked(True)
+        else:
+            self._restart()
 
     def remove_folder(self) -> None:
         for item in self.folders.selectedItems():

@@ -272,3 +272,24 @@ def test_convert_presets_from_the_page_and_the_context_menu(win, tmp_path, monke
     assert "Web pictures" not in convert_presets.load(conv.qs)
     conv.originals.setCurrentIndex(conv.originals.findData("keep"))
     conv.clear()
+
+
+def test_what_is_already_in_the_chosen_format_and_keeping_larger_results(win):
+    """An HEVC MP4 isn't "already" an H.264 MP4: it was skipped as "Already Video" when someone chose H.264 so it
+    would play everywhere. And a format chosen is kept even when it's larger (JPEG to PNG almost always is)."""
+    from pathlib import Path
+
+    from wick.formats import PICTURE, VIDEO
+    from wick.gui.convert_tab import already
+    from wick.probe import VideoInfo
+    from wick.scanner import FileEntry
+
+    def clip(codec: str) -> FileEntry:
+        return FileEntry(Path("clip.mp4"), 1, VIDEO, 0, video=VideoInfo(codec, 1920, 1080, "yuv420p", 30, 10, 1, 0))
+
+    assert already(clip("hevc"), ("mp4_h264", ".mp4")) == ""
+    assert already(clip("h264"), ("mp4_h264", ".mp4")) == "H.264 MP4"
+    assert already(clip("hevc"), ("mp4_hevc", ".mp4")) == "HEVC MP4"
+    photo = FileEntry(Path("a.jpeg"), 1, PICTURE, 0)
+    assert already(photo, ("jpeg", ".jpg")) == "JPEG" and already(photo, ("png", ".png")) == ""
+    assert not win.converter.smaller.isChecked() and not win.converter.opts().only_if_smaller

@@ -124,7 +124,7 @@ def main(out: Path, home: Path | None = None) -> None:
     app = QApplication.instance() or QApplication([])
     qs = QSettings(os.environ["WICK_SETTINGS_FILE"], QSettings.IniFormat)
     for key, value in {"home/auto_analyze": False, "welcome_done": True, "tradeoff/asked": True,
-                       "support/asked": True}.items():
+                       "photo_format/asked": True, "support/asked": True}.items():
         qs.setValue(key, value)
     qs.sync()
 

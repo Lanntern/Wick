@@ -186,7 +186,7 @@ class ConvertOptions:
     video_target: str = "mp4_h264"  # VIDEO_TARGETS key or "none"
     quality: int = 90              # lossy image quality
     lossless: bool = False         # WebP / JPEG XL lossless
-    only_if_smaller: bool = True
+    only_if_smaller: bool = False  # (a format someone asked for is what they want, even if it's larger)
     audio_target: str = "mp3"      # AUDIO_TARGETS key or "none"
     document_target: str = "docx"  # DOCUMENT_TARGETS key or "none"
     max_side: int = 0              # images: longest side in pixels (0 = keep; never enlarged)

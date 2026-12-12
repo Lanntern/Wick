@@ -56,6 +56,16 @@ class MetaSummary:
     def anything(self) -> bool:
         return bool(self.gps or self.camera or self.taken or self.people or self.software or self.other)
 
+    def removed_by(self, policy: str) -> bool:
+        """Would ``policy`` (metadata.filter_exif) take anything out of this file?"""
+        if policy == "strip_gps":
+            return bool(self.gps)
+        if policy == "strip_private":
+            return bool(self.gps or self.camera or self.people or self.software)
+        if policy == "strip_all_keep_date":
+            return bool(self.gps or self.camera or self.people or self.software or self.other)
+        return self.anything
+
     def describe(self) -> str:
         parts = []
         if self.gps:

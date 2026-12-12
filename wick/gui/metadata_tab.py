@@ -30,6 +30,9 @@ SHOW_CHOICES = [("All files", "all"), ("With location", "gps"), ("With personal 
                 ("With any metadata", "any")]
 POLICIES = [("Location", "strip_gps"), ("Location and personal info", "strip_private"),
             ("Everything except the date taken", "strip_all_keep_date"), ("Everything", "strip_all")]
+# What a file without anything the chosen removal takes out says.
+NOTHING_TO_REMOVE = {"strip_gps": "No location to remove", "strip_private": "No location or personal info",
+                     "strip_all_keep_date": "Only the date taken, which is kept"}
 OUTPUTS = [(f"Replace originals ({BIN_NAME}, can be undone)", "replace"), ("Save with a new name", "suffix")]
 
 
@@ -78,14 +81,21 @@ class MetadataTab(FileJobPage):
         self.show_filter = QComboBox()
         for label, value in SHOW_CHOICES:
             self.show_filter.addItem(label, value)
-        self.show_filter.setCurrentIndex(max(0, self.show_filter.findData(stored(qs, "meta/show", "all"))))
+        # (files that have nothing to remove are listed only when asked for: "All files")
+        self.show_filter.setCurrentIndex(max(0, self.show_filter.findData(stored(qs, "meta/show", "any"))))
         self.show_filter.setToolTip("Look through a folder and list the files that reveal something about you.")
         self.show_filter.currentIndexChanged.connect(self._filter_changed)
         card.lay.addLayout(option_row(("Show", self.show_filter), ("Remove", self.policy), ("Save", self.output),
                                       ("", self.dates)))
         self.policy.currentIndexChanged.connect(self._changed)
+        self.policy.currentIndexChanged.connect(self._policy_changed)
         self.output.currentIndexChanged.connect(self._changed)
         self.dates.toggled.connect(self._changed)
+
+    def _policy_changed(self, *_) -> None:
+        """Which files have something to remove depends on what's removed."""
+        if self.entries and not self.busy():
+            self.refresh_rows()
 
     def _filter_changed(self, *_) -> None:
         self.qs.setValue("meta/show", self.show_filter.currentData())
@@ -140,14 +150,16 @@ class MetadataTab(FileJobPage):
             return f"Could not read metadata: {summary.error}"
         if summary is not None and not summary.anything:
             return "No metadata to remove"
+        if summary is not None and not summary.removed_by(self.policy.currentData()):
+            return NOTHING_TO_REMOVE.get(self.policy.currentData(), "Nothing to remove")
         if e.image is not None and e.image.motion:
             return "Motion Photo. Editing its metadata would detach the video inside."
         return "Can't edit without re-encoding"
 
     def plan(self, e: FileEntry) -> Plan | None:
         summary = self.summaries.get(id(e))
-        if summary is not None and (summary.error or not summary.anything):
-            return None
+        if summary is not None and (summary.error or not summary.removed_by(self.policy.currentData())):
+            return None                                  # (nothing that the chosen removal takes out)
         if metaclean.kind_of(e.path) not in metaclean.EDITABLE or (e.image is not None and e.image.motion):
             return None
         return Plan(True, "metadata", e.path.suffix.lower(), route="metadata")

@@ -35,6 +35,32 @@ def test_watch_folder_uses_its_preset(win, tmp_path):
     assert str(folder) not in win.qsettings.value("watch_presets", "", str)
 
 
+
+def test_adding_the_first_watch_folder_starts_watching(win, tmp_path, monkeypatch):
+    """The switch is off until there's a folder, and sits apart from Add Folder: people added a folder and nothing
+    happened. Later folders leave it as it is (off if it was turned off)."""
+    from PySide6.QtWidgets import QFileDialog
+
+    watch = win.watch
+    while watch.folders.count():
+        watch.folders.item(0).setSelected(True)
+        watch.remove_folder()
+    assert not watch.watching
+    first, second = tmp_path / "Inbox", tmp_path / "Screens"
+    first.mkdir()
+    second.mkdir()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a, **k: str(first))
+    watch.add_folder()
+    assert watch.watching
+    watch.switch.setChecked(False)
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a, **k: str(second))
+    watch.add_folder()
+    assert not watch.watching and watch.folders.count() == 2
+    while watch.folders.count():
+        watch.folders.item(0).setSelected(True)
+        watch.remove_folder()
+
+
 def test_settings_page_data_and_diagnostics(win, no_dialogs):
     from PySide6.QtWidgets import QApplication
 

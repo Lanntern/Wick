@@ -53,6 +53,7 @@ from .file_model import (
 from .filelist import ListPlaceholder, click_to_check, file_menu, keyboard_list, open_file
 from .header import Header, header_of
 from .jobstatus import JobStatus, PauseControl, ResumeBanner
+from .prefs import stored
 from .preview import PreviewDialog
 from .settings_panel import BIN_NAME, SettingsPanel
 from .style import Size, Space, Type, safe_filter, text_scale
@@ -338,6 +339,7 @@ class CompressTab(QWidget):
             shown.append(col)
         for col in HIDE_ORDER:
             self.table.setColumnHidden(col, col not in shown)
+        self.model.set_folder_in_name(C_FOLDER not in shown)
         # Name takes the room the window gives (columns keep the widths they were dragged to).
         h = header_of(self.table)
         middle = sum(
@@ -781,6 +783,30 @@ class CompressTab(QWidget):
         self.exclude_selected(include=True)
 
     # ------------------------------------------------------------------ job
+    PHOTO_FORMAT_ASKED = "photo_format/asked"
+
+    def _ask_photo_format(self, items) -> bool:
+        """Once, the first time pictures are compressed: JPEG XL or WebP? True if the answer changed the format
+        (the list is then planned again)."""
+        from .. import photo_format
+
+        qs = self.win.qsettings
+        current = self.panel.settings()
+        if stored(qs, self.PHOTO_FORMAT_ASKED, False) or not photo_format.worth_asking(current) \
+                or not any(p.target_ext in (".jxl", ".webp") for _, p in items):
+            return False
+        from .photo_format_dialog import PhotoFormatDialog
+
+        dlg = PhotoFormatDialog(self)
+        dlg.exec()
+        qs.setValue(self.PHOTO_FORMAT_ASKED, True)
+        chosen = photo_format.apply(dlg.choice(), self.panel.settings())
+        if all(getattr(chosen, k) == getattr(current, k) for k in photo_format.KEYS):
+            return False
+        self.panel.load(chosen)
+        self._replan()
+        return True
+
     def start_job(self, confirm: bool = True, items=None, settings=None) -> bool:
         """Compress the selected files (or ``items`` with ``settings``, e.g. one file from the preview)."""
         if self._replan_timer.isActive() and not self.busy():
@@ -789,6 +815,10 @@ class CompressTab(QWidget):
         items = self.model.selected_items() if items is None else items
         if not items or self.busy():
             return False
+        if confirm and settings is None and self._ask_photo_format(items):
+            items = self.model.selected_items()          # (planned again for the format chosen)
+            if not items:
+                return False
         s = settings or self.panel.settings()
         needed = {"ffmpeg", "ffprobe"} if any(e.kind in (VIDEO, AUDIO) for e, _ in items) else set()
         if any(p.route.startswith("jxl") for _, p in items):

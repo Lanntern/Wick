@@ -60,6 +60,7 @@ def win(tmp_path_factory):
     qs.setValue("home/auto_analyze", False)  # don't scan the real Pictures folder
     qs.setValue("welcome_done", True)        # (the welcome has its own test)
     qs.setValue("tradeoff/asked", True)      # (so has the speed-or-size question)
+    qs.setValue("photo_format/asked", True)  # (and JPEG XL or WebP)
     qs.sync()
     del qs
 
