@@ -57,14 +57,37 @@ jobs:
           --ignore=tests/gui --ignore=tests/test_layout.py --ignore=tests/test_style.py
       - name: Test GUI and layouts
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        timeout-minutes: 12
+        timeout-minutes: 20       # (the checked allocators below make the run slower)
         env:
           QT_QPA_PLATFORM: offscreen
+          # An intermittent segfault here surfaced inside SQLite on a scan thread, with every use of the index
+          # connection locked: memory damaged elsewhere is the likelier cause. These make such damage fail where
+          # it happens: Python's debug allocator (guard bytes, freed memory overwritten) and macOS's (freed memory
+          # scribbled, guard pages after large blocks). The crash report saved below has the native stack.
+          PYTHONMALLOC: debug
+          MallocScribble: "1"
+          MallocGuardEdges: "1"
         run: >-
           python -u -m pytest -v -ra --durations=25
           --timeout=300 --timeout-method=thread -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=True
           --junitxml=test-results/gui.xml
           tests/gui tests/test_layout.py tests/test_style.py
+      - name: Keep crash reports
+        if: failure()
+        run: |
+          mkdir -p crash-reports
+          find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -maxdepth 1 \
+            \( -iname 'python*' -o -iname 'pytest*' \) -newer requirements.txt \
+            -exec cp {} crash-reports/ \; 2>/dev/null || true
+          ls -l crash-reports
+      - name: Upload crash reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: crash-reports-macos
+          path: crash-reports/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Keep test reports
         if: always()
         uses: actions/upload-artifact@v7
