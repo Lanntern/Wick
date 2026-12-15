@@ -979,3 +979,16 @@ def test_header_buttons_show_their_labels_whenever_they_fit(win):
     finally:
         win.resize(1440, 900)
     assert seen == {True, False}          # (both happened in this range of widths)
+
+
+def test_a_page_out_of_sight_never_holds_the_window_wider(win):
+    """The Compress page holds the drop area and the file list; the list's toolbar is fitted to the window only
+    while it's shown, so out of sight it kept every label and (at large text sizes) held the page wider than the
+    window. The stack takes its size from the page it shows."""
+    page = win.compress
+    win.go_to(page)
+    page.clear()
+    assert page.stack.currentWidget() is page.drop
+    assert page.stack.minimumSizeHint().width() == page.drop.minimumSizeHint().width()
+    hidden = page.stack.widget(1)
+    assert hidden.minimumSizeHint().width() > page.drop.minimumSizeHint().width()   # (what it used to take)

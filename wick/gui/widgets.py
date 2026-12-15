@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -529,6 +530,23 @@ def clear_layout(layout: QLayout) -> None:
         w = item.widget() if item is not None else None
         if w is not None:
             w.deleteLater()
+
+
+class ShownPageStack(QStackedWidget):
+    """A stack of pages sized by the one it shows: a page out of sight (a file list whose toolbar hasn't been fitted
+    to the window yet, as that happens only while it's visible) never holds the window wider than it is."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.currentChanged.connect(lambda _i: self.updateGeometry())
+
+    def sizeHint(self) -> QSize:
+        w = self.currentWidget()
+        return w.sizeHint() if w is not None else super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        w = self.currentWidget()
+        return w.minimumSizeHint() if w is not None else super().minimumSizeHint()
 
 
 def available_width(w: QWidget, within: type[QScrollArea] | None = None) -> int:
