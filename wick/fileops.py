@@ -7,12 +7,15 @@ import os
 import secrets
 import shutil
 import sys
+import threading
 import time
+from collections.abc import Callable
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
-from typing import cast
+from typing import Any, TypeVar, cast
 
-from . import IS_WINDOWS
+from . import IS_WINDOWS, walk
 from .formats import TEMP_PREFIX
 
 BIN_NAME = "Recycle Bin" if sys.platform == "win32" else "Trash"     # what the person's system calls it
@@ -26,6 +29,150 @@ def temp_name(directory: Path, suffix: str, tag: str = "") -> Path:
     non-ASCII folder or user names (å, ä, ö...) can never trip them up.
     """
     return directory / f"{TEMP_PREFIX}{secrets.token_hex(6)}{tag}{suffix}"
+
+
+# ---------------------------------------------------------------- the work folder
+
+# Encoders run in a restricted worker (sandbox.py), which on Windows has low integrity and so can't write beside
+# your files. Each file's job gets a hidden folder beside the original that the worker may write to: the encoders'
+# temp files go there, and Wick moves the verified result out (a rename: the same drive, so nothing is copied).
+WORK_PREFIX = f"{TEMP_PREFIX}work-"
+T = TypeVar("T")
+_work = threading.local()
+
+
+@contextmanager
+def working_beside(original: Path):
+    """The job on ``original``: temp files for its folder (``work_name``, ``work_dir``) go to a work folder, made
+    when first needed and removed, with whatever is left in it, when the job ends."""
+    previous = getattr(_work, "job", None)
+    job: list[Path | None] = [original.parent, None]
+    _work.job = job
+    try:
+        yield
+    finally:
+        _work.job = previous
+        if job[1] is not None:
+            shutil.rmtree(job[1], ignore_errors=True)
+
+
+def in_same_job(fn: Callable[..., T]) -> Callable[..., T]:
+    """``fn`` to run on another thread (a video's parts, several at a time) as part of this thread's job: the same
+    work folder, and its programs in a worker too."""
+    job = getattr(_work, "job", None)
+
+    def run(*args: Any, **kwargs: Any) -> T:
+        previous = getattr(_work, "job", None)
+        _work.job = job
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _work.job = previous
+    return run
+
+
+def work_dir(directory: Path) -> Path:
+    """Where temp files for ``directory`` go: the job's work folder when ``directory`` is the folder of the file
+    being worked on (working_beside), else ``directory`` itself."""
+    job = getattr(_work, "job", None)
+    if job is None or not _same_path(directory, job[0]):
+        return directory
+    with _work_lock:                    # (one folder, whichever of the job's threads asks first)
+        return _made_work_dir(job)
+
+
+_work_lock = threading.Lock()
+
+
+def _made_work_dir(job: list[Path | None]) -> Path:
+    directory = cast(Path, job[0])
+    if job[1] is None:
+        folder = directory / f"{WORK_PREFIX}{secrets.token_hex(6)}"
+        folder.mkdir()
+        try:
+            open_to_workers(folder)
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        job[1] = folder
+    return cast(Path, job[1])
+
+
+def work_name(directory: Path, suffix: str, tag: str = "") -> Path:
+    """temp_name, in the job's work folder when ``directory`` is the folder of the file being worked on."""
+    return temp_name(work_dir(directory), suffix, tag)
+
+
+def scratch_dir() -> Path | None:
+    """The job's work folder for a temporary folder of its own (tempfile's ``dir``), or None outside a job (the
+    system's temp folder)."""
+    job = getattr(_work, "job", None)
+    return None if job is None else work_dir(cast(Path, job[0]))
+
+
+def in_job() -> bool:
+    """Is a file being worked on, on this thread (working_beside)? Its tools then run in a worker."""
+    return getattr(_work, "job", None) is not None
+
+
+_LOW_WRITABLE = "S:(ML;OICI;NW;;;LW)"     # low integrity, inherited by what's made inside: the worker may write
+_MEDIUM = "S:(ML;;NW;;;ME)"              # medium: as any file of yours (no low-integrity process may change it)
+
+
+def open_to_workers(folder: Path) -> None:
+    """Let the restricted worker write in ``folder`` (made by Wick): on Windows, label it low integrity (what's
+    made inside inherits that); hidden. Elsewhere the worker's limits don't cover writing, so only hidden."""
+    if not IS_WINDOWS:
+        return
+    import ctypes
+
+    ctypes.windll.kernel32.SetFileAttributesW(str(folder), 0x2)  # HIDDEN
+    _set_label(folder, _LOW_WRITABLE)
+
+
+def trusted_again(path: Path) -> None:
+    """A result the worker made (labelled low integrity, from its work folder) becomes an ordinary file of yours:
+    labelled medium, so no low-integrity process can change it. A folder's contents too. Done before it's moved
+    out and again once it's in place (no label is inherited there). Nothing to do elsewhere."""
+    if not IS_WINDOWS:
+        return
+    if path.is_dir():
+        for folder in walk.folders([path]):        # (links aren't followed: only what's in it is relabelled)
+            for e in folder.entries:
+                _set_label(Path(e.path), _MEDIUM)
+    _set_label(path, _MEDIUM)
+
+
+def _set_label(path: Path, sddl: str) -> None:  # pragma: no cover - Windows
+    """Set the mandatory integrity label of a file or folder (Wick may set any level up to its own)."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    adv.GetSecurityDescriptorSacl.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL),
+                                              ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL)]
+    adv.SetNamedSecurityInfoW.argtypes = [wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p,
+                                          ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    adv.SetNamedSecurityInfoW.restype = wintypes.DWORD
+    k32.LocalFree.argtypes = [ctypes.c_void_p]
+    sd = ctypes.c_void_p()
+    if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(sd), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        present, defaulted, sacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+        if not adv.GetSecurityDescriptorSacl(sd, ctypes.byref(present), ctypes.byref(sacl), ctypes.byref(defaulted)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION (labels inherited from where it is now are worked out again)
+        err = adv.SetNamedSecurityInfoW(str(path), 1, 0x10, None, None, None, sacl)
+        if err:
+            raise ctypes.WinError(err)
+    finally:
+        k32.LocalFree(sd)
 
 
 def link_or_copy(src: Path, dst: Path) -> None:

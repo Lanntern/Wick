@@ -30,6 +30,8 @@ from .fileops import (
     remove_quietly,
     temp_name,
     trash_available,
+    trusted_again,
+    working_beside,
     write_zone_mark,
 )
 from .formats import ARCHIVE, AUDIO, COMIC, DOC, DOCUMENT, FONT, JPEG, KIND_LABEL, PDF, VIDEO, human, plural
@@ -205,6 +207,7 @@ def place_output(entry: FileEntry, st: os.stat_result, tmp: Path, dest: Path, s:
     """
     src = entry.path
     _unchanged(src, st)                     # (it isn't a copy of what's there now any more)
+    trusted_again(tmp)                      # (made by the restricted worker: from now on an ordinary file of yours)
     new_size = _size(tmp)
     zone_mark = read_zone_mark(src)         # (before the original goes to the bin)
     steps.report(f"Moving the original to the {BIN_NAME}" if s.output_mode == "replace" else "Saving the result")
@@ -239,6 +242,10 @@ def place_output(entry: FileEntry, st: os.stat_result, tmp: Path, dest: Path, s:
         if writer is not None:
             _void(writer, [r for r in written if r is not keep])
         raise
+    try:
+        trusted_again(dest)                 # (again where it is now: nothing low-integrity is inherited there)
+    except OSError as e:
+        log.warning("%s: its integrity label couldn't be checked again (%s)", dest, e)
     if not dest.is_dir():
         write_zone_mark(dest, zone_mark)
     notify_shell(created=[] if dest == src else [dest], updated=[dest] if dest == src else [],
@@ -429,6 +436,14 @@ def process_file(
     cancel: threading.Event | None = None,
     on_progress: Callable[[float], None] | None = None,
 ) -> FileResult:
+    """Compress one file: made in a work folder beside it by encoders in a restricted worker (working_beside),
+    checked, then put in place (place_output)."""
+    with working_beside(entry.path):
+        return _process_file(entry, plan, s, writer, cancel, on_progress)
+
+
+def _process_file(entry: FileEntry, plan: Plan, s: Settings, writer: journal.RunWriter | None,
+                  cancel: threading.Event | None, on_progress: Callable[[float], None] | None) -> FileResult:
     src = entry.path
     try:
         st = os.stat(src)
@@ -481,9 +496,11 @@ def process_file(
 
 
 def _guarded(entry: FileEntry, fn) -> FileResult:
-    """Shared error handling for the convert/metadata processors."""
+    """Shared error handling for the convert/metadata processors (each file's work in a work folder beside it, as
+    process_file)."""
     try:
-        return cast("FileResult", fn())
+        with working_beside(entry.path):
+            return cast("FileResult", fn())
     except tools.Cancelled:
         return FileResult(entry, CANCELLED, "Cancelled; original kept")
     except ChangedWhileWorking as e:

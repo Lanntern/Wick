@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 from . import powershell, tools
+from .fileops import scratch_dir
 
 # Extension -> the Microsoft Office app that opens it.
 OFFICE_EXTS = {
@@ -106,12 +107,13 @@ def to_pdf(src: Path, dest: Path, timeout: float = 600) -> str:
         soffice = libreoffice()
         if soffice is None:
             raise tools.ToolMissing("LibreOffice")
-        work = Path(tempfile.mkdtemp(prefix="wick-office-"))
+        work = Path(tempfile.mkdtemp(prefix="wick-office-", dir=scratch_dir()))
         try:
             profile = (work / "profile").as_uri()      # (its own profile: works while LibreOffice is open too)
             proc = tools.run([soffice, "--headless", "--norestore", "--nolockcheck",
                               f"-env:UserInstallation={profile}", "--convert-to", "pdf", "--outdir",
-                              str(work / "out"), str(src)], timeout=timeout, check=False)
+                              str(work / "out"), str(src)], timeout=timeout, check=False,
+                             in_wick=True)    # (it starts helper processes and windows a worker doesn't allow)
             made = work / "out" / (src.stem + ".pdf")
             if not made.exists():
                 raise RuntimeError("LibreOffice couldn't make the PDF: "

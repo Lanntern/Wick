@@ -20,7 +20,6 @@ import math
 import os
 import re
 import shutil
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -28,7 +27,7 @@ from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from . import steps, tools
-from .fileops import remove_quietly
+from .fileops import in_same_job, open_to_workers, remove_quietly
 from .formats import plural
 from .probe import VideoInfo, probe_video
 from .scanner import PARTS_PREFIX
@@ -181,13 +180,6 @@ def parts_folder(src: Path, s: VideoSettings, encoder: str, grain: int) -> Path:
     return src.parent / (PARTS_PREFIX + hashlib.sha256(key.encode()).hexdigest()[:16])
 
 
-def _hide(folder: Path) -> None:
-    if sys.platform == "win32":
-        import ctypes
-
-        ctypes.windll.kernel32.SetFileAttributesW(str(folder), 0x2)  # HIDDEN
-
-
 # ---------------------------------------------------------------- encoding
 def encode(src: Path, out: Path, info: VideoInfo, s: VideoSettings, encoder: str, grain: int,
            on_progress: Callable[[float], None] | None = None,
@@ -217,7 +209,7 @@ class _SceneEncode:
         prune()
         self.folder = parts_folder(src, s, encoder, grain)
         self.folder.mkdir(exist_ok=True)
-        _hide(self.folder)
+        open_to_workers(self.folder)         # (hidden; the restricted worker that encodes the parts writes here)
         _note_folder(self.folder)
         self.state_path = self.folder / "parts.json"
         try:
@@ -319,6 +311,7 @@ class _SceneEncode:
                 self.progress[i] = f
             self.report()
 
+        remove_quietly(tmp)                   # (one left by a stopped job: the worker may not be able to replace it)
         tools.run_ffmpeg_progress(build_args(self.src, tmp, self.info, self.s, self.encoder, q,
                                              segment=self._segment(i), grain=level, threads=self.threads),
                                   self.lengths[i], moved, self.stop)
@@ -366,7 +359,7 @@ class _SceneEncode:
         while pending or running:
             paused = self.pause is not None and self.pause.is_set()
             while pending and len(running) < self.workers and not paused and not self.stop.is_set():
-                running.add(pool.submit(self.one, pending.pop(0)))
+                running.add(pool.submit(in_same_job(self.one), pending.pop(0)))
             if paused and pending:
                 done = len(self.parts) - len(pending) - len(running)
                 now = (f"Paused: {done} of {len(self.parts)} parts done" + (
@@ -405,6 +398,7 @@ class _SceneEncode:
             + (f"duration {starts[i + 1] - starts[i]:.6f}\n" if i + 1 < n else "")
             for i in range(n)), "utf-8")
         joined = self.folder / "joined.mkv"
+        remove_quietly(joined)
         ffmpeg = tools.require("ffmpeg")
         tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-y", "-f", "concat", "-safe", "0", "-i",
                    str(listing), "-c", "copy", str(joined)], timeout=3600)

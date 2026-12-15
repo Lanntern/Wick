@@ -18,7 +18,7 @@ from typing import Any
 
 from . import audio, icons, steps, tools
 from . import metadata as md
-from .fileops import link_or_copy, remove_quietly, temp_name
+from .fileops import link_or_copy, remove_quietly, scratch_dir, work_name
 from .formats import (
     ARCHIVE,
     AUDIO,
@@ -343,7 +343,7 @@ def convert_image(src: Path, kind: str, info, target: str, opts: ConvertOptions,
     if kind == HEIC or target == "heic":
         register_heif()
     plan = Plan(True, target_ext=ext, route="convert", lossless=bool(opts.lossless and lossless_ok))
-    ctx = Ctx(src, kind, info, plan, s, temp_name(src.parent, ext))
+    ctx = Ctx(src, kind, info, plan, s, work_name(src.parent, ext))
     with building(ctx):
         ctx.staged = ctx.tmp(src.suffix.lower(), "-in")
         link_or_copy(src, ctx.staged)
@@ -506,7 +506,7 @@ def _turn_jpeg(src: Path, opts: ConvertOptions) -> Path:
             ex.load(md.EXIF_HEADER + meta.exif)
         ex[md.ORIENTATION] = after
         exif = md._strip_header(ex.tobytes())
-    out = temp_name(src.parent, src.suffix.lower() or ".jpg")
+    out = work_name(src.parent, src.suffix.lower() or ".jpg")
     try:
         new = md.jpeg_write_meta(data, md.Meta(exif, meta.xmp, meta.icc), drop_other=False)
         out.write_bytes(new)
@@ -550,7 +550,7 @@ def turn_video(src: Path, opts: ConvertOptions, cancel: threading.Event | None =
     before = video_rotation(src)
     ccw = (before - opts.turn) % 360
     ccw = ccw - 360 if ccw > 180 else ccw
-    out = temp_name(src.parent, src.suffix.lower())
+    out = work_name(src.parent, src.suffix.lower())
     ffmpeg = tools.require("ffmpeg")
     args = [ffmpeg, *tools.FFMPEG_QUIET, "-y", "-display_rotation:v:0", str(ccw)]
     if opts.flip == "h":
@@ -816,7 +816,7 @@ def convert_video(src: Path, info: VideoInfo, target: str, s: Settings,
     from .video import build_args, check_quality_budget, measure, measures_quality, smart_quality, source_rate_limit, verify_video
     from .video_encoders import choose_encoder
 
-    out = temp_name(src.parent, VIDEO_TARGETS[target][1])
+    out = work_name(src.parent, VIDEO_TARGETS[target][1])
     try:
         codec = VIDEO_TARGETS[target][2]
         if codec in ("av1", "hevc"):
@@ -886,7 +886,7 @@ def video_to_animation(src: Path, info: VideoInfo, target: str, opts: ConvertOpt
     sized = dataclasses.replace(s, video_max_height=opts.video_height or ANIMATION_HEIGHT)
     w, h = sized.video_target_size(info.width, info.height)
     fps = min(opts.video_fps or ANIMATION_FPS[target], info.fps or 30)
-    out = temp_name(src.parent, VIDEO_TARGETS[target][1])
+    out = work_name(src.parent, VIDEO_TARGETS[target][1])
     ffmpeg = tools.require("ffmpeg")
     base = [ffmpeg, *tools.FFMPEG_JOB,
             "-i", str(src), "-an", "-sn", "-map_metadata", "-1"]
@@ -941,8 +941,8 @@ def animation_to_video(src: Path, opts: ConvertOptions, on_progress: Callable[[f
         bg.alpha_composite(f)
         img = bg.convert("RGB")
         flat.append(img.resize((w, h), Image.Resampling.LANCZOS) if img.size != (w, h) else img)
-    apng = temp_name(src.parent, ".png", "-anim")
-    out = temp_name(src.parent, ".mp4")
+    apng = work_name(src.parent, ".png", "-anim")
+    out = work_name(src.parent, ".mp4")
     try:
         steps.report("Making the video")
         flat[0].save(apng, "PNG", save_all=True, append_images=flat[1:], duration=durations, loop=0,
@@ -980,7 +980,7 @@ def extract_audio(src: Path, target: str, opts: ConvertOptions, s: Settings,
     fmt = target.split("_", 1)[1]
     changes = (opts.audio_kbps and fmt not in LOSSLESS_AUDIO) or opts.channels or opts.sample_rate
     if not changes and info.codec in _COPYABLE.get(fmt, ()):
-        out = temp_name(src.parent, VIDEO_TARGETS[target][1])
+        out = work_name(src.parent, VIDEO_TARGETS[target][1])
         ffmpeg = tools.require("ffmpeg")
         try:
             steps.report("Copying the sound out")
@@ -1014,7 +1014,7 @@ def convert_pdf(src: Path, target: str, opts: ConvertOptions,
             on_progress(done / total)
 
     ext = PDF_TARGETS[target][1]
-    out = temp_name(src.parent, ext, "-pages" if not ext else "")
+    out = work_name(src.parent, ext, "-pages" if not ext else "")
     try:
         if target in ("png", "jpeg"):
             steps.report("Drawing the pages")
@@ -1044,7 +1044,7 @@ def convert_archive(src: Path, target: str, on_progress: Callable[[float], None]
                     cancel: threading.Event | None = None) -> Path:
     from . import archives
 
-    out = temp_name(src.parent, ARCHIVE_TARGETS[target][1])
+    out = work_name(src.parent, ARCHIVE_TARGETS[target][1])
     try:
         steps.report("Repacking the archive")
         archives.repack(src, out, target, on_progress, cancel)
@@ -1057,7 +1057,7 @@ def convert_archive(src: Path, target: str, on_progress: Callable[[float], None]
 def convert_font(src: Path, target: str, opts: ConvertOptions) -> Path:
     from . import fonts
 
-    out = temp_name(src.parent, fonts.target_ext(src, target))
+    out = work_name(src.parent, fonts.target_ext(src, target))
     try:
         steps.report("Converting the font")
         fonts.convert(src, out, target, opts.font_latin)
@@ -1132,8 +1132,8 @@ def convert_comic(src: Path, opts: ConvertOptions, on_progress: Callable[[float]
 
     from . import pdftools
 
-    work = Path(tempfile.mkdtemp(prefix="wick-comic-"))
-    out = temp_name(src.parent, ".pdf")
+    work = Path(tempfile.mkdtemp(prefix="wick-comic-", dir=scratch_dir()))
+    out = work_name(src.parent, ".pdf")
     try:
         steps.report("Reading the pages")
         pages = comic_pages(src, work)
@@ -1170,7 +1170,7 @@ def _convert_document(src: Path, target: str) -> Path:
     if target == "pdf":
         from . import office
 
-        out = temp_name(src.parent, ".pdf")
+        out = work_name(src.parent, ".pdf")
         middle = None
         try:
             source = src
@@ -1190,8 +1190,10 @@ def _convert_document(src: Path, target: str) -> Path:
     if pandoc is None:
         raise tools.ToolMissing("pandoc")
     reader = PANDOC_INPUTS[src.suffix.lower()]
-    out = temp_name(src.parent, ext)
-    args = [pandoc, src.name, "-f", reader, "-t", writer, "-o", out.name, "--sandbox"]
+    out = work_name(src.parent, ext)
+    staged = work_name(src.parent, src.suffix.lower(), "-in")     # (beside the output: Pandoc gets bare names)
+    link_or_copy(src, staged)
+    args = [pandoc, staged.name, "-f", reader, "-t", writer, "-o", out.name, "--sandbox"]
     if writer in ("html5", "rtf", "plain", "gfm"):
         args.append("--standalone")
     if writer in ("html5", "epub3"):
@@ -1199,7 +1201,7 @@ def _convert_document(src: Path, target: str) -> Path:
     try:
         steps.report("Converting to " + label.split(" (")[0])
         try:
-            tools.run(args, cwd=src.parent, timeout=1800)
+            tools.run(args, cwd=out.parent, timeout=1800)
         except tools.ToolError as e:
             if "Could not find data file" in str(e):     # (distribution builds keep these outside the program)
                 raise RuntimeError("This Pandoc can't convert without reaching outside the document. Pandoc's "
@@ -1222,6 +1224,8 @@ def _convert_document(src: Path, target: str) -> Path:
     except BaseException:
         remove_quietly(out)
         raise
+    finally:
+        remove_quietly(staged)
 
 
 # ================================================================ audio
@@ -1241,7 +1245,7 @@ def convert_audio(src: Path, info, target: str, s: Settings,
                                    plain, on_progress, cancel, kbps=o.audio_kbps, rate=rate, channels=channels)
     ffmpeg = tools.require("ffmpeg")
     codec = "pcm_s24le" if info.bits > 16 else "pcm_s16le"
-    out = temp_name(src.parent, ".wav")
+    out = work_name(src.parent, ".wav")
     try:
         change = (["-ac", str(channels)] if channels else []) + (["-ar", str(rate)] if rate else [])
         tools.run_ffmpeg_progress([ffmpeg, *tools.FFMPEG_JOB, "-i", str(src), "-map", f"0:{info.audio_index}",

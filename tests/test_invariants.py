@@ -1,9 +1,10 @@
 """Invariants the code relies on without saying so, checked exhaustively where the space is small.
 
-The core one is placing a result (engine.place_output). Every file-system and journal step it takes can fail
+The core one is placing a result (engine.place_output), made in a job's work folder. Every file-system, journal and
+relabelling step it takes can fail
 (OSError) or the process can stop there (a crash). Each configuration runs with every subset of up to three failing
 steps and with a crash at each step. After every run:
-- the original is somewhere on disk, unless it was deleted for good on purpose and the run succeeded;
+- the original is somewhere on disk, unless it was deleted for good on purpose and the result is in its place;
 - a file that Save As overwrote is somewhere on disk too;
 - a failure that says "original kept" means the original is at its place, unchanged;
 - no live journal record describes a change that didn't happen;
@@ -32,7 +33,7 @@ from wick.scanner import FileEntry
 from wick.settings import Settings
 
 ORIG, RESULT, OTHER = b"ORIGINAL", b"RESULT", b"OTHER-FILE"
-STEPS = 9            # faults go into the first STEPS steps (no configuration takes more)
+STEPS = 11           # faults go into the first STEPS steps (no configuration takes more)
 MAX_FAULTS = 3
 
 
@@ -101,6 +102,9 @@ class World:
             raise FileExistsError(str(item.original))
         os.rename(item.data_path, item.original)
 
+    def relabel(self, p):
+        self.faults.hit("trusted_again")      # (Windows: the worker's result labelled an ordinary file again)
+
     def mark_undone(self, run_id, original, note):
         self.faults.hit("journal.undo")
         self.undone.append(original)
@@ -146,6 +150,7 @@ def patch_world(monkeypatch):
         monkeypatch.setattr(engine, "trash_restore",
                             types.SimpleNamespace(find_trashed=world.find_trashed, restore=world.restore))
         monkeypatch.setattr(engine, "trash_available", lambda p: has_bin)
+        monkeypatch.setattr(engine, "trusted_again", world.relabel)
         monkeypatch.setattr(engine, "notify_shell", lambda **_: None)
         monkeypatch.setattr(engine, "read_zone_mark", lambda p: None)
         monkeypatch.setattr(engine, "write_zone_mark", lambda p, m: None)
@@ -182,7 +187,9 @@ def _place(root: Path, cfg, faults, patch_world):
     world = World(root, faults)
     src = root / "photo.png"
     src.write_bytes(ORIG)
-    tmp = root / ".wick-tmp.png"
+    work = root / ".cmp-work-test"          # (made by the restricted worker in the job's work folder)
+    work.mkdir()
+    tmp = work / ".wick-tmp.png"
     tmp.write_bytes(RESULT)
     if cfg["mode"] == "replace":
         dest = src if cfg["same"] else root / "photo.webp"
@@ -218,8 +225,9 @@ def _broken(cfg, world, src, dest, outcome, err):
     def at_place():
         return src.exists() and src.read_bytes() == ORIG
 
-    if not found.get(ORIG) and not (outcome == "ok" and cfg["permanent"]):
-        bad.append("original lost")
+    placed = dest.exists() and dest.read_bytes() == RESULT
+    if not found.get(ORIG) and not (cfg["permanent"] and placed and outcome != "error"):
+        bad.append("original lost")       # (deleted for good on purpose only once the result is in its place)
     if cfg["save_as_over"] and not found.get(OTHER):
         bad.append("file Save As overwrote is lost")
     if outcome == "error":

@@ -106,7 +106,7 @@ class VideoBudgetTests(unittest.TestCase):
             src, out = Path(d) / "input.mp4", Path(d) / "temp.mp4"
             src.write_bytes(b"original")
             out.write_bytes(b"partial")
-            with patch.object(convert, "temp_name", return_value=out), \
+            with patch.object(convert, "work_name", return_value=out), \
                     patch.object(video_encoders, "choose_encoder", return_value="libx265"), \
                     patch.object(video, "smart_quality", side_effect=tools.Cancelled):
                 with self.assertRaises(tools.Cancelled):
@@ -320,7 +320,7 @@ def test_smart_quality_needs_every_sample_to_meet_the_target_and_stops_at_the_fi
     monkeypatch.setattr(tools, "require", lambda name: name)
     monkeypatch.setattr(quality, "video_metric", lambda choice="auto": "VMAF")
     monkeypatch.setattr(quality, "score_video_segment", score)
-    monkeypatch.setattr(video, "temp_name", lambda d, ext, tag="": tmp_path / f"s{len(encoded)}{ext}")
+    monkeypatch.setattr(video, "work_name", lambda d, ext, tag="": tmp_path / f"s{len(encoded)}{ext}")
     s = Settings(smart_quality=True, smart_target="high", require_savings=False)
     q, note = video.smart_quality(tmp_path / "in.mp4", info, s, "libx265")
     assert q == 22                                  # (the mean of the three would have allowed 26 or more)

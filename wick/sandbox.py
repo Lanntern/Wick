@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -200,9 +201,11 @@ TOOL_REPLY_MAX = 256 * 1024 * 1024    # what a tool may print (ffprobe's JSON, a
 CANCEL_GRACE = 15.0                   # seconds a worker has to stop a cancelled tool and say so
 
 
-def run_tool(cmd: list[str], cwd: str | None, timeout: float | None, cancel=None) -> tuple[int, bytes, bytes]:
+def run_tool(cmd: list[str], cwd: str | None, timeout: float | None, cancel=None,
+             on_line: Callable[[str], None] | None = None) -> tuple[int, bytes, bytes]:
     """Run a program on files Wick didn't make as a worker's child, so with its restrictions: (exit code, stdout,
-    stderr). Raises tools.Cancelled when ``cancel`` is set, subprocess.TimeoutExpired after ``timeout``, and
+    stderr). ``on_line``: an encode's output lines as they come (ffmpeg's progress; then stdout comes back empty).
+    Raises tools.Cancelled when ``cancel`` is set, subprocess.TimeoutExpired after ``timeout``, and
     DecoderFailed when the worker can't run it (then the caller runs it itself)."""
     from . import tools
 
@@ -211,9 +214,19 @@ def run_tool(cmd: list[str], cwd: str | None, timeout: float | None, cancel=None
         raise DecoderFailed("decoder workers aren't available")
     started = time.monotonic()
     try:
-        w.conn.send_bytes(json.dumps({"fn": "run_tool", "args": [cmd, cwd, timeout or 0]}).encode())
+        w.conn.send_bytes(json.dumps({"fn": "run_tool", "args": [cmd, cwd, timeout or 0, on_line is not None]}).encode())
         cancelled_at = None
-        while not w.conn.poll(0.1):
+        while True:
+            if w.conn.poll(0.1):
+                message = json.loads(w.conn.recv_bytes(1024 * 1024))
+                lines = message.get("out") if isinstance(message, dict) and "ok" not in message else None
+                if lines is None:
+                    break
+                if on_line is not None and isinstance(lines, list):
+                    for line in lines:
+                        if isinstance(line, str):
+                            on_line(line[:200])
+                continue
             if cancelled_at is None and cancel is not None and cancel.is_set():
                 w.conn.send_bytes(b'{"cancel": true}')
                 cancelled_at = time.monotonic()
@@ -221,7 +234,7 @@ def run_tool(cmd: list[str], cwd: str | None, timeout: float | None, cancel=None
                     timeout is not None and time.monotonic() - started > timeout + CANCEL_GRACE)
             if late:
                 raise DecoderCrashed("the worker didn't stop the tool")
-        header = json.loads(w.conn.recv_bytes(64 * 1024))
+        header = message
         if isinstance(header, dict) and header.get("ok") is False:     # (it couldn't start the program)
             _give_back(w)
             raise DecoderFailed(str(header.get("error", "failed"))[:300])

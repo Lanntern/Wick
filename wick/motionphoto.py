@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 from . import video
-from .fileops import remove_quietly, temp_name
+from .fileops import remove_quietly, scratch_dir, work_name
 from .images import NotWorthIt, VerificationFailed
 from .plan import Plan
 
@@ -70,8 +70,8 @@ def convert(src: Path, info, plan, s) -> Path:
     if not length:
         raise NotWorthIt("This Motion Photo's clip isn't stored in a way Wick can rebuild; original kept")
     photo, clip = data[:-length], data[-length:]
-    out = temp_name(src.parent, src.suffix)
-    with tempfile.TemporaryDirectory(prefix="wick-motion-") as folder:
+    out = work_name(src.parent, src.suffix)
+    with tempfile.TemporaryDirectory(prefix="wick-motion-", dir=scratch_dir()) as folder:
         work = Path(folder)
         clip_in = work / "clip.mp4"
         clip_in.write_bytes(clip)
@@ -120,7 +120,7 @@ def _verify(path: Path, original_photo: bytes, clip_len: int) -> None:
     photo = data[:-clip_len]
     if not same_pixels(original_photo[:primary_end(original_photo)], photo[:primary_end(photo)]):
         raise VerificationFailed("The photo looks different")
-    with tempfile.TemporaryDirectory(prefix="wick-motion-check-") as folder:
+    with tempfile.TemporaryDirectory(prefix="wick-motion-check-", dir=scratch_dir()) as folder:
         clip = Path(folder) / "clip.mp4"
         clip.write_bytes(data[-clip_len:])
         if probe_video(clip) is None:

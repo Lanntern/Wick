@@ -21,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import steps, tools
-from .fileops import remove_quietly, temp_name
+from .fileops import remove_quietly, work_name
 from .images import VerificationFailed
 from .log import ignored
 from .plan import Plan
@@ -134,7 +134,7 @@ def cover_metadata(src: Path, info: AudioInfo, folder: Path | None = None) -> Pa
              + struct.pack(">I", len(data)) + data)
     b64 = base64.b64encode(block).decode()
     escaped = b64.replace("\\", "\\\\").replace("=", "\\=").replace(";", "\\;").replace("#", "\\#")
-    meta = temp_name(folder or src.parent, ".txt", "-meta")
+    meta = work_name(folder or src.parent, ".txt", "-meta")
     meta.write_text(";FFMETADATA1\nMETADATA_BLOCK_PICTURE=" + escaped + "\n", encoding="ascii")
     return meta
 
@@ -172,7 +172,7 @@ def small_pictures(src: Path, info: AudioInfo, folder: Path | None = None) -> tu
         data = _cover_bytes(src, info, index)
         new = _smaller(data) if data else data
         if len(new) < len(data):
-            path = temp_name(folder or src.parent, ".png" if new[:4] == b"\x89PNG" else ".jpg", "-cover")
+            path = work_name(folder or src.parent, ".png" if new[:4] == b"\x89PNG" else ".jpg", "-cover")
             path.write_bytes(new)
             out.append((index, path, tags))
             saved += len(data) - len(new)
@@ -489,7 +489,7 @@ def convert_audio(src: Path, info: AudioInfo, plan: Plan, s: AudioSettings,
     mono = s.audio_mono and not channels and identical_channels(src, info, exact=exact)
     if cancel is not None and cancel.is_set():
         raise tools.Cancelled()
-    out = temp_name(src.parent, FORMATS[fmt][0])
+    out = work_name(src.parent, FORMATS[fmt][0])
     meta = cover_metadata(src, info) if fmt == "opus" else None
     pictures, art_saved = small_pictures(src, info) if fmt != "opus" else ([], 0)
     try:
@@ -519,7 +519,7 @@ def convert_audio(src: Path, info: AudioInfo, plan: Plan, s: AudioSettings,
 def _trim(src: Path, info: AudioInfo, plan: Plan) -> Path:
     """Only the tag padding removed; checked: the same sound and the same tags."""
     steps.report("Removing empty space from the tags")
-    out = temp_name(src.parent, src.suffix)
+    out = work_name(src.parent, src.suffix)
     try:
         trim_padding(src, out)
         got = probe_audio(out)
@@ -547,7 +547,7 @@ def _shrink_art(src: Path, info: AudioInfo, plan: Plan, on_progress, cancel) -> 
         for _i, path, _t in pictures:
             remove_quietly(path)
         raise NotWorthIt("The album art is already stored about as small as it gets; original kept")
-    out = temp_name(src.parent, src.suffix)
+    out = work_name(src.parent, src.suffix)
     ffmpeg = tools.require("ffmpeg")
     pic_in, pic_out = _picture_args(pictures, 1)
     args = [ffmpeg, *tools.FFMPEG_JOB,

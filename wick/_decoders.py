@@ -26,6 +26,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -300,10 +301,12 @@ def _linux_end_with_worker() -> None:  # pragma: no cover - runs in the child
     ctypes.CDLL(None).prctl(1, 9)                       # PR_SET_PDEATHSIG, SIGKILL
 
 
-def run_tool(conn, cmd: list[str], cwd: str | None, timeout: float) -> None:
-    """Run a program (ffprobe, ffmpeg, ssimulacra2...) on files Wick didn't make. It runs as the worker's child,
-    so with the worker's restrictions (on Windows: low integrity, in its job object). While it runs the app may
-    send {"cancel": true}; the reply is the exit code, then what it printed (stdout, then stderr)."""
+def run_tool(conn, cmd: list[str], cwd: str | None, timeout: float, stream: bool = False) -> None:
+    """Run a program (ffprobe, ffmpeg, cjxl...) on files Wick didn't make. It runs as the worker's child, so with
+    the worker's restrictions (on Windows: low integrity, in its job object: it can only write to its work folder).
+    While it runs the app may send {"cancel": true}; the reply is the exit code, then what it printed (stdout,
+    then stderr). ``stream``: an encode whose progress (ffmpeg's ``-progress pipe:1``) is sent as it comes, as
+    {"out": [lines]}, and which is ended if it stops making progress (as tools.run_ffmpeg_progress does)."""
 
     kw = tools._popen_kwargs()
     if sys.platform.startswith("linux"):
@@ -311,13 +314,26 @@ def run_tool(conn, cmd: list[str], cwd: str | None, timeout: float) -> None:
         kw["preexec_fn"] = (lambda: (before(), _linux_end_with_worker())) if before else _linux_end_with_worker
     started = time.monotonic()
     outcome = "done"
+    lines: list[str] = []
+    last_output = [started]
+    lock = threading.Lock()
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
-            proc = subprocess.Popen([str(a) for a in cmd], cwd=cwd or None, stdout=out, stderr=err,
-                                    stdin=subprocess.DEVNULL, **kw)
+            proc = subprocess.Popen([str(a) for a in cmd], cwd=cwd or None, stdout=subprocess.PIPE if stream else out,
+                                    stderr=err, stdin=subprocess.DEVNULL, **kw)
         except OSError as e:                  # (not there, or not allowed: the app runs it itself and says why)
             conn.send_bytes(json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}).encode())
             return
+        if stream:
+            def read() -> None:
+                assert proc.stdout is not None
+                for raw in proc.stdout:
+                    with lock:
+                        lines.append(raw.decode("ascii", "replace").strip())
+                        last_output[0] = time.monotonic()
+
+            reader = threading.Thread(target=read, daemon=True, name="tool-output")
+            reader.start()
         try:
             while proc.poll() is None:
                 if conn.poll(TOOL_POLL):
@@ -327,6 +343,15 @@ def run_tool(conn, cmd: list[str], cwd: str | None, timeout: float) -> None:
                 if timeout and time.monotonic() - started > timeout:
                     outcome = "timeout"
                     break
+                if stream:
+                    with lock:
+                        batch, lines[:] = lines[:], []
+                        quiet = time.monotonic() - last_output[0]
+                    if batch:
+                        conn.send_bytes(json.dumps({"out": batch}).encode())
+                    if quiet > tools.STALL_AFTER_ERROR and tools._has_output(err) or quiet > tools.STALL_SILENT:
+                        outcome = "stalled"
+                        break
         except (EOFError, OSError):               # (the app hung up: nobody wants the result)
             proc.kill()
             proc.wait()
@@ -334,9 +359,16 @@ def run_tool(conn, cmd: list[str], cwd: str | None, timeout: float) -> None:
         if proc.poll() is None:
             proc.kill()
         proc.wait()
+        if stream:
+            reader.join(5)
+            if lines:
+                conn.send_bytes(json.dumps({"out": lines}).encode())
         out.seek(0)
         err.seek(0)
         said, errors = out.read(), err.read()
+    if outcome == "stalled":
+        errors += (b"\n(FFmpeg stopped responding" + (b" after this error)" if errors.strip() else b")"))
+        outcome = "done"
     conn.send_bytes(json.dumps({"ok": True, "outcome": outcome, "code": proc.returncode, "out": len(said),
                                 "bytes": len(said) + len(errors)}).encode())
     if said or errors:

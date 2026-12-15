@@ -20,7 +20,7 @@ from typing import cast
 
 from . import metadata as md
 from . import steps, tools
-from .fileops import link_or_copy, remove_quietly, temp_name
+from .fileops import link_or_copy, remove_quietly, work_dir, work_name
 from .formats import BMP, GIF, HEIC, JPEG, PNG, TIFF, WEBP, ImageInfo, human, register_heif
 from .plan import Plan
 from .settings import ImageSettings
@@ -51,10 +51,11 @@ class Ctx:
 
     @property
     def dir(self) -> Path:
-        return self.src.parent
+        """Where its temp files go (and its encoders run): the job's work folder (fileops.work_dir)."""
+        return work_dir(self.src.parent)
 
     def tmp(self, ext: str, tag: str = "") -> Path:
-        p = temp_name(self.dir, ext, tag)
+        p = work_name(self.dir, ext, tag)
         self.temps.append(p)
         return p
 
@@ -167,7 +168,7 @@ def _convert_to_fit(src: Path, kind: str, info, plan: Plan, s: ImageSettings, li
 def _convert_smart(src: Path, kind: str, info, plan: Plan, s: ImageSettings) -> Path:
     from . import quality
 
-    ref_ctx = Ctx(src, kind, info, plan, s, temp_name(src.parent, ".png"))
+    ref_ctx = Ctx(src, kind, info, plan, s, work_name(src.parent, ".png"))
     ref_ctx.staged = ref_ctx.tmp(src.suffix.lower(), "-in")
     outputs: list[Path] = []
     by_quality: dict[int, Path] = {}
@@ -212,7 +213,7 @@ def measure_quality(src: Path, kind: str, info, plan: Plan, s: ImageSettings, ou
     """Perceptual score of ``out`` against the (resized) original, as Smart quality measures it."""
     from . import quality
 
-    ctx = Ctx(src, kind, info, plan, s, temp_name(src.parent, ".png"))
+    ctx = Ctx(src, kind, info, plan, s, work_name(src.parent, ".png"))
     ctx.staged = ctx.tmp(src.suffix.lower(), "-in")
     try:
         link_or_copy(src, ctx.staged)
@@ -227,7 +228,7 @@ def measure_quality(src: Path, kind: str, info, plan: Plan, s: ImageSettings, ou
 def _convert_once(src: Path, kind: str, info, plan: Plan, s: ImageSettings, label: str = "") -> Path:
     if kind == HEIC or plan.route == "heic":
         register_heif()
-    ctx = Ctx(src, kind, info, plan, s, temp_name(src.parent, plan.target_ext))
+    ctx = Ctx(src, kind, info, plan, s, work_name(src.parent, plan.target_ext))
     with building(ctx):
         ctx.staged = ctx.tmp(src.suffix.lower(), "-in")
         link_or_copy(src, ctx.staged)
@@ -828,7 +829,7 @@ def open_for_display(path: Path):
         folder = Path(tempfile.gettempdir())
 
         def tmp(ext):
-            made.append(temp_name(folder, ext, "-view"))
+            made.append(work_name(folder, ext, "-view"))
             return made[-1]
         try:
             out = _djxl_fast(path, tmp)   # uncompressed: far faster than djxl's PNG writer
