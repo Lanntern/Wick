@@ -11,7 +11,6 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication,
-    QStackedWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -47,7 +46,7 @@ from .prefs import stored
 from .settings_panel import BIN_NAME
 from .style import Space, Type, tokens
 from .thumbs import HoverPreviewer
-from .widgets import Card, FlowLayout, Page, button, hbox, set_compact, text
+from .widgets import Card, FlowLayout, Page, ShownPageStack, button, hbox, set_compact, text
 from .workers import JobThread, ScanThread
 
 if TYPE_CHECKING:
@@ -107,7 +106,7 @@ class FileJobPage(Page):
         self.build_options(self.options)
         self.body.addWidget(self.options)
 
-        self.stack = QStackedWidget()
+        self.stack = ShownPageStack()
         self.drop = DropZone()
         self.drop.title.setText(drop_title)
         self.drop.sub.setText(drop_sub)

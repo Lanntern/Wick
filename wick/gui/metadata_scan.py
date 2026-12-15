@@ -50,7 +50,7 @@ class MetadataScan(QThread):
         # pictures or running video cadence analysis for a metadata-only operation.
         if entry.kind == JPEG and has_embedded_video(entry.path):
             entry.image = ImageInfo(0, 0, motion=True)
-        summary = metaclean.summarize(entry.path)
+        summary = metaclean.summarize_isolated(entry.path)     # (read in a decoder worker)
         self.checked += 1
         self._pending.append((entry, summary))
         if len(self._pending) >= self.BATCH_SIZE or time.monotonic() - self._last_send >= 0.1:

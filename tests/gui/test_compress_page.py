@@ -795,6 +795,30 @@ def test_before_and_after_show_in_whichever_order_they_arrive(win, tmp_path):
     strip._got("after", 6, png.read_bytes())               # (a stale one from an earlier file is ignored)
 
 
+def test_a_long_file_name_under_before_and_after_never_holds_the_window_wider(win, tmp_path):
+    """A wrapped line can't be narrower than its longest word, and a file name is one word: shown whole, a camera
+    export's name held the page wider than the window (the page cut off at the right with larger text)."""
+    from PIL import Image
+
+    from wick.engine import DONE, FileResult
+    from wick.formats import JPEG
+    from wick.gui.jobstatus import CompareStrip
+    from wick.scanner import FileEntry
+
+    png = tmp_path / "x.png"
+    Image.new("RGB", (40, 30), "red").save(png)
+    name = "PXL_20240612_183512345.PORTRAIT.ORIGINAL_with_some_extra_words_from_an_export_" * 2 + ".jpg"
+    strip = CompareStrip()
+    e = FileEntry(tmp_path / name, 2000, JPEG, 0)
+    strip._entry, strip.token = e, 1
+    strip._result = FileResult(e, DONE, "Saved", tmp_path / "a.jxl", 1000)
+    strip._got("before", 1, png.read_bytes())
+    strip._got("after", 1, png.read_bytes())
+    width = strip.note.fontMetrics().horizontalAdvance
+    assert strip.note.minimumSizeHint().width() < width(name) // 2
+    assert "50% smaller" in strip.note.text() and strip.note.toolTip() == name
+
+
 
 NARROW_WINDOW = r"""
 import os, sys, tempfile, time
@@ -979,3 +1003,16 @@ def test_header_buttons_show_their_labels_whenever_they_fit(win):
     finally:
         win.resize(1440, 900)
     assert seen == {True, False}          # (both happened in this range of widths)
+
+
+def test_a_page_out_of_sight_never_holds_the_window_wider(win):
+    """The Compress page holds the drop area and the file list; the list's toolbar is fitted to the window only
+    while it's shown, so out of sight it kept every label and (at large text sizes) held the page wider than the
+    window. The stack takes its size from the page it shows."""
+    page = win.compress
+    win.go_to(page)
+    page.clear()
+    assert page.stack.currentWidget() is page.drop
+    assert page.stack.minimumSizeHint().width() == page.drop.minimumSizeHint().width()
+    hidden = page.stack.widget(1)
+    assert hidden.minimumSizeHint().width() > page.drop.minimumSizeHint().width()   # (what it used to take)

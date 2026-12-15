@@ -149,7 +149,12 @@ class CompareStrip(QWidget):
         old, new = r.entry.size, r.new_size
         self.captions["before"].setText(f"Before · {human(old)}")
         self.captions["after"].setText(f"After · {human(new)}")
-        self.note.setText(f"{r.entry.path.name}: {100 * (old - new) / max(1, old):.0f}% smaller")
+        # (a file name is one long word that a wrapped line can't break: shortened in the middle, it never holds
+        # the page wider than the window; the whole name is in the tooltip)
+        fm = self.note.fontMetrics()
+        name = fm.elidedText(r.entry.path.name, Qt.TextElideMode.ElideMiddle, fm.horizontalAdvance("x") * 24)
+        self.note.setText(f"{name}: {100 * (old - new) / max(1, old):.0f}% smaller")
+        self.note.setToolTip(r.entry.path.name)
         self.setAccessibleDescription(f"{r.entry.path.name}, {human(old)} before, {human(new)} after")
         self.show()
 

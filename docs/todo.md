@@ -3,9 +3,12 @@
 Ideas deferred for later releases, roughly in order of value. Not promises.
 
 ## Safety
-- **Isolate the rest of decoding.** Previews, thumbnails, Broken Files and Similar Photos already decode in a
-  restricted worker (`wick/sandbox.py`). Still in Wick itself: compressing and converting (they write results
-  next to the originals, which a low-integrity process can't), metadata scans, and the video preview's frames.
+- **Isolate compressing and converting.** Scans (ffprobe, picture details), metadata, previews, thumbnails,
+  Broken Files, Similar Photos and quality checks already read files in a restricted worker (`wick/sandbox.py`,
+  `tools.run(untrusted=True)`). Still in Wick itself: the encoders and Pillow while compressing and converting.
+  They write results next to the originals, which a low-integrity process can't: each job would need a work
+  folder beside the original labelled low integrity (`S:(ML;OICI;NW;;;LW)`), its encoders run from a worker
+  into it, and the verified result moved out by Wick (a rename on the same drive).
 - **Code signing** (removes the "Windows protected your PC" warning). Keep the certificate in a GitHub
   environment that needs approval before a workflow can use it.
 

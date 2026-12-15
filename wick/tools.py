@@ -286,10 +286,12 @@ def _log_run(cmd: list[str], seconds: float, code: int | None, stderr: str | byt
 
 @overload
 def run(args: Sequence[str | os.PathLike[str]], *, cwd: str | os.PathLike[str] | None = None,
-        timeout: float | None = None, check: bool = True, text: Literal[True] = True) -> subprocess.CompletedProcess[str]: ...
+        timeout: float | None = None, check: bool = True, text: Literal[True] = True,
+        untrusted: bool = False) -> subprocess.CompletedProcess[str]: ...
 @overload
 def run(args: Sequence[str | os.PathLike[str]], *, cwd: str | os.PathLike[str] | None = None,
-        timeout: float | None = None, check: bool = True, text: Literal[False]) -> subprocess.CompletedProcess[bytes]: ...
+        timeout: float | None = None, check: bool = True, text: Literal[False],
+        untrusted: bool = False) -> subprocess.CompletedProcess[bytes]: ...
 def run(
     args: Sequence[str | os.PathLike[str]],
     *,
@@ -297,12 +299,29 @@ def run(
     timeout: float | None = None,
     check: bool = True,
     text: bool = True,
+    untrusted: bool = False,
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
+    """Run a tool and wait for it. ``untrusted``: it reads a file Wick didn't make and writes nothing beside your
+    files (probing, comparison frames into sandbox.tmp_dir(), measuring), so it runs in a decoder worker with
+    its restrictions (sandbox.py), or here where workers can't be used."""
     cancel = getattr(_cancel_context, "event", None)
     if cancel is not None and cancel.is_set():
         raise Cancelled()
     cmd = [str(a) for a in args]
     started = time.monotonic()
+    if untrusted and _sandboxed_runs():
+        from . import sandbox
+
+        try:
+            code, out_b, err_b = sandbox.run_tool(cmd, None if cwd is None else str(cwd), timeout, cancel)
+        except sandbox.DecoderCrashed as e:
+            raise ToolError(cmd, -1, f"The program stopped in its sandbox ({e})") from None
+        except sandbox.DecoderFailed:
+            pass                 # (no worker, or it couldn't start the program: run it here, as before)
+        else:
+            out: Any = out_b.decode("utf-8", "replace") if text else out_b
+            err: Any = err_b.decode("utf-8", "replace") if text else err_b
+            return _finish(args, cmd, started, code, out, err, check, text)
     log.debug("Starting tool: %s", cmd)
     with subprocess.Popen(
         cmd,
@@ -335,12 +354,27 @@ def run(
             p.kill()
             p.communicate()
             raise
-    proc = subprocess.CompletedProcess(cmd, p.returncode, out, err)
-    _log_run(cmd, time.monotonic() - started, p.returncode, err)
+    return _finish(args, cmd, started, p.returncode, out, err, check, text)
+
+
+def _finish(args: Sequence[str | os.PathLike[str]], cmd: list[str], started: float, code: int, out: Any, err: Any,
+            check: bool, text: bool) -> subprocess.CompletedProcess[Any]:
+    proc = subprocess.CompletedProcess(cmd, code, out, err)
+    _log_run(cmd, time.monotonic() - started, code, err)
     if check and proc.returncode != 0:
         stderr = proc.stderr if text else proc.stderr.decode("utf-8", "replace")
         raise ToolError([str(a) for a in args], proc.returncode, stderr)
     return proc
+
+
+def _sandboxed_runs() -> bool:
+    """Do untrusted runs go to a decoder worker? Not inside one (it's restricted already), and not where workers
+    can't be used."""
+    if os.environ.get("WICK_IN_SANDBOX"):
+        return False
+    from . import sandbox
+
+    return sandbox.available()
 
 
 STALL_AFTER_ERROR = 60.0      # seconds without progress after FFmpeg printed an error: it's stuck

@@ -273,6 +273,7 @@ def test_convert_reads_raw_psd_svg_and_icons(media_dir, monkeypatch):
             return np.full((30, 20, 3), 128, dtype=np.uint8)
 
     monkeypatch.setitem(sys.modules, "rawpy", types.SimpleNamespace(imread=lambda _p: Raw()))
+    monkeypatch.setenv("WICK_NO_SANDBOX", "1")       # (the stand-in is in this process: read the RAW's size here)
     s = Settings(output_mode="beside", min_image_kb=0, convert_inputs=True)
     assert {e.path.name: e.kind for e in scan(media_dir, s).entries} == {
         "art.psd": "psd", "app.ico": "ico", "logo.svg": "svg", "photo.nef": "raw"}

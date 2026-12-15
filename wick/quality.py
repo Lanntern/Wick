@@ -256,7 +256,7 @@ def _compare(dist: list[str], ref: list[str], length: float, size: tuple[int, in
     compare = {"VMAF": f"libvmaf=n_threads=4:n_subsample={max(1, subsample)}", "SSIM-video": "ssim",
                "XPSNR": "xpsnr"}[metric]
     proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, *no_grain, *dist, *ref, "-lavfi",
-                      f"{dist_f};{ref_f};[d][r]{compare}", "-f", "null", "-"], timeout=3600, check=False)
+                      f"{dist_f};{ref_f};[d][r]{compare}", "-f", "null", "-"], timeout=3600, check=False, untrusted=True)
     value = _parse(proc.stderr, metric)
     if value is None:
         raise RuntimeError("Couldn't measure video quality")
@@ -328,7 +328,7 @@ def _video_start(path: str) -> float:
     if not ffprobe:
         return 0.0
     out = tools.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time",
-                     "-of", "csv=p=0", path], timeout=60, check=False).stdout.strip()
+                     "-of", "csv=p=0", path], timeout=60, check=False, untrusted=True).stdout.strip()
     try:
         return float(out.splitlines()[0])
     except (ValueError, IndexError):

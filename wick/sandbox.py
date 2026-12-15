@@ -17,9 +17,11 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -194,6 +196,65 @@ def call(fn: str, *args, timeout: float = 120.0, max_bytes: int = 0) -> tuple[di
     return header, payload
 
 
+TOOL_REPLY_MAX = 256 * 1024 * 1024    # what a tool may print (ffprobe's JSON, a filter's statistics)
+CANCEL_GRACE = 15.0                   # seconds a worker has to stop a cancelled tool and say so
+
+
+def run_tool(cmd: list[str], cwd: str | None, timeout: float | None, cancel=None) -> tuple[int, bytes, bytes]:
+    """Run a program on files Wick didn't make as a worker's child, so with its restrictions: (exit code, stdout,
+    stderr). Raises tools.Cancelled when ``cancel`` is set, subprocess.TimeoutExpired after ``timeout``, and
+    DecoderFailed when the worker can't run it (then the caller runs it itself)."""
+    from . import tools
+
+    w = _borrow()
+    if w is None:
+        raise DecoderFailed("decoder workers aren't available")
+    started = time.monotonic()
+    try:
+        w.conn.send_bytes(json.dumps({"fn": "run_tool", "args": [cmd, cwd, timeout or 0]}).encode())
+        cancelled_at = None
+        while not w.conn.poll(0.1):
+            if cancelled_at is None and cancel is not None and cancel.is_set():
+                w.conn.send_bytes(b'{"cancel": true}')
+                cancelled_at = time.monotonic()
+            late = (time.monotonic() - cancelled_at > CANCEL_GRACE if cancelled_at is not None else
+                    timeout is not None and time.monotonic() - started > timeout + CANCEL_GRACE)
+            if late:
+                raise DecoderCrashed("the worker didn't stop the tool")
+        header = json.loads(w.conn.recv_bytes(64 * 1024))
+        if isinstance(header, dict) and header.get("ok") is False:     # (it couldn't start the program)
+            _give_back(w)
+            raise DecoderFailed(str(header.get("error", "failed"))[:300])
+        size, split, code = (header.get(k) for k in ("bytes", "out", "code")) if isinstance(header, dict) else (
+            None, None, None)
+        if not (isinstance(size, int) and isinstance(split, int) and isinstance(code, int)
+                and 0 <= split <= size <= TOOL_REPLY_MAX):
+            _discard(w)
+            raise DecoderFailed("malformed reply")
+        payload = w.conn.recv_bytes(TOOL_REPLY_MAX) if size else b""
+        if len(payload) != size:
+            _discard(w)
+            raise DecoderFailed("reply doesn't match its size")
+    except DecoderCrashed:
+        _discard(w)
+        raise
+    except DecoderFailed:
+        raise                                    # (given back or ended above)
+    except (EOFError, OSError, ValueError) as e:
+        _discard(w)
+        raise DecoderCrashed(f"the decoder stopped ({type(e).__name__})") from None
+    except BaseException:                        # (interrupted mid-run: the worker's state is unknown)
+        _discard(w)
+        raise
+    _give_back(w)
+    outcome = header.get("outcome")
+    if outcome == "cancelled":
+        raise tools.Cancelled()
+    if outcome == "timeout":
+        raise subprocess.TimeoutExpired(cmd, timeout or 0)
+    return code, payload[:split], payload[split:]
+
+
 def _log_failure(fn: str, args: tuple[Any, ...], failure: DecoderFailed, exitcode: int | None) -> None:
     """A worker that crashed, hung or misbehaved: which file, doing what, and how it ended (an exit code like
     0xC0000005, an access violation, points at a decoder bug; repeated ones at a crafted file)."""
@@ -304,4 +365,4 @@ def shutdown() -> None:
 
 
 __all__ = ["DecoderFailed", "DecoderCrashed", "available", "call", "prewarm", "broken_check", "similar_fingerprint",
-           "similar_inspect", "rgba", "shutdown", "tmp_dir"]
+           "similar_inspect", "rgba", "run_tool", "shutdown", "tmp_dir"]

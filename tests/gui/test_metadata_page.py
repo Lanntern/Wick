@@ -49,7 +49,7 @@ def test_metadata_streams_bounded_batches_without_recounting_the_table(win, monk
         return result
 
     monkeypatch.setattr(metadata_scan, "scan", fake_scan)
-    monkeypatch.setattr(metaclean, "summarize", lambda _: metaclean.MetaSummary(camera="Test camera"))
+    monkeypatch.setattr(metaclean, "summarize_isolated", lambda _: metaclean.MetaSummary(camera="Test camera"))
     monkeypatch.setattr(page, "selected", selected)
     timer.start()
     try:
@@ -98,7 +98,7 @@ def test_metadata_stop_releases_a_producer_waiting_for_ui_capacity(win, monkeypa
         return ScanResult([])
 
     monkeypatch.setattr(metadata_scan, "scan", fake_scan)
-    monkeypatch.setattr(metaclean, "summarize", lambda _: metaclean.MetaSummary())
+    monkeypatch.setattr(metaclean, "summarize_isolated", lambda _: metaclean.MetaSummary())
     worker = metadata_scan.MetadataScan([], Settings())
     worker.start()
     try:
@@ -129,7 +129,7 @@ def test_metadata_stop_cancels_an_active_probe(win, monkeypatch, tmp_path):
         return ScanResult([])
 
     monkeypatch.setattr(metadata_scan, "scan", scan)
-    monkeypatch.setattr(metaclean, "summarize", summarize)
+    monkeypatch.setattr(metaclean, "summarize_isolated", summarize)
     worker = metadata_scan.MetadataScan([], Settings())
     worker.start()
     try:
@@ -150,7 +150,7 @@ def test_only_files_with_what_is_removed_are_selected(win, monkeypatch, tmp_path
         Image.new("RGB", (40, 30), "teal").save(tmp_path / name)
     found = {"trip.jpg": metaclean.MetaSummary(gps="59.3293, 18.0686", camera="Phone"),
              "edited.jpg": metaclean.MetaSummary(software="Editor 2")}
-    monkeypatch.setattr(metaclean, "summarize", lambda path: found[Path(path).name])
+    monkeypatch.setattr(metaclean, "summarize_isolated", lambda path: found[Path(path).name])
     page = win.metadata
     win.go_to(page)
     page.clear()

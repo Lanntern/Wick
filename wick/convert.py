@@ -529,7 +529,7 @@ def video_rotation(path: Path) -> int:
 
     ffprobe = tools.require("ffprobe")
     p = tools.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream_side_data=rotation",
-                   "-of", "json", str(path)], timeout=60, check=False)
+                   "-of", "json", str(path)], timeout=60, check=False, untrusted=True)
     try:
         for st in _json.loads(p.stdout or "{}").get("streams", []):
             for sd in st.get("side_data_list", []) or []:

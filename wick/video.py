@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -211,7 +212,7 @@ def find_duplicate_subtitles(src: Path, info: VideoInfo) -> None:
     ffmpeg = tools.require("ffmpeg")
     for t in tracks:
         p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(src), "-map", f"0:{t.index}",
-                       "-f", "srt", "-"], timeout=300, check=False)
+                       "-f", "srt", "-"], timeout=300, check=False, untrusted=True)
         if p.returncode != 0 or not (p.stdout or "").strip():
             continue
         text = re.sub(r"<[^>]*>|\{[^}]*\}", "", p.stdout)
@@ -256,7 +257,7 @@ def analyse_audio(src: Path, info: VideoInfo, s: VideoSettings, mp4: bool) -> No
 def _silent(src: Path, index: int) -> bool:
     ffmpeg = tools.require("ffmpeg")
     p = tools.run([ffmpeg, *tools.FFMPEG_BASE, "-i", str(src), "-map", f"0:{index}", "-af", "volumedetect",
-                   "-f", "null", "-"], timeout=3600, check=False)
+                   "-f", "null", "-"], timeout=3600, check=False, untrusted=True)
     m = re.search(r"max_volume:\s*(-?inf|-?[0-9.]+) dB", p.stderr or "")
     return p.returncode == 0 and m is not None and (m.group(1).endswith("inf") or float(m.group(1)) <= -60.0)
 
@@ -349,7 +350,7 @@ def detect_bars(src: Path, info: VideoInfo, cancel: threading.Event | None = Non
             raise tools.Cancelled()
         proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, "-ss", f"{at:.2f}", "-i", str(src), "-t", "2",
                           "-map", f"0:{info.main_video_index}", "-vf", "cropdetect=limit=0.094:round=2:reset=0",
-                          "-f", "null", "-"], timeout=300, check=False)
+                          "-f", "null", "-"], timeout=300, check=False, untrusted=True)
         crops = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", proc.stderr or "")
         if not crops:
             continue
@@ -411,7 +412,7 @@ def noise_sigma(src: Path, info: VideoInfo, cancel: threading.Event | None = Non
         proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{at:.3f}", "-i", str(src),
                           "-map", f"0:{info.main_video_index}", "-frames:v", "1",
                           "-vf", f"crop={w}:{h},format=gray", "-f", "rawvideo", "-"], timeout=300, check=False,
-                         text=False)
+                         text=False, untrusted=True)
         data = proc.stdout or b""
         if len(data) < w * h:
             continue
@@ -717,7 +718,7 @@ def screen_recording(src: Path, info: VideoInfo, cancel: threading.Event | None 
         w, h = info.width, info.height
         p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{info.duration * at:.2f}", "-i",
                        str(src), "-map", f"0:{info.main_video_index}", "-frames:v", "1", "-f", "rawvideo",
-                       "-pix_fmt", "gray", "-"], timeout=120, check=False, text=False)
+                       "-pix_fmt", "gray", "-"], timeout=120, check=False, text=False, untrusted=True)
         frame = np.frombuffer(p.stdout or b"", dtype=np.uint8)
         if p.returncode != 0 or frame.size != w * h:
             return False
@@ -978,7 +979,7 @@ def _frame_png(path: Path, at: float, stream: str, vf: str = "") -> bytes:
     ffmpeg = tools.require("ffmpeg")
     proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{max(0.0, at):.3f}", "-i",
                       str(path), "-map", stream, *(["-vf", vf] if vf else []), "-frames:v", "1", "-f", "image2pipe",
-                      "-c:v", "png", "-"], timeout=300, text=False)
+                      "-c:v", "png", "-"], timeout=300, text=False, untrusted=True)
     if not proc.stdout:
         raise RuntimeError("Couldn't read a frame for the preview")
     return proc.stdout
@@ -994,7 +995,7 @@ def _frame_sequence(path: Path, stream: str, folder: Path, prefix: str, count: i
     chain = ",".join(x for x in (vf, f"fps={count / length:.6f}") if x)
     args += ["-i", str(path), "-map", stream, "-vf", chain, "-frames:v", str(count),
              str(folder / f"{prefix}_%03d.png")]
-    tools.run(args, timeout=600)
+    tools.run(args, timeout=600, untrusted=True)
     return sorted(folder.glob(f"{prefix}_*.png"))
 
 
@@ -1055,7 +1056,11 @@ def preview_video(src: Path, info: VideoInfo, s: VideoSettings, cancel: threadin
         tone = show.replace("bwdif=mode=send_frame,", "").replace("bwdif=mode=send_frame", "")  # sample: progressive
         before = _frame_png(src, start + mid, f"0:{info.main_video_index}", show)
         after = _frame_png(sample, mid, "0:v:0", tone)
-        folder = Path(tempfile.mkdtemp(prefix="wick-preview-"))
+        # (in the decoder workers' folder: ffmpeg writes the frames from inside one, where it can't write elsewhere)
+        from . import sandbox
+
+        os.makedirs(sandbox.tmp_dir(), exist_ok=True)
+        folder = Path(tempfile.mkdtemp(prefix="wick-preview-", dir=sandbox.tmp_dir()))
         frames, times = [], []
         try:
             a = _frame_sequence(src, f"0:{info.main_video_index}", folder, "a", frame_count, length, start, show)
@@ -1409,7 +1414,7 @@ def _decode_check(path: Path, seek: list[str]) -> tuple[int, list[str]]:
     FFmpeg reported at error level."""
     pre, post = (seek, []) if seek[0] == "-sseof" else ([], seek)
     proc = tools.run([tools.require("ffmpeg"), *tools.FFMPEG_QUIET, *pre, "-i", str(path),
-                      *post, "-map", "0:v:0", "-f", "null", "-"], timeout=300, check=False)
+                      *post, "-map", "0:v:0", "-f", "null", "-"], timeout=300, check=False, untrusted=True)
     return proc.returncode, [line.strip() for line in (proc.stderr or "").splitlines() if line.strip()]
 
 

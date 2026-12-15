@@ -422,6 +422,47 @@ def read_image_info(path: Path, kind: str, f: BinaryIO | None = None) -> ImageIn
         return None
 
 
+# Pictures whose header is read by a large decoder library (libheif, LibRaw, Qt's SVG renderer, Pillow's TIFF,
+# PSD and others), or whose frames have to be gone through (GIF, animated PNG): read in a decoder worker.
+# JPEG, WebP, PNG and JPEG XL headers are read by small parsers here (Wick's own, or Pillow's header readers).
+_READ_IN_WORKER = (GIF, TIFF, BMP, HEIC, AVIF, RAW, PSD, SVG, ICO, PICTURE)
+
+
+def read_image_info_isolated(path: Path, kind: str, f: BinaryIO | None = None) -> ImageInfo | None:
+    """read_image_info, with the formats that need a large decoder read in a decoder worker (sandbox.py). None
+    when it's unreadable, or reading it made the worker stop."""
+    if kind == PNG:
+        p = read_png_info(path, f)
+        if p is None or not p.animated:
+            return read_image_info(path, kind, f)
+    elif kind not in _READ_IN_WORKER:
+        return read_image_info(path, kind, f)
+    from . import sandbox
+
+    try:
+        header, _ = sandbox.call("image_info", str(path), kind, timeout=120)
+    except sandbox.DecoderFailed:            # (crashed, hung or misbehaved on this file: unreadable)
+        return None
+    return image_info_from(header.get("result"))
+
+
+def image_info_from(found: object) -> ImageInfo | None:
+    """An ImageInfo from what a worker sent, if every field has a sensible value."""
+    if not isinstance(found, dict):
+        return None
+    ints = ("width", "height", "frames", "bit_depth", "pages")
+    if not all(isinstance(found.get(k), int) and not isinstance(found.get(k), bool) for k in ints):
+        return None
+    if not (0 < found["width"] <= 1 << 20 and 0 < found["height"] <= 1 << 20 and 1 <= found["frames"] <= 1 << 20
+            and 1 <= found["bit_depth"] <= 64 and 1 <= found["pages"] <= 1 << 20):
+        return None
+    if not (isinstance(found.get("lossless_source"), bool) and isinstance(found.get("motion"), bool)
+            and isinstance(found.get("mode"), str) and isinstance(found.get("extras"), str)):
+        return None
+    return ImageInfo(found["width"], found["height"], found["frames"], found["bit_depth"], found["pages"],
+                     found["lossless_source"], found["mode"][:16], found["motion"], found["extras"][:40])
+
+
 def _pil_frames(path: Path, f: BinaryIO | None = None) -> int | None:
     try:
         from PIL import Image

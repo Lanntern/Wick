@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QPushButton,
     QSizePolicy,
-    QStackedWidget,
     QTabBar,
     QWidget,
 )
@@ -22,7 +21,7 @@ from .cleanup_tools import tools
 from .dialogs import dialog_buttons, dialog_layout, inform
 from .prefs import stored
 from .style import Space
-from .widgets import FlowLayout, Page, button
+from .widgets import FlowLayout, Page, ShownPageStack, button
 
 # ---------------------------------------------------------------- page
 
@@ -76,7 +75,7 @@ class CleanupTab(Page):
         self.tabs.setDrawBase(False)
         self.tabs.setAccessibleName("Clean-up tools")
         self.tabs.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)   # its tabs' full height, never squeezed
-        self.stack = QStackedWidget()
+        self.stack = ShownPageStack()
         # Each tool is built the first time it's shown (building all ten up front made opening the page hitch).
         self._tools = tools()
         self._built: dict[int, ToolSection] = {}

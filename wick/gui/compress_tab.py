@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QPushButton,
     QScrollArea,
-    QStackedWidget,
     QStyledItemDelegate,
     QTableView,
     QVBoxLayout,
@@ -62,6 +61,7 @@ from .widgets import (
     CARD_INSET,
     Card,
     Page,
+    ShownPageStack,
     StatTile,
     available_width,
     button,
@@ -118,7 +118,7 @@ class CompressTab(QWidget):
         for b in (self.add_files_btn, self.add_folder_btn, self.options_btn, self.compress_btn):
             self.page.action_bar.addWidget(b)
 
-        self.stack = QStackedWidget()
+        self.stack = ShownPageStack()
         self.drop = DropZone()
         self.drop.add_folder.clicked.connect(self.browse_folder)
         self.drop.add_files.clicked.connect(self.browse_files)

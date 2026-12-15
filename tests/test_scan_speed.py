@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 from wick import index, scanner
-from wick.formats import HEIC, JPEG, PNG, VIDEO
+from wick.formats import HEIC, JPEG, PNG, VIDEO, read_image_info
 from wick.probe import VideoInfo
 from wick.scanner import FileEntry
 from wick.settings import Settings
@@ -40,7 +40,7 @@ def test_the_details_cache_keeps_files_that_are_still_being_scanned(tmp_path):
     p = tmp_path / "a.png"
     Image.new("RGB", (8, 8)).save(p)
     st = p.stat()
-    info = scanner.read_image_info(p, PNG)
+    info = read_image_info(p, PNG)
     index.store([(p, st.st_size, st.st_mtime, PNG, info)])
     db = index._db()
     assert db.execute("PRAGMA synchronous").fetchone()[0] == 1          # NORMAL: no flush on every save
