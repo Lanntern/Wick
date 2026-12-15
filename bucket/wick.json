@@ -1,12 +1,12 @@
 {
-    "version": "0.3.0",
+    "version": "0.3.1",
     "description": "Get space back from the photos, videos and music already on your PC: smaller formats, every result checked, every change undoable.",
     "homepage": "https://github.com/Lanntern/Wick",
     "license": "GPL-3.0-only",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/Lanntern/Wick/releases/download/v0.3.0/Wick-windows.zip",
-            "hash": "f0fb7bf7cba174ffae7dbc530653f2bf9b9710fda7578e1a969dc55057c8a3c7"
+            "url": "https://github.com/Lanntern/Wick/releases/download/v0.3.1/Wick-windows.zip",
+            "hash": "0c319246376d4c47b72f09f0972de5ee37052bb1110d3e222faaa52551905750"
         }
     },
     "extract_dir": "Wick",
