@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import metadata as md
 from . import tools
-from .fileops import link_or_copy, remove_quietly, temp_name
+from .fileops import link_or_copy, remove_quietly, work_name
 from .formats import GIF, JPEG, PNG, VIDEO, WEBP, classify
 from .images import VerificationFailed
 
@@ -278,8 +278,8 @@ def clean(path: Path, policy: str, info=None) -> Path:
     kind = kind_of(path)
     if kind not in EDITABLE:
         raise ValueError("This format can't be edited without re-encoding")
-    out = temp_name(path.parent, path.suffix.lower())
-    staged = temp_name(path.parent, path.suffix.lower(), "-in")
+    out = work_name(path.parent, path.suffix.lower())
+    staged = work_name(path.parent, path.suffix.lower(), "-in")
     try:
         link_or_copy(path, staged)
         if kind in (JPEG, PNG, WEBP):
@@ -296,7 +296,7 @@ def clean(path: Path, policy: str, info=None) -> Path:
             args = [tools.require("gifsicle"), "--no-comments", "--no-names"]
             if policy != "strip_gps":
                 args.append("--no-extensions")
-            tools.run([*args, staged.name, "-o", out.name], cwd=path.parent, timeout=600)
+            tools.run([*args, staged.name, "-o", out.name], cwd=out.parent, timeout=600)
         elif kind == VIDEO:
             from .probe import probe_video
             from .video import metadata_args

@@ -104,6 +104,37 @@ def test_scene_by_scene_is_frame_exact_and_carries_on(scenes, small_parts, monke
 
 
 @pytest.mark.skipif(not have("ffmpeg"), reason="needs ffmpeg")
+def test_a_video_s_parts_are_encoded_in_restricted_workers_too(scenes, small_parts, monkeypatch):
+    """Parts are encoded several at a time on threads of their own: each is part of the job all the same, so its
+    encoder runs in a worker (sandbox.py), writing to the parts folder, which the worker may write to."""
+    from wick import fileops, sandbox
+
+    if not video_encoders.encoder_works("libsvtav1"):
+        pytest.skip("no SVT-AV1")
+    info = probe_video(scenes)
+    s = Settings(video_codec="av1", video_encoder="cpu", video_quality="custom", video_crf=45)
+    s.validate()
+    in_worker: list[str] = []
+    real = sandbox.run_tool
+
+    def spy(cmd, *a, **k):
+        if "-progress" in cmd:                         # (the encodes: each part is checked in a worker anyway)
+            in_worker.append(Path(cmd[-1]).name)
+        return real(cmd, *a, **k)
+
+    planned: list[int] = []
+    real_plan = chunked.plan_parts
+    monkeypatch.setattr(chunked, "plan_parts", lambda *a: (lambda p: (planned.append(len(p)), p)[1])(real_plan(*a)))
+    monkeypatch.setattr(sandbox, "run_tool", spy)
+    monkeypatch.setattr(chunked, "part_workers", lambda info, s: (2, 2))
+    with fileops.working_beside(scenes):
+        out, _ = video.convert_video(scenes, info, Plan(True, target_ext=".mkv"), s)
+        assert _frames(out) == 300
+    parts = {name for name in in_worker if name.startswith("part-") and name.endswith(".tmp.mkv")}
+    assert planned and len(parts) == planned[0] > 1
+
+
+@pytest.mark.skipif(not have("ffmpeg"), reason="needs ffmpeg")
 def test_pausing_a_video_in_parts_waits_between_parts(scenes, small_parts, monkeypatch):
     """Pause used to wait for the whole video: in parts it stops at the next part (the ones under way finish and
     are kept), says so, and carries on with the rest."""

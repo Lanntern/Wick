@@ -22,7 +22,7 @@ from typing import TypeVar
 
 from . import tools
 from .detected import detected
-from .fileops import remove_quietly, temp_name
+from .fileops import remove_quietly, scratch_dir, work_name
 from .video import BANDING_GRAIN
 
 # metric -> target -> minimum score
@@ -191,7 +191,7 @@ def _python_score(reference: Path, candidate: Path) -> Score:
         ra, rb = a.convert("RGB"), b.convert("RGB")
     scores = []
     for box in _crops(ra):
-        pa, pb = temp_name(reference.parent, ".png", "-ra"), temp_name(reference.parent, ".png", "-rb")
+        pa, pb = work_name(reference.parent, ".png", "-ra"), work_name(reference.parent, ".png", "-rb")
         try:
             ra.crop(box).save(pa)
             rb.crop(box).save(pb)
@@ -297,7 +297,7 @@ def _compare_frames(ffmpeg: str, dist: list[str], ref: list[str], length: float,
         return out
 
     values = []
-    with tempfile.TemporaryDirectory(prefix="wick-q-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="wick-q-", dir=scratch_dir()) as tmp:
         folder = Path(tmp)
         count = FRAMES_PER_STRETCH if length > 1 else 1
         for i in range(count):

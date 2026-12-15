@@ -3,12 +3,11 @@
 Ideas deferred for later releases, roughly in order of value. Not promises.
 
 ## Safety
-- **Isolate compressing and converting.** Scans (ffprobe, picture details), metadata, previews, thumbnails,
-  Broken Files, Similar Photos and quality checks already read files in a restricted worker (`wick/sandbox.py`,
-  `tools.run(untrusted=True)`). Still in Wick itself: the encoders and Pillow while compressing and converting.
-  They write results next to the originals, which a low-integrity process can't: each job would need a work
-  folder beside the original labelled low integrity (`S:(ML;OICI;NW;;;LW)`), its encoders run from a worker
-  into it, and the verified result moved out by Wick (a rename on the same drive).
+- **Finish isolating compressing and converting.** Their programs already run in the restricted worker, writing
+  to a low-integrity work folder beside each original (`fileops.working_beside`). Still in Wick: Pillow, pikepdf
+  and fontTools while compressing and converting (move those steps into `_decoders.py` functions that write to
+  the work folder), the compare preview's encode, hardware encoders (try a low-integrity worker on NVENC, Quick
+  Sync and AMF machines), and LibreOffice.
 - **Code signing** (removes the "Windows protected your PC" warning). Keep the certificate in a GitHub
   environment that needs approval before a workflow can use it.
 

@@ -244,3 +244,111 @@ def test_picture_details_for_the_scan_are_read_in_a_worker(tmp_path):
     assert formats.image_info_from({"width": 9, "height": 9, "frames": 1, "bit_depth": 8, "pages": 1,
                                     "lossless_source": True, "mode": "RGB" * 20, "motion": False,
                                     "extras": ""}).mode == "RGBRGBRGBRGBRGBR"
+
+
+# ------------------------------------------------------------------------------ compressing and converting
+
+
+def _work_folders(folder: Path) -> list[Path]:
+    from wick.fileops import WORK_PREFIX
+
+    return [p for p in folder.iterdir() if p.name.startswith(WORK_PREFIX)]
+
+
+def test_while_a_file_is_worked_on_its_programs_run_in_a_worker_and_write_only_to_its_work_folder(tmp_path):
+    """Compressing or converting: every program the job runs is the worker's child (on Windows low integrity, so it
+    can write only to the job's work folder beside the original, not beside the original itself), and the work
+    folder goes when the job ends."""
+    from wick import fileops, tools
+
+    original = tmp_path / "photo.png"
+    original.write_bytes(b"x")
+    with fileops.working_beside(original):
+        out = fileops.work_name(tmp_path, ".txt")
+        assert out.parent.parent == tmp_path and out.parent != tmp_path      # (a folder of its own, beside it)
+        proc = tools.run([*PY, "import os, sys; print(os.getppid()); open(sys.argv[1], 'w').write('made')", out.name],
+                         cwd=out.parent)
+        assert int(proc.stdout) in {w.proc.pid for w in sandbox._all}
+        assert out.read_text() == "made"
+        beside = tmp_path / "beside.txt"
+        proc = tools.run([*PY, f"open({str(beside)!r}, 'w').write('x')"], check=False)
+        if os.name == "nt":
+            assert proc.returncode != 0 and not beside.exists()
+        elsewhere = fileops.work_name(tmp_path / "other", ".txt")
+        assert elsewhere.parent == tmp_path / "other"                       # (only the original's folder)
+    assert not _work_folders(tmp_path) and fileops.scratch_dir() is None
+
+
+def test_an_encode_in_a_worker_reports_its_progress_as_it_goes_and_can_be_stopped(tmp_path):
+    """run_ffmpeg_progress from a worker: progress arrives while the encode runs (not all at the end), a failure
+    says what the program said, and Stop ends it."""
+    import threading
+
+    from wick import fileops, tools
+
+    steps = ("import sys, time\n"
+             "for us in (250000, 500000, 750000, 1000000):\n"
+             "    print(f'out_time_us={us}', flush=True); time.sleep(0.3)\n")
+    seen: list[tuple[float, float]] = []
+    with fileops.working_beside(tmp_path / "clip.mp4"):
+        t = time.monotonic()
+        tools.run_ffmpeg_progress([*PY, steps], 1.0, lambda f: seen.append((f, time.monotonic() - t)))
+        assert [f for f, _ in seen] == [0.25, 0.5, 0.75, 1.0]
+        assert seen[0][1] < seen[-1][1] - 0.5                  # (as it went)
+        with pytest.raises(tools.ToolError, match="no space left"):
+            tools.run_ffmpeg_progress([*PY, "import sys; print('no space left', file=sys.stderr); sys.exit(1)"], 1.0)
+        cancel = threading.Event()
+        threading.Timer(0.3, cancel.set).start()
+        t = time.monotonic()
+        with pytest.raises(tools.Cancelled):
+            tools.run_ffmpeg_progress([*PY, "import time; time.sleep(10)"], 1.0, None, cancel)
+        assert time.monotonic() - t < 3
+    assert len(sandbox._all) >= 1
+
+
+def test_programs_that_need_the_gpu_or_their_own_windows_stay_in_wick(tmp_path):
+    from wick import fileops, tools
+
+    assert not tools._in_worker(["ffmpeg", "-i", "a.mp4", "b.mp4"], False)          # (not in a job)
+    with fileops.working_beside(tmp_path / "a.mp4"):
+        assert tools._in_worker(["ffmpeg", "-i", "a.mp4", "-c:v", "libx265", "b.mp4"], False)
+        assert not tools._in_worker(["ffmpeg", "-i", "a.mp4", "-c:v", "hevc_nvenc", "b.mp4"], False)
+        assert not tools._in_worker(["ffmpeg", "-hwaccel", "d3d11va", "-i", "a.mp4", "b.mp4"], False)
+        assert not tools._in_worker(["soffice", "--headless"], False, in_wick=True)
+
+
+@pytest.mark.skipif(not have("cjxl"), reason="libjxl tools not installed")
+def test_compressing_runs_the_encoder_in_a_worker_and_leaves_no_work_folder(tmp_path, monkeypatch):
+    """A whole compression: the encoder runs in a worker, the verified result is put in place from the work
+    folder, which is gone afterwards, also when the encoder fails. On Windows the result is an ordinary file
+    again: a low-integrity worker can't change it."""
+    from wick import engine, tools
+    from wick.plan import plan_entry
+    from wick.scanner import scan
+    from wick.settings import Settings
+
+    Image.effect_noise((200, 150), 40).convert("RGB").save(tmp_path / "noise.png")
+    s = Settings(image_format="jxl", png_mode="lossless", min_image_kb=0, min_savings_pct=0, require_savings=False)
+    ran: list[str] = []
+    real = sandbox.run_tool
+    monkeypatch.setattr(sandbox, "run_tool", lambda cmd, *a, **k: (ran.append(Path(cmd[0]).stem), real(cmd, *a, **k))[1])
+    entry = scan([tmp_path], s).entries[0]
+    result = engine.process_file(entry, plan_entry(entry, s), s, None)
+    assert result.status == engine.DONE, result.message
+    assert "cjxl" in ran and result.output is not None and result.output.parent == tmp_path
+    assert not _work_folders(tmp_path)
+    if os.name == "nt":
+        header, _ = sandbox.call("_test_write", str(result.output))
+        assert header["wrote"] is False
+
+    Image.effect_noise((200, 150), 40).convert("RGB").save(tmp_path / "again.png")
+
+    def broken(cmd, *a, **k):
+        if Path(cmd[0]).stem == "cjxl":
+            raise tools.ToolError(cmd, 1, "broken")
+        return real(cmd, *a, **k)
+
+    monkeypatch.setattr(sandbox, "run_tool", broken)
+    entry = next(e for e in scan([tmp_path], s).entries if e.path.name == "again.png")
+    assert engine.process_file(entry, plan_entry(entry, s), s, None).status == engine.FAILED
+    assert not _work_folders(tmp_path) and (tmp_path / "again.png").exists()

@@ -21,7 +21,7 @@ from . import steps, tools
 from . import video_encoders as encoders
 from .audio import SPEECH_KBPS
 from .detected import detected
-from .fileops import remove_quietly, temp_name
+from .fileops import remove_quietly, scratch_dir, work_name
 from .formats import human, plural
 from .images import NotWorthIt, VerificationFailed
 from .log import log
@@ -906,7 +906,7 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
             steps.report(f"Testing {encoders.quality_label(encoder)} {q}: sample {number} of {len(segments)}")
             if cancel is not None and cancel.is_set():
                 raise tools.Cancelled()
-            sample = temp_name(src.parent, ".mkv", "-sample")
+            sample = work_name(src.parent, ".mkv", "-sample")
             samples.append(sample)
             tools.run(build_args(src, sample, info, s, encoder, q, segment=(start, length), progress=False,
                                  grain=grain), timeout=1800)
@@ -1029,7 +1029,7 @@ def preview_video(src: Path, info: VideoInfo, s: VideoSettings, cancel: threadin
     if start is None:
         start = info.duration / 2 - length / 2
     start = max(0.0, min(start, info.duration - length))
-    sample = temp_name(src.parent, ".mkv", "-preview")
+    sample = work_name(src.parent, ".mkv", "-preview")
     try:
         steps.report(f"Encoding {codec.upper()} preview sample ({encoder})")
         try:
@@ -1105,7 +1105,7 @@ def convert_video(
     if plan.route != "video_remux" or s.video_drop_silent or s.video_dup_audio:
         steps.report("Listening to the soundtracks")
         analyse_audio(src, info, s, is_mp4(plan.target_ext))
-    with tempfile.TemporaryDirectory(prefix="wick-fonts-") as folder:
+    with tempfile.TemporaryDirectory(prefix="wick-fonts-", dir=scratch_dir()) as folder:
         fonts = _font_plan(src, info, s, plan.target_ext, Path(folder))
         return _convert(src, info, plan, s, fonts, on_progress, cancel)
 
@@ -1139,7 +1139,7 @@ def _font_plan(src: Path, info: VideoInfo, s: VideoSettings, ext: str, folder: P
 
 
 def _convert(src: Path, info: VideoInfo, plan: Plan, s: VideoSettings, fonts, on_progress, cancel) -> tuple[Path, str]:
-    out = temp_name(src.parent, plan.target_ext)
+    out = work_name(src.parent, plan.target_ext)
     keep_audio, _subs, dropped = select_tracks(info, s)
     if plan.route == "video_remux":   # efficient already: tracks, fonts and lossless audio packing only
         return _remux(src, out, info, plan, s, fonts, keep_audio, dropped, on_progress, cancel)

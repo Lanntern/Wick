@@ -20,7 +20,7 @@ import zipfile
 from pathlib import Path
 from typing import cast
 
-from .fileops import remove_quietly, temp_name
+from .fileops import remove_quietly, work_name
 from .images import NotWorthIt, VerificationFailed
 from .log import ignored
 
@@ -222,7 +222,7 @@ def optimize_office(src: Path, reduce: bool = False, long_edge: int = REDUCE_LON
     office_pictures(src)        # raises Unsupported for signed / encrypted files
     ext = src.suffix.lower()
     book = ext in (".epub", ".cbz", ".zip")
-    out = temp_name(src.parent, src.suffix)
+    out = work_name(src.parent, src.suffix)
     try:
         with zipfile.ZipFile(src) as zin:
             infos = zin.infolist()
@@ -348,7 +348,7 @@ def optimize_pdf(src: Path, reduce: bool = False, long_edge: int = REDUCE_LONG_E
     problem = pdf_problem(src)
     if problem:
         raise Unsupported(problem)
-    out = temp_name(src.parent, ".pdf")
+    out = work_name(src.parent, ".pdf")
     try:
         with pikepdf.open(src) as pdf:
             pages = len(pdf.pages)
@@ -407,7 +407,7 @@ def _pdf_structure(path: Path, pages: int, fonts: bool) -> Path:
 
     if pages > docfonts.MAX_PAGES_TO_CHECK:
         return path
-    smaller = temp_name(path.parent, ".pdf")
+    smaller = work_name(path.parent, ".pdf")
     try:
         with pikepdf.open(path) as pdf:
             if _pdfa_part(pdf):

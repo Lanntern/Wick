@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal, cast, overload
 
+from . import fileops
 from .detected import detected
 from .log import log
 
@@ -307,11 +308,11 @@ def _log_run(cmd: list[str], seconds: float, code: int | None, stderr: str | byt
 @overload
 def run(args: Sequence[str | os.PathLike[str]], *, cwd: str | os.PathLike[str] | None = None,
         timeout: float | None = None, check: bool = True, text: Literal[True] = True,
-        untrusted: bool = False) -> subprocess.CompletedProcess[str]: ...
+        untrusted: bool = False, in_wick: bool = False) -> subprocess.CompletedProcess[str]: ...
 @overload
 def run(args: Sequence[str | os.PathLike[str]], *, cwd: str | os.PathLike[str] | None = None,
         timeout: float | None = None, check: bool = True, text: Literal[False],
-        untrusted: bool = False) -> subprocess.CompletedProcess[bytes]: ...
+        untrusted: bool = False, in_wick: bool = False) -> subprocess.CompletedProcess[bytes]: ...
 def run(
     args: Sequence[str | os.PathLike[str]],
     *,
@@ -320,16 +321,19 @@ def run(
     check: bool = True,
     text: bool = True,
     untrusted: bool = False,
+    in_wick: bool = False,
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
-    """Run a tool and wait for it. ``untrusted``: it reads a file Wick didn't make and writes nothing beside your
-    files (probing, comparison frames into sandbox.tmp_dir(), measuring), so it runs in a decoder worker with
-    its restrictions (sandbox.py), or here where workers can't be used."""
+    """Run a tool and wait for it. It runs in a decoder worker with its restrictions (sandbox.py), or here where
+    workers can't be used, when it reads a file Wick didn't make: ``untrusted`` (probing, comparison frames into
+    sandbox.tmp_dir(), measuring), and every tool while a file is compressed or converted (fileops.working_beside:
+    it writes only to the job's work folder), except those that need what a worker can't have (``in_wick``, and
+    the GPU: _needs_gpu)."""
     cancel = getattr(_cancel_context, "event", None)
     if cancel is not None and cancel.is_set():
         raise Cancelled()
     cmd = [str(a) for a in args]
     started = time.monotonic()
-    if untrusted and _sandboxed_runs():
+    if _in_worker(cmd, untrusted, in_wick):
         from . import sandbox
 
         try:
@@ -387,6 +391,23 @@ def _finish(args: Sequence[str | os.PathLike[str]], cmd: list[str], started: flo
     return proc
 
 
+# What a restricted worker can't be relied on to reach (hardware encoders and decoders, GPU filters): those runs
+# stay in Wick. (A low-integrity process may well reach the GPU; this waits until that's tried on real hardware.)
+_GPU_MARKS = ("_nvenc", "_qsv", "_amf", "_vaapi", "_videotoolbox", "_vulkan", "_cuda", "_mf", "-hwaccel",
+              "-init_hw_device", "hwupload", "hwdownload")
+
+
+def _needs_gpu(cmd: list[str]) -> bool:
+    return any(mark in arg for arg in cmd for mark in _GPU_MARKS)
+
+
+def _in_worker(cmd: list[str], untrusted: bool, in_wick: bool = False) -> bool:
+    """Does this run go to a decoder worker?"""
+    if in_wick or not (untrusted or fileops.in_job()) or _needs_gpu(cmd):
+        return False
+    return _sandboxed_runs()
+
+
 def _sandboxed_runs() -> bool:
     """Do untrusted runs go to a decoder worker? Not inside one (it's restricted already), and not where workers
     can't be used."""
@@ -429,6 +450,9 @@ def run_ffmpeg_progress(
     if cancel is not None and cancel.is_set():
         raise Cancelled()
     started = time.monotonic()
+    cmd = [str(a) for a in args]
+    if _in_worker(cmd, False) and _progress_in_worker(cmd, duration, on_progress, cancel, started):
+        return
     with tempfile.TemporaryFile() as errf:
         proc = subprocess.Popen(
             [str(a) for a in args],
@@ -496,3 +520,30 @@ def run_ffmpeg_progress(
             _log_run([str(a) for a in args], time.monotonic() - started, proc.returncode, said)
             raise ToolError([str(a) for a in args], proc.returncode, said)
         _log_run([str(a) for a in args], time.monotonic() - started, 0, None)
+
+
+def _progress_in_worker(cmd: list[str], duration: float | None, on_progress: Callable[[float], None] | None,
+                        cancel: threading.Event | None, started: float) -> bool:
+    """run_ffmpeg_progress in a decoder worker: True once done there, False if the worker couldn't run it (then
+    it runs here)."""
+    from . import sandbox
+
+    def line(text: str) -> None:
+        if on_progress and duration and text.startswith("out_time_us="):
+            try:
+                us = int(text.split("=", 1)[1])
+            except ValueError:
+                return
+            on_progress(max(0.0, min(1.0, us / 1e6 / duration)))
+
+    try:
+        code, _out, err = sandbox.run_tool(cmd, None, None, cancel, on_line=line)
+    except sandbox.DecoderCrashed as e:
+        raise ToolError(cmd, -1, f"The program stopped in its sandbox ({e})") from None
+    except sandbox.DecoderFailed:
+        return False
+    said = err.decode("utf-8", "replace")
+    _log_run(cmd, time.monotonic() - started, code, said if code else None)
+    if code != 0:
+        raise ToolError(cmd, code, said)
+    return True
