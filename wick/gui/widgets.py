@@ -540,13 +540,15 @@ class ShownPageStack(QStackedWidget):
         super().__init__(parent)
         self.currentChanged.connect(lambda _i: self.updateGeometry())
 
+    # Measured as a layout measures it (QWidgetItem): a page's size policy and set minimum size count, as they do
+    # for QStackedWidget itself.
     def sizeHint(self) -> QSize:
         w = self.currentWidget()
-        return w.sizeHint() if w is not None else super().sizeHint()
+        return QWidgetItem(w).sizeHint() if w is not None else super().sizeHint()
 
     def minimumSizeHint(self) -> QSize:
         w = self.currentWidget()
-        return w.minimumSizeHint() if w is not None else super().minimumSizeHint()
+        return QWidgetItem(w).minimumSize() if w is not None else super().minimumSizeHint()
 
 
 def available_width(w: QWidget, within: type[QScrollArea] | None = None) -> int:

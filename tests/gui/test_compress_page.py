@@ -795,6 +795,30 @@ def test_before_and_after_show_in_whichever_order_they_arrive(win, tmp_path):
     strip._got("after", 6, png.read_bytes())               # (a stale one from an earlier file is ignored)
 
 
+def test_a_long_file_name_under_before_and_after_never_holds_the_window_wider(win, tmp_path):
+    """A wrapped line can't be narrower than its longest word, and a file name is one word: shown whole, a camera
+    export's name held the page wider than the window (the page cut off at the right with larger text)."""
+    from PIL import Image
+
+    from wick.engine import DONE, FileResult
+    from wick.formats import JPEG
+    from wick.gui.jobstatus import CompareStrip
+    from wick.scanner import FileEntry
+
+    png = tmp_path / "x.png"
+    Image.new("RGB", (40, 30), "red").save(png)
+    name = "PXL_20240612_183512345.PORTRAIT.ORIGINAL_with_some_extra_words_from_an_export_" * 2 + ".jpg"
+    strip = CompareStrip()
+    e = FileEntry(tmp_path / name, 2000, JPEG, 0)
+    strip._entry, strip.token = e, 1
+    strip._result = FileResult(e, DONE, "Saved", tmp_path / "a.jxl", 1000)
+    strip._got("before", 1, png.read_bytes())
+    strip._got("after", 1, png.read_bytes())
+    width = strip.note.fontMetrics().horizontalAdvance
+    assert strip.note.minimumSizeHint().width() < width(name) // 2
+    assert "50% smaller" in strip.note.text() and strip.note.toolTip() == name
+
+
 
 NARROW_WINDOW = r"""
 import os, sys, tempfile, time
