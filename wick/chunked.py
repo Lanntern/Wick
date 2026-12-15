@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from . import steps, tools
@@ -211,6 +211,7 @@ class _SceneEncode:
 
         self.src, self.info, self.s, self.encoder, self.grain = src, info, s, encoder, grain
         self.on_progress, self.cancel = on_progress, cancel
+        self.pause = tools.pause_switch()      # (the job's: while it's set, no new part starts)
         self.stop = threading.Event()          # set by the user's cancel, or when a part fails: the others stop too
         self.lock = threading.Lock()
         prune()
@@ -352,19 +353,44 @@ class _SceneEncode:
         threading.Thread(target=watch, daemon=True).start()
         try:
             with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix="part") as pool:
-                futures = [pool.submit(self.one, i) for i in todo]
-                wait(futures, return_when=FIRST_EXCEPTION)
-                if any(f.done() and not f.cancelled() and f.exception() is not None for f in futures):
-                    self.stop.set()                       # one part failed (or Stop): the rest stop too
-                    for f in futures:
-                        f.cancel()
-                    wait(futures)
-                    errors = [f.exception() for f in futures if f.done() and not f.cancelled()
-                              and f.exception() is not None]
-                    real = [e for e in errors if not isinstance(e, tools.Cancelled)]
-                    raise real[0] if real and not self.cancel.is_set() else tools.Cancelled()  # type: ignore[misc]
+                self._run_parts(pool, todo)
         finally:
             self.stop.set()
+
+    def _run_parts(self, pool: ThreadPoolExecutor, todo: list[int]) -> None:
+        """Start parts as workers free up. While the job is paused no new part starts: the ones under way finish
+        and are kept, and the rest start when it carries on (here, or the next time the video is compressed)."""
+        pending: list[int] = list(todo)
+        running: set[Future[None]] = set()
+        said = ""
+        while pending or running:
+            paused = self.pause is not None and self.pause.is_set()
+            while pending and len(running) < self.workers and not paused and not self.stop.is_set():
+                running.add(pool.submit(self.one, pending.pop(0)))
+            if paused and pending:
+                done = len(self.parts) - len(pending) - len(running)
+                now = (f"Paused: {done} of {len(self.parts)} parts done" + (
+                       f", {plural(len(running), 'part')} finishing" if running else ""))
+                if now != said:
+                    steps.report(now)
+                    said = now
+            elif said:
+                steps.report(f"Encoding {len(self.parts)} parts, {self.workers} at a time")
+                said = ""
+            finished, running = wait(running, timeout=0.25, return_when=FIRST_EXCEPTION) if running else (
+                set(), set())
+            if not running and not finished:
+                self.stop.wait(0.25)                # (paused with nothing running: wait for Carry on, or Stop)
+            if self.stop.is_set() and not running and pending:
+                pending.clear()
+                raise tools.Cancelled()
+            failed = [f for f in finished if f.exception() is not None]
+            if failed:
+                self.stop.set()                       # one part failed (or Stop): the rest stop too
+                wait(running)
+                errors = [f.exception() for f in (*failed, *running) if f.exception() is not None]
+                real = [e for e in errors if not isinstance(e, tools.Cancelled)]
+                raise real[0] if real and not self.cancel.is_set() else tools.Cancelled()  # type: ignore[misc]
 
     def join(self, out: Path, fonts) -> None:
         """The parts joined into one video, then the soundtrack, subtitles and chapters added from the source."""

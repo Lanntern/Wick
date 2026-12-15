@@ -174,7 +174,7 @@ class JobStatus(Card):
         self.detail.setAccessibleName("Details")
         self.stop_btn = button("Stop", "", "stop", "Stop after the current file, keeping its original", "Esc")
         self.stop_btn.clicked.connect(self.stop_requested)
-        self.pause_btn = button("Pause", "", None, "Pause once the current file is done")
+        self.pause_btn = button("Pause", "", None, "Pause once the current file is done (a long video: the current part)")
         self.pause_btn.setCheckable(True)
         self.pause_btn.toggled.connect(self._pause_clicked)
         self._paused_reason = ""

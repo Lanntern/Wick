@@ -295,3 +295,40 @@ class GpuTuningTests(unittest.TestCase):
     def test_slower_processor_encodes_when_chosen(self):
         self.assertEqual(video_encoders.svt_preset(Settings()), 6)
         self.assertEqual(video_encoders.svt_preset(Settings(video_effort="slow")), 5)
+
+
+def test_smart_quality_needs_every_sample_to_meet_the_target_and_stops_at_the_first_that_doesnt(tmp_path,
+                                                                                                 monkeypatch):
+    """The finished video is judged by its worst stretch, so the choice is too (a setting whose average met the
+    target could leave one stretch below it). A setting is ruled out by its first sample that misses, and the
+    stretch that missed is tried first next time: fewer sample encodes."""
+    info = clip()
+    info.duration = 60.0
+    hard_at = 0.5 * 60 - video.SAMPLE_SECONDS / 2          # (the middle stretch is the hard one)
+    encoded: list[tuple[int, float]] = []
+    q_now = [0]
+
+    def run(args, **_):
+        q_now[0] = int(args[args.index("-crf") + 1])
+
+    def score(src, start, length, sample, size, crop="", metric=None, grain=0, subsample=1):
+        encoded.append((q_now[0], start))
+        # Easy stretches stay transparent up to CRF 30, the hard one only to CRF 22.
+        return quality.Score("VMAF", 96.0 if q_now[0] <= (22 if start == hard_at else 30) else 90.0)
+
+    monkeypatch.setattr(tools, "run", run)
+    monkeypatch.setattr(tools, "require", lambda name: name)
+    monkeypatch.setattr(quality, "video_metric", lambda choice="auto": "VMAF")
+    monkeypatch.setattr(quality, "score_video_segment", score)
+    monkeypatch.setattr(video, "temp_name", lambda d, ext, tag="": tmp_path / f"s{len(encoded)}{ext}")
+    s = Settings(smart_quality=True, smart_target="high", require_savings=False)
+    q, note = video.smart_quality(tmp_path / "in.mp4", info, s, "libx265")
+    assert q == 22                                  # (the mean of the three would have allowed 26 or more)
+    fails = {}
+    for qq, start in encoded:
+        fails.setdefault(qq, []).append(start)
+    tried = list(dict.fromkeys(qq for qq, _ in encoded))
+    first_miss = next(qq for qq in tried if qq > 22)
+    assert fails[first_miss][-1] == hard_at                            # (found the hard stretch...)
+    assert all(fails[qq] == [hard_at] for qq in tried if qq > 22 and qq != first_miss)   # ...then tried it first
+    assert len(encoded) < 3 * len(tried)                               # (was 3 per setting tried)

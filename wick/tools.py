@@ -266,6 +266,26 @@ def cancelling(cancel: threading.Event):
         _cancel_context.event = previous
 
 
+_pause_context = threading.local()
+
+
+@contextmanager
+def pausing(pause: threading.Event | None):
+    """The job's pause switch, for work on this thread that can stop at a safe point and carry on later (a video
+    encoded in parts waits between parts: see chunked.py)."""
+    previous = getattr(_pause_context, "event", None)
+    _pause_context.event = pause
+    try:
+        yield
+    finally:
+        _pause_context.event = previous
+
+
+def pause_switch() -> threading.Event | None:
+    """The pause switch set by ``pausing`` on this thread (None when the work can't be paused)."""
+    return getattr(_pause_context, "event", None)
+
+
 SLOW_RUN = 2.0       # seconds: a tool run taking longer is logged even when it succeeds
 
 

@@ -895,9 +895,14 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
     segments = sample_segments(info.duration)
     samples: list[Path] = []
 
+    # Every sample has to meet the target, as the finished video is judged by its worst stretch (measure). So a
+    # setting is ruled out by its first sample that misses, and the sample that missed last is tried first.
+    order = list(range(len(segments)))
+
     def attempt(q: int):
         scores = []
-        for number, (start, length) in enumerate(segments, 1):
+        for number, i in enumerate(list(order), 1):
+            start, length = segments[i]
             steps.report(f"Testing {encoders.quality_label(encoder)} {q}: sample {number} of {len(segments)}")
             if cancel is not None and cancel.is_set():
                 raise tools.Cancelled()
@@ -908,8 +913,11 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
             scores.append(quality.score_video_segment(src, start, length, sample, size, crop_filter(info), metric,
                                                       grain))
             remove_quietly(sample)
-        score = quality.mean(scores)
-        return score.meets(target), score
+            if not scores[-1].meets(target):
+                order.remove(i)
+                order.insert(0, i)                # (the hardest stretch first next time)
+                return False, quality.worst(scores)
+        return True, quality.worst(scores)
 
     try:
         ladder = SMART_STEPS[encoder]
