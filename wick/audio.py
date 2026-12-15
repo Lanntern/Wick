@@ -101,7 +101,7 @@ def identical_channels(src: Path, info: AudioInfo, exact: bool) -> bool:
     ffmpeg = tools.require("ffmpeg")
     proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, "-i", str(src), "-map", f"0:{info.audio_index}",
                       "-af", "pan=mono|c0=c0-c1,astats=metadata=0:measure_perchannel=none:measure_overall=Peak_level",
-                      "-f", "null", "-"], timeout=1800, check=False)
+                      "-f", "null", "-"], timeout=1800, check=False, untrusted=True)
     m = re.search(r"Peak level dB:\s*(-?inf|-?[0-9.]+)", proc.stderr)
     if proc.returncode != 0 or not m:
         return False
@@ -148,7 +148,7 @@ def _cover_bytes(src: Path, info: AudioInfo, index: int | None = None) -> bytes:
     ffmpeg = tools.require("ffmpeg")
     proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(src), "-map",
                       f"0:{index}", "-c", "copy", "-f", "image2pipe", "-"], timeout=120, text=False,
-                     check=False)
+                     check=False, untrusted=True)
     return (proc.stdout or b"") if proc.returncode == 0 else b""
 
 
@@ -291,7 +291,7 @@ def is_speech(src: Path, info: AudioInfo) -> bool:
     for at in (0.2, 0.5, 0.8):
         p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{info.duration * at:.1f}", "-t",
                        "30", "-i", str(src), "-map", f"0:{info.audio_index}", "-ac", "2", "-ar", str(rate), "-f",
-                       "s16le", "-"], timeout=120, check=False, text=False)
+                       "s16le", "-"], timeout=120, check=False, text=False, untrusted=True)
         pcm = np.frombuffer(p.stdout or b"", dtype="<i2").astype(np.float32)
         if p.returncode != 0 or len(pcm) < rate * 2 * 10:
             return False
@@ -335,7 +335,7 @@ def upsampled_from(src: Path, info: AudioInfo) -> int:
     for at in (0.25, 0.5, 0.75):
         p = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{info.duration * at:.1f}", "-t",
                        "10", "-i", str(src), "-map", f"0:{info.audio_index}", "-ac", "1", "-f", "f32le", "-"],
-                      timeout=120, check=False, text=False)
+                      timeout=120, check=False, text=False, untrusted=True)
         pcm = np.frombuffer(p.stdout or b"", dtype="<f4")
         if p.returncode != 0 or len(pcm) < n * 4:
             return 0
@@ -442,7 +442,7 @@ def pcm_md5(path: Path, stream: str, mono: bool = False) -> str:
     args = [ffmpeg, *tools.FFMPEG_QUIET, "-i", str(path), "-map", stream]
     if mono:
         args += ["-af", "pan=mono|c0=c0"]
-    out = tools.run(args + ["-c:a", "pcm_s32le", "-f", "md5", "-"], timeout=3600).stdout
+    out = tools.run(args + ["-c:a", "pcm_s32le", "-f", "md5", "-"], timeout=3600, untrusted=True).stdout
     m = re.search(r"MD5=([0-9a-f]+)", out)
     if not m:
         raise VerificationFailed("couldn't decode the audio to compare")
@@ -466,7 +466,7 @@ def verify_audio(src: Path, info: AudioInfo, out: Path, fmt: str, mono: bool, ex
         return
     ffmpeg = tools.require("ffmpeg")
     proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-i", str(out), "-map",
-                      f"0:{got.audio_index}", "-f", "null", "-"], timeout=3600, check=False)
+                      f"0:{got.audio_index}", "-f", "null", "-"], timeout=3600, check=False, untrusted=True)
     if proc.returncode != 0 or proc.stderr.strip():
         raise VerificationFailed("result doesn't decode cleanly")
 

@@ -37,7 +37,7 @@ from .formats import (
     VIDEO_EXTS,
     ImageInfo,
     classify,
-    read_image_info,
+    read_image_info_isolated,
     sniff,
 )
 from .log import ignored
@@ -543,7 +543,7 @@ def _read_info(e: FileEntry, cadence: bool) -> None:
     elif e.kind == AUDIO:
         e.audio = probe_audio(e.path)
     else:
-        e.image = read_image_info(e.path, e.kind)
+        e.image = read_image_info_isolated(e.path, e.kind)
 
 
 def _read_picture(e: FileEntry) -> bool:
@@ -560,5 +560,5 @@ def _read_picture(e: FileEntry) -> bool:
             e.kind, e.real_ext = real
         if e.kind in (VIDEO, AUDIO):
             return False
-        e.image = read_image_info(e.path, e.kind, f)
+        e.image = read_image_info_isolated(e.path, e.kind, f)
     return True

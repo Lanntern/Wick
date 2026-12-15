@@ -1,5 +1,6 @@
-"""The decoder worker: opens files Wick didn't make (thumbnails, previews, Broken Files, Similar Photos) in a
-separate process that gives up rights before it reads any of them (see sandbox.py, which starts it).
+"""The decoder worker: opens files Wick didn't make (thumbnails, previews, Broken Files, Similar Photos, metadata,
+and the programs that read them: ffprobe, comparison frames, quality measures) in a separate process that gives
+up rights before it reads any of them (see sandbox.py, which starts it).
 
 What it gives up, on Windows:
 
@@ -18,10 +19,13 @@ back data, which sandbox.py checks before using.
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -45,8 +49,7 @@ def enter_sandbox(tmp_dir: str, memory_limit: int) -> dict[str, Any]:
         os.makedirs(tmp_dir, exist_ok=True)
         for var in ("TEMP", "TMP", "TMPDIR"):
             os.environ[var] = tmp_dir
-        import tempfile
-
+    
         tempfile.tempdir = tmp_dir
     try:
         if sys.platform == "win32":
@@ -261,8 +264,83 @@ def svg_same(a: str, b: str):
     return {"result": bool(looks_same(x, y, 256) and looks_same(x, y, 1024))}, None
 
 
+def meta_summary(path: str):
+    """metaclean.summarize: the metadata a file carries (read by Pillow or ffprobe here, not in Wick)."""
+    from .metaclean import summarize
+
+    return {"result": dataclasses.asdict(summarize(Path(path)))}, None
+
+
+def image_info(path: str, kind: str):
+    """formats.read_image_info: a picture's size, frames and depth, for the scan."""
+    from .formats import read_image_info
+
+    if not _GUI and kind == "svg":         # (an SVG's size comes from Qt's SVG renderer)
+        from PySide6.QtGui import QGuiApplication
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        _GUI.append(QGuiApplication.instance() or QGuiApplication(["wick-decoder"]))
+    info = read_image_info(Path(path), str(kind))
+    return {"result": dataclasses.asdict(info) if info is not None else None}, None
+
+
 FUNCTIONS: dict[str, Callable[..., Any]] = {f.__name__: f for f in (broken_check, similar_fingerprint, similar_inspect, thumbnail,
-                                                          display_image, svg_same)}
+                                                          display_image, svg_same, meta_summary, image_info)}
+
+
+# ------------------------------------------------------------------------------------------ running a tool
+
+TOOL_POLL = 0.05          # seconds between checks on a tool run (finished? cancelled? the app gone?)
+
+
+def _linux_end_with_worker() -> None:  # pragma: no cover - runs in the child
+    """Linux: the tool ends when its worker does (an app that ends the worker mid-run ends the tool too)."""
+    import ctypes
+
+    ctypes.CDLL(None).prctl(1, 9)                       # PR_SET_PDEATHSIG, SIGKILL
+
+
+def run_tool(conn, cmd: list[str], cwd: str | None, timeout: float) -> None:
+    """Run a program (ffprobe, ffmpeg, ssimulacra2...) on files Wick didn't make. It runs as the worker's child,
+    so with the worker's restrictions (on Windows: low integrity, in its job object). While it runs the app may
+    send {"cancel": true}; the reply is the exit code, then what it printed (stdout, then stderr)."""
+
+    kw = tools._popen_kwargs()
+    if sys.platform.startswith("linux"):
+        before = kw.pop("preexec_fn", None)
+        kw["preexec_fn"] = (lambda: (before(), _linux_end_with_worker())) if before else _linux_end_with_worker
+    started = time.monotonic()
+    outcome = "done"
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            proc = subprocess.Popen([str(a) for a in cmd], cwd=cwd or None, stdout=out, stderr=err,
+                                    stdin=subprocess.DEVNULL, **kw)
+        except OSError as e:                  # (not there, or not allowed: the app runs it itself and says why)
+            conn.send_bytes(json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}).encode())
+            return
+        try:
+            while proc.poll() is None:
+                if conn.poll(TOOL_POLL):
+                    conn.recv_bytes()             # (a cancel: the only message the app sends during a run)
+                    outcome = "cancelled"
+                    break
+                if timeout and time.monotonic() - started > timeout:
+                    outcome = "timeout"
+                    break
+        except (EOFError, OSError):               # (the app hung up: nobody wants the result)
+            proc.kill()
+            proc.wait()
+            raise
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        out.seek(0)
+        err.seek(0)
+        said, errors = out.read(), err.read()
+    conn.send_bytes(json.dumps({"ok": True, "outcome": outcome, "code": proc.returncode, "out": len(said),
+                                "bytes": len(said) + len(errors)}).encode())
+    if said or errors:
+        conn.send_bytes(said + errors)
 
 
 def _test_sleep(seconds: float):
@@ -301,6 +379,16 @@ def serve(conn, tmp_dir: str, memory_limit: int, low_priority: bool) -> None:
             request = json.loads(conn.recv_bytes())
         except (EOFError, OSError):
             return
+        if not isinstance(request, dict) or "fn" not in request:
+            continue              # (a cancel that came just after its tool finished: nothing to answer)
+        if request.get("fn") == "run_tool":
+            try:
+                run_tool(conn, *request["args"])
+            except (EOFError, OSError):
+                return
+            except Exception as e:  # noqa: BLE001 - (couldn't start it: reported to the app)
+                conn.send_bytes(json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}).encode())
+            continue
         try:
             header, payload = FUNCTIONS[request["fn"]](*request["args"])
             conn.send_bytes(json.dumps({"ok": True, **header, "bytes": len(payload or b"")}).encode())

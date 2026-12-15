@@ -13,6 +13,7 @@ HEIC/AVIF/TIFF can't be edited without re-encoding and are reported, not changed
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import struct
 from dataclasses import dataclass, field
@@ -182,6 +183,43 @@ def summarize(path: Path) -> MetaSummary:
 
         s.error = str(exc) or type(exc).__name__
         log.warning("Could not read metadata for %s: %s", path, s.error)
+    return s
+
+
+def summarize_isolated(path: Path) -> MetaSummary:
+    """summarize, read in a decoder worker (sandbox.py): the file's metadata is parsed by Pillow or ffprobe there,
+    not in Wick. A worker that the file made stop says so; Wick doesn't try it again itself."""
+    from . import sandbox
+
+    try:
+        header, _ = sandbox.call("meta_summary", str(path), timeout=120)
+    except sandbox.DecoderCrashed:
+        return MetaSummary(editable=False, reason="Reading it made the decoder stop",
+                           error="Reading it made the decoder stop (damaged, or made to exploit decoders)")
+    except sandbox.DecoderFailed as e:
+        return MetaSummary(editable=False, reason="Couldn't be read", error=str(e)[:200])
+    return _summary_from(header.get("result"))
+
+
+def _summary_from(found: object) -> MetaSummary:
+    """A MetaSummary from what a worker sent, keeping only fields of the right type (and length)."""
+    s = MetaSummary()
+    if not isinstance(found, dict):
+        s.error = "malformed reply"
+        return s
+    for f in dataclasses.fields(MetaSummary):
+        value, default = found.get(f.name), getattr(s, f.name)
+        if f.name == "people":
+            if isinstance(value, list):
+                s.people = [str(x)[:80] for x in value if isinstance(x, str)][:20]
+        elif isinstance(default, bool):
+            if isinstance(value, bool):
+                setattr(s, f.name, value)
+        elif isinstance(default, int):
+            if isinstance(value, int) and not isinstance(value, bool):
+                setattr(s, f.name, max(0, value))
+        elif isinstance(value, str):
+            setattr(s, f.name, value[:300])
     return s
 
 

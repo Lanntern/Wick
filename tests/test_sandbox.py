@@ -131,3 +131,116 @@ def test_a_worker_can_be_started_ahead_of_time():
             break
         time.sleep(0.05)
     assert len(sandbox._idle) == 1
+
+
+# ---- programs that read files Wick didn't make (ffprobe, comparison frames, quality measures)
+
+PY = [os.environ.get("WICK_TEST_PYTHON") or __import__("sys").executable, "-I", "-c"]
+
+
+def test_untrusted_programs_run_inside_a_worker_and_their_output_comes_back(tmp_path):
+    """tools.run(untrusted=True): the program is the worker's child, so it has the worker's restrictions; its
+    exit code, output and errors come back as if it had run in Wick."""
+    from wick import tools
+
+    proc = tools.run([*PY, "import os, sys; print(os.getppid()); print('oops', file=sys.stderr); sys.exit(3)"],
+                     untrusted=True, check=False, cwd=tmp_path)
+    parent = int(proc.stdout.split()[0])
+    assert parent in {w.proc.pid for w in sandbox._all} and parent != os.getpid()
+    assert proc.returncode == 3 and proc.stderr.strip() == "oops"
+    with pytest.raises(tools.ToolError):
+        tools.run([*PY, "raise SystemExit(1)"], untrusted=True)
+    raw = tools.run([*PY, "import sys; sys.stdout.buffer.write(bytes(range(256)))"], untrusted=True, text=False)
+    assert raw.stdout == bytes(range(256))
+
+
+def test_cancelling_or_timing_out_an_untrusted_program_stops_it_and_keeps_the_worker(tmp_path):
+    import subprocess
+    import threading
+
+    from wick import tools
+
+    marker = tmp_path / "still running"
+    slow = [*PY, f"import time; time.sleep(3); open({str(marker)!r}, 'w')"]
+    cancel = threading.Event()
+    threading.Timer(0.3, cancel.set).start()
+    t = time.monotonic()
+    with tools.cancelling(cancel), pytest.raises(tools.Cancelled):
+        tools.run(slow, untrusted=True)
+    assert time.monotonic() - t < 2.5
+    with pytest.raises(subprocess.TimeoutExpired):
+        tools.run(slow, untrusted=True, timeout=0.5)
+    time.sleep(3.5)        # (past when the program would have written the marker, had it kept running)
+    assert not marker.exists()                         # (stopped, not left running)
+    worker = next(iter(sandbox._all))
+    assert tools.run([*PY, "print('next')"], untrusted=True).stdout.strip() == "next"
+    assert sandbox._all == {worker}                    # (the same worker: stopping a program doesn't end it)
+
+
+def test_a_program_that_cant_start_in_a_worker_fails_as_it_would_in_wick(tmp_path):
+    from wick import tools
+
+    with pytest.raises(FileNotFoundError):
+        tools.run([str(tmp_path / "missing-program")], untrusted=True)
+    assert tools.run([*PY, "print(1)"], untrusted=True).stdout.strip() == "1"     # (the worker carries on)
+
+
+def test_untrusted_programs_cannot_change_your_files(tmp_path):
+    """Windows: a program started from the worker inherits its low integrity, so it can't write to your folders."""
+    if os.name != "nt":
+        pytest.skip("integrity levels are Windows'")
+    from wick import tools
+
+    target = tmp_path / "written.txt"
+    proc = tools.run([*PY, f"open({str(target)!r}, 'w').write('x')"], untrusted=True, check=False)
+    assert proc.returncode != 0 and not target.exists()
+
+
+def test_metadata_is_read_in_a_worker(tmp_path):
+    from wick import metaclean
+
+    img = Image.new("RGB", (40, 30), (1, 2, 3))
+    exif = Image.Exif()
+    exif[0x010F], exif[0x0110] = "Canon", "EOS 5D"
+    img.save(tmp_path / "m.jpg", exif=exif)
+    got = metaclean.summarize_isolated(tmp_path / "m.jpg")
+    assert got == metaclean.summarize(tmp_path / "m.jpg") and "Canon" in got.camera
+    assert sandbox._all                                   # (a worker read it)
+
+
+def test_metadata_a_worker_sends_is_checked_before_use():
+    from wick import metaclean
+
+    s = metaclean._summary_from({"gps": 5, "camera": "x" * 1000, "people": ["a", 3, "b" * 500] + ["c"] * 50,
+                                 "other": -4, "editable": "yes", "error": None, "extra": "ignored"})
+    assert s.gps == "" and len(s.camera) == 300 and s.people[:2] == ["a", "b" * 80] and len(s.people) == 20
+    assert s.other == 0 and s.editable is True and s.error == ""
+    assert metaclean._summary_from("not a dict").error == "malformed reply"
+
+
+def test_a_file_that_stops_the_worker_while_reading_metadata_says_so(tmp_path, monkeypatch):
+    from wick import metaclean
+
+    def crashed(*_a, **_k):
+        raise sandbox.DecoderCrashed("stopped")
+
+    monkeypatch.setattr(sandbox, "call", crashed)
+    s = metaclean.summarize_isolated(tmp_path / "evil.jpg")
+    assert "decoder stop" in s.error and not s.editable
+
+
+def test_picture_details_for_the_scan_are_read_in_a_worker(tmp_path):
+    """GIF, TIFF, HEIC and the other formats a large decoder reads have their details read in a worker; JPEG,
+    WebP and PNG headers by small parsers in Wick. Either way the scan gets the same details."""
+    from wick import formats
+
+    Image.new("RGB", (40, 30)).save(tmp_path / "a.gif")
+    Image.new("RGB", (41, 31)).save(tmp_path / "b.tif")
+    Image.new("RGB", (42, 32)).save(tmp_path / "c.jpg")
+    for name, kind in (("a.gif", formats.GIF), ("b.tif", formats.TIFF), ("c.jpg", formats.JPEG)):
+        assert formats.read_image_info_isolated(tmp_path / name, kind) == formats.read_image_info(tmp_path / name, kind)
+    assert sandbox._all                                   # (a worker read the GIF and the TIFF)
+    assert formats.image_info_from({"width": 0, "height": 5}) is None
+    assert formats.image_info_from({"width": 9, "height": 9, "frames": 1, "bit_depth": 8, "pages": 1,
+                                    "lossless_source": True, "mode": "RGB" * 20, "motion": False,
+                                    "extras": ""}).mode == "RGBRGBRGBRGBRGBR"

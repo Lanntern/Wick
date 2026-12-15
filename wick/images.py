@@ -529,7 +529,7 @@ def pixel_hash(path: Path, deep: bool = False) -> str:
     proc = tools.run(
         [ffmpeg, *tools.FFMPEG_QUIET, "-i", path.name, "-map", "0:v:0", "-frames:v", "1",
          "-c:v", "rawvideo", "-pix_fmt", "rgba64le" if deep else "rgba", "-f", "hash", "-hash", "sha256", "-"],
-        cwd=path.parent, timeout=600,
+        cwd=path.parent, timeout=600, untrusted=True,
     )
     line = proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else ""
     if "=" not in line:

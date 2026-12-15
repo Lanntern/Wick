@@ -116,7 +116,7 @@ def probe_raw(path: Path) -> dict[str, Any]:
     ffprobe = tools.require("ffprobe")
     proc = tools.run(
         [ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
-        timeout=60,
+        timeout=60, untrusted=True,
     )
     return cast("dict[str, Any]", json.loads(proc.stdout or "{}"))
 
@@ -156,7 +156,7 @@ def _mastering(path: Path, index: int, stream_side_data: list[Any] | None = None
     try:
         ffprobe = tools.require("ffprobe")
         proc = tools.run([ffprobe, "-v", "error", "-select_streams", str(index), "-read_intervals", "%+#1",
-                          "-show_frames", "-print_format", "json", str(path)], timeout=60, check=False)
+                          "-show_frames", "-print_format", "json", str(path)], timeout=60, check=False, untrusted=True)
         frames = json.loads(proc.stdout or "{}").get("frames", [])
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
         return {}
@@ -303,7 +303,7 @@ def detect_cadence(path: Path, info: VideoInfo, seconds: float = 3.0) -> int:
                               "-map", f"0:{info.main_video_index}", "-an", "-sn", "-vf",
                               "scale=192:-2:flags=fast_bilinear,format=gray,tblend=all_mode=difference,signalstats,"
                               "metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"],
-                             timeout=120, check=False)
+                             timeout=120, check=False, untrusted=True)
         except Exception:  # noqa: BLE001 - detection is optional
             from wick.log import ignored
             ignored("probe.detect_cadence")
