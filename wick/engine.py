@@ -754,7 +754,7 @@ class _Job:
         else:
             log.info("Starting %s: %s", self.tool or "compression", entry.path)
             self.events.file_started(entry)
-            with steps.reporting(functools.partial(self.events.file_step, entry)):
+            with steps.reporting(functools.partial(self.events.file_step, entry)), tools.pausing(self.pause):
                 try:
                     r = self.processor(entry, plan, self.s, self.writer, self.cancel,
                                        functools.partial(self.events.file_progress, entry))

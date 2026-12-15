@@ -103,6 +103,58 @@ def test_scene_by_scene_is_frame_exact_and_carries_on(scenes, small_parts, monke
     assert not folder.exists()                                     # parts removed once the video is done
 
 
+@pytest.mark.skipif(not have("ffmpeg"), reason="needs ffmpeg")
+def test_pausing_a_video_in_parts_waits_between_parts(scenes, small_parts, monkeypatch):
+    """Pause used to wait for the whole video: in parts it stops at the next part (the ones under way finish and
+    are kept), says so, and carries on with the rest."""
+    from wick import steps
+
+    if not video_encoders.encoder_works("libsvtav1"):
+        pytest.skip("no SVT-AV1")
+    info = probe_video(scenes)
+    s = Settings(video_codec="av1", video_encoder="cpu", video_quality="custom", video_crf=45)
+    s.validate()
+    real = tools.run_ffmpeg_progress
+    started: list[str] = []
+    pause, holding, carry_on = threading.Event(), threading.Event(), threading.Event()
+
+    def counting(args, duration, on_progress=None, c=None):
+        if "part-" in str(args[-1]):
+            started.append(str(args[-1]))
+            if len(started) == 2:
+                pause.set()                      # paused while the second part is encoding
+        return real(args, duration, on_progress, c)
+
+    said: list[str] = []
+
+    def report(message):
+        said.append(message)
+        if message.startswith("Paused: 2 of"):
+            holding.set()
+            carry_on.wait(60)
+            pause.clear()
+
+    monkeypatch.setattr(tools, "run_ffmpeg_progress", counting)
+    monkeypatch.setattr(chunked, "part_workers", lambda info, s: (1, 2))
+    plan = Plan(True, target_ext=".mkv")
+    result: list = []
+
+    def run():
+        with steps.reporting(report), tools.pausing(pause):
+            result.append(video.convert_video(scenes, info, plan, s))
+
+    t = threading.Thread(target=run)
+    t.start()
+    assert holding.wait(120)
+    assert len(started) == 2                     # nothing new started while paused
+    carry_on.set()
+    t.join(300)
+    assert result and _frames(result[0][0]) == 300 and len(started) == len(chunked.plan_parts(
+        info.duration, info.fps, chunked.scene_cuts(scenes, info)))
+    assert any(m.startswith("Encoding 4 parts") for m in said[said.index(next(
+        m for m in said if m.startswith("Paused: 2 of"))):])           # (and it says it's encoding again)
+
+
 def test_parts_folders_are_never_scanned(tmp_path):
     from wick.scanner import scan
 
