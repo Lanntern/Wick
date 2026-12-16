@@ -605,7 +605,13 @@ jobs:
           foreach ($f in "LICENSE-ffmpeg.txt", "LICENSE-libjxl.txt", "LICENSE-gifsicle.txt") {
             if (-not (Test-Path "dist/Wick/tools/$f")) { throw "tools/$f is missing from the build" }
           }
-          Compress-Archive -Path dist/Wick -DestinationPath Wick-windows.zip
+          # (Each file compressed on its own, plus every file's SHA-256: the app's updater downloads only the
+          # files that changed, out of this zip. See wick/selfupdate.py.)
+          python packaging/update_files.py zip dist/Wick Wick-windows.zip
+          if ($LASTEXITCODE -ne 0) { throw "Zipping the app failed" }
+          $version = python -c "import wick; print(wick.__version__)"
+          python packaging/update_files.py manifest Wick-windows.zip $version Wick-windows.files.json
+          if ($LASTEXITCODE -ne 0) { throw "The update manifest failed" }
       - name: Build the installer (Inno Setup)
         shell: pwsh
         run: |
@@ -740,7 +746,8 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item dist/Wick-setup.exe, dist/Wick.mcpb .
-          $files = @("Wick-setup.exe", "Wick-windows.zip", "Wick.mcpb") + @(Get-ChildItem Wick-macos-arm64.dmg -ErrorAction SilentlyContinue | ForEach-Object Name)
+          $files = @("Wick-setup.exe", "Wick-windows.zip", "Wick-windows.files.json", "Wick.mcpb") +
+            @(Get-ChildItem Wick-macos-arm64.dmg, Wick-macos-arm64.zip, Wick-macos-arm64.files.json -ErrorAction SilentlyContinue | ForEach-Object Name)
           Get-FileHash $files -Algorithm SHA256 |
             ForEach-Object { "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } |
             Set-Content -Encoding ascii SHA256SUMS.txt
@@ -752,6 +759,7 @@ jobs:
           subject-path: |
             Wick-setup.exe
             Wick-windows.zip
+            Wick-windows.files.json
             Wick.mcpb
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -765,8 +773,11 @@ jobs:
           body_path: ${{ hashFiles(format('docs/releases/{0}.md', github.ref_name)) != '' && format('docs/releases/{0}.md', github.ref_name) || '' }}
           files: |
             Wick-windows.zip
+            Wick-windows.files.json
             Wick-setup.exe
             Wick.mcpb
             Wick-macos-arm64.dmg
+            Wick-macos-arm64.zip
+            Wick-macos-arm64.files.json
             SHA256SUMS.txt
 

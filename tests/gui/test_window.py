@@ -543,27 +543,74 @@ def test_the_running_tasks_button_follows_the_sidebar_width(win):
     assert side.activity_box.isHidden()
 
 
-def test_update_notice_for_a_package_manager_install(win, monkeypatch):
-    """Installed with Scoop: the notice gives the update command (copied on request), not the download page."""
+def _update_dialog(win, monkeypatch, notes=""):
+    """The update dialog _show_update opens, without blocking on it."""
+    from wick import updates
+    from wick.gui import update_dialog
+
+    shown = []
+    monkeypatch.setattr(update_dialog.UpdateDialog, "exec", lambda self: shown.append(self) or 0)
+    win._release = updates.Release("9.9.9", updates.PAGE, False, notes)
+    win._show_update()
+    return shown[-1]
+
+
+def test_update_notes_are_formatted_not_shown_as_markdown(win, monkeypatch):
+    """The release notes were shown as raw Markdown (## headings, **bold**, lines broken mid-sentence)."""
+    notes = ("## Safer\n\n- **Encoders** now stop\n  when Wick closes.\n\n## Downloads\n\n| File | For |\n|---|---|\n"
+             "| Wick-setup.exe | Windows |\n")
+    dialog = _update_dialog(win, monkeypatch, notes)
+    shown = dialog.notes.toPlainText()
+    assert "Safer" in shown and "Encoders now stop when Wick closes." in shown
+    assert "##" not in shown and "**" not in shown and "Downloads" not in shown and "Wick-setup.exe" not in shown
+    dialog.deleteLater()
+
+
+def test_update_dialog_offers_the_way_this_copy_updates(win, monkeypatch):
+    """Scoop: the update command (copied on request). From source: the download page. An installed or portable
+    copy: Install and Restart, which downloads the update, then quits so it's installed as Wick closes."""
     from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-    from wick import updates
-    from wick.gui import dialogs
+    from wick import selfupdate, updates
 
-    asked = []
     opened = []
-    monkeypatch.setattr(updates, "install_source", lambda exe=None: "scoop")
-    monkeypatch.setattr(dialogs, "choose", lambda parent, title, info, cancel, ok: asked.append((info, ok)) or True)
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url))
-    win._release = updates.Release("9.9.9", updates.PAGE, False, "")
-    win._show_update()
-    assert asked and "scoop update wick" in asked[0][0] and asked[0][1] == "Copy Command"
+    monkeypatch.setattr(updates, "install_source", lambda exe=None: "scoop")
+    dialog = _update_dialog(win, monkeypatch)
+    assert dialog.go.text() == "Copy Command"
+    dialog.go.click()
     assert QGuiApplication.clipboard().text() == "scoop update wick" and not opened
 
     monkeypatch.setattr(updates, "install_source", lambda exe=None: "")
-    asked.clear()
-    win._show_update()
-    assert asked[0][1] == "Open Download Page" and opened
+    dialog = _update_dialog(win, monkeypatch)
+    assert dialog.go.text() == "Open Download Page"
+    dialog.go.click()
+    assert opened
+
+    ready = selfupdate.Ready("files", Path("staging"))
+    monkeypatch.setattr(selfupdate, "method", lambda release: "files")
+    def prepare(release, how, progress, cancel):
+        progress(5, 10)
+        return ready
+
+    monkeypatch.setattr(selfupdate, "prepare", prepare)
+    quits = []
+    monkeypatch.setattr(win, "quit", lambda: quits.append(True))
+    dialog = _update_dialog(win, monkeypatch)
+    assert dialog.go.text() == "Install and Restart"
+    dialog.go.click()
+    assert _wait(lambda: bool(quits), 10)
+    assert win._update_ready is ready
+    win._update_ready = None                           # (the window closes at the end: install nothing then)
+
+    def broken(release, how, progress, cancel):
+        raise selfupdate.UpdateFailed("Wick can't change its own folder, so update it from the download page.")
+
+    monkeypatch.setattr(selfupdate, "prepare", broken)
+    dialog = _update_dialog(win, monkeypatch)
+    dialog.go.click()
+    assert _wait(lambda: dialog.go.text() == "Open Download Page", 10)
+    assert "own folder" in dialog.status.text() and win._update_ready is None
 
 
 def test_qt_warnings_reach_the_log_without_flooding_it(win, caplog):

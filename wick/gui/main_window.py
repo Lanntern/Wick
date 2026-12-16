@@ -846,6 +846,14 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         self.qsettings.setValue("geometry", self.saveGeometry())
         if self.tray is not None:
             self.tray.hide()
+        ready = getattr(self, "_update_ready", None)
+        if ready is not None:               # (Install and Restart: installed once this process has ended)
+            try:
+                ready.launch()
+            except OSError:
+                from ..log import log
+
+                log.exception("Couldn't start installing the update")
         super().closeEvent(event)
         from PySide6.QtWidgets import QApplication
 

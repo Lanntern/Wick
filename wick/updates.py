@@ -1,8 +1,8 @@
 """Is a newer Wick available? (Its bundled decoders get security fixes; a new build carries them.)
 
 One anonymous HTTPS request to GitHub's list of releases: no account, no identifier, nothing about the
-user or their files. GitHub sees the IP address, like any website. Nothing is downloaded or installed:
-the app only says a newer version exists and links to it.
+user or their files. GitHub sees the IP address, like any website. Nothing is downloaded or installed until the
+person chooses Install (selfupdate.py does that).
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import __version__
@@ -32,7 +32,8 @@ FREQUENCIES: dict[str, tuple[str, int | None]] = {
 DEFAULT_FREQUENCY = "weekly"
 HELP = ("Wick's bundled decoders regularly get security fixes, so it checks GitHub for a newer version, weekly by "
         "default. Only the version number is fetched, and nothing about you or your files is sent, though GitHub "
-        "sees your IP address like any website. Nothing is downloaded or installed automatically.")
+        "sees your IP address like any website. A new version is only downloaded and installed when you choose "
+        "Install.")
 
 
 # Installed by a package manager: it updates Wick, so the app says the command instead of offering the download.
@@ -80,6 +81,7 @@ class Release:
     url: str
     security: bool        # the release notes mention security fixes
     notes: str
+    assets: dict[str, tuple[str, int]] = field(default_factory=dict)   # file name -> (download URL, size)
 
 
 def parse(version: str) -> tuple[int, ...]:
@@ -122,7 +124,21 @@ def latest(timeout: float = 15) -> Release:
         raise CheckFailed("The latest release has no version number")
     notes = str(data.get("body") or "")
     security = bool(re.search(r"\bsecurity\b|\bCVE-\d{4}-\d+", notes + " " + str(data.get("name") or ""), re.I))
-    return Release(tag.lstrip("v"), str(data.get("html_url") or PAGE), security, notes)
+    assets: dict[str, tuple[str, int]] = {}
+    for a in data.get("assets") or []:
+        if isinstance(a, dict) and isinstance(a.get("name"), str) and isinstance(a.get("browser_download_url"), str):
+            url = a["browser_download_url"]
+            if url.startswith(f"https://github.com/{REPO}/releases/download/"):    # (only this project's files)
+                assets[a["name"]] = (url, int(a.get("size") or 0))
+    return Release(tag.lstrip("v"), str(data.get("html_url") or PAGE), security, notes, assets)
+
+
+def display_notes(markdown: str) -> str:
+    """A release's notes as the update dialog shows them (Markdown): without the Downloads section and what
+    follows it (which file is which, and how to open an unsigned download), which is about the download page."""
+    text = markdown.replace("\r\n", "\n")
+    cut = re.search(r"^#{1,6}\s*Downloads\s*$", text, re.M | re.I)
+    return (text[:cut.start()] if cut else text).strip()
 
 
 def check(timeout: float = 15) -> Release | None:
@@ -150,5 +166,5 @@ def due(freq: str, last_check: float, now: float) -> bool:
     return days == 0 or now - last_check > days * 86400
 
 
-__all__ = ["check", "latest", "newer", "parse", "Release", "CheckFailed", "HELP", "PAGE", "EVERY_DAYS",
+__all__ = ["check", "latest", "newer", "parse", "display_notes", "Release", "CheckFailed", "HELP", "PAGE", "EVERY_DAYS",
            "FREQUENCIES", "DEFAULT_FREQUENCY", "frequency", "due"]

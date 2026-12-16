@@ -230,6 +230,9 @@ class BackgroundMixin(Mixin):
         """Show an update found earlier, and check again when Settings' frequency says so (in the background)."""
         self._update_check: QThread | None = None
         self._release = None
+        self._update_ready = None
+        if getattr(sys, "frozen", False):
+            QTimer.singleShot(10 * 1000, self._after_update)
         self.sidebar.update_btn.clicked.connect(self._show_update)
         from .. import updates
 
@@ -242,6 +245,22 @@ class BackgroundMixin(Mixin):
             and os.environ.get("WICK_NO_NETWORK") != "1"
         ):  # tests and offline builds
             QTimer.singleShot(30 * 1000, self.check_for_updates)  # once start-up has settled
+
+    def _after_update(self) -> None:
+        """Remove what the last update left behind, and say so if it had to be undone."""
+        from .. import selfupdate
+
+        try:
+            failed = selfupdate.remove_leftovers()
+        except OSError:
+            from ..log import ignored
+
+            ignored("background._after_update")
+            return
+        if failed:
+            self.tray_message(f"The update to {APP_NAME} {failed} couldn't be installed, so {APP_NAME} {__version__} "
+                              "was kept. Try again, or use the download page.", actions=[("Details", "update")],
+                              launch="update")
 
     def check_for_updates(self, manual: bool = False) -> None:
         """Ask GitHub whether a newer version exists (in the background). ``manual``: from Check Now, so say
@@ -296,36 +315,22 @@ class BackgroundMixin(Mixin):
         self._update_check.start()
 
     def _show_update(self) -> None:
-        from PySide6.QtCore import QUrl
-        from PySide6.QtGui import QDesktopServices
+        """The update dialog (what's new, and Install and Restart). Without the release's details yet (an update
+        remembered from an earlier run), they're fetched first."""
+        from .. import selfupdate
+        from .update_dialog import UpdateDialog
 
-        from .. import updates
-        from .dialogs import choose
-
-        version = self._release.version if self._release else stored(self.qsettings, "updates/available", "")
-        if not version:
+        if self._release is None:
+            if stored(self.qsettings, "updates/available", ""):
+                self.check_for_updates(manual=True)       # (shows this again once it knows)
             return
-        security = self._release.security if self._release else stored(self.qsettings, "updates/security", False)
-        url = self._release.url if self._release else updates.PAGE
-        notes = (self._release.notes.strip() if self._release else "")[:600]
-        info = (
-            "It includes security fixes for components that open your files, so it's worth installing soon. "
-            if security
-            else ""
-        ) + (f"\n\n{notes}" if notes else "")
-        title = f"{APP_NAME} {version} is available (you have {__version__})."
-        source = updates.install_source()
-        if source in updates.PACKAGE_MANAGERS:
-            # Installed with Scoop or winget: updating through it keeps it tracking this copy.
-            manager, command = updates.PACKAGE_MANAGERS[source]
-            how = f"You installed {APP_NAME} with {manager}, so update it there:\n\n{command}"
-            if choose(self, title, (how + ("\n\n" + info.strip() if info.strip() else "")), "Later", "Copy Command"):
-                from PySide6.QtGui import QGuiApplication
+        dialog = UpdateDialog(self, self._release, selfupdate.method(self._release), self.install_update)
+        dialog.exec()
 
-                QGuiApplication.clipboard().setText(command)
-            return
-        if choose(self, title, info.strip(), "Later", "Open Download Page"):
-            QDesktopServices.openUrl(QUrl(url))
+    def install_update(self, ready) -> None:
+        """A downloaded, checked update: Wick quits, and it's installed as Wick closes (see closeEvent)."""
+        self._update_ready = ready
+        self.quit()
 
     def recompress_updated_games(self) -> None:
         """Games this app compressed get uncompressed files when they update: compress those again, in the
