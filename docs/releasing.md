@@ -7,7 +7,9 @@
    `git tag v0.3.0 && git push origin v0.3.0`.)
 2. The build attaches `Wick-setup.exe`, `Wick-windows.zip`, `Wick.mcpb`, the Mac `Wick-macos-arm64.dmg` (when the
    macOS job made one) and `SHA256SUMS.txt` to a **draft** release, with the notes from step 1. Check it and
-   publish it.
+   publish it. (When GitHub has no Mac free, the Mac job is cancelled before it starts: the Release workflow
+   waits for the build and has `mac-retry.yml` run that job again, once, which adds the disk image to the same
+   draft. A build started by pushing the tag yourself gets the same retry from `mac-retry.yml` directly.)
 3. Publishing runs `.github/workflows/package-managers.yml`:
    - **Scoop and Homebrew:** a pull request points `bucket/wick.json` and `Casks/wick.rb` at the new files
      (checksums from `SHA256SUMS.txt`). A pull request opened by a workflow starts no checks, so merge it as an
