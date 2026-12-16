@@ -163,6 +163,33 @@ def high_contrast_active() -> bool:
     return False
 
 
+def animations_on() -> bool:
+    """Whether the system lets apps animate (off: Windows' "Animation effects", macOS' "Reduce motion")."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            on = ctypes.c_int(1)
+            if ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0):  # SPI_GETCLIENTAREAANIMATION
+                return bool(on.value)
+        except Exception:  # noqa: BLE001 - a system call (ctypes) can fail in ways it doesn't type
+            from wick.log import ignored
+            ignored("gui.style.animations_on")
+        return True
+    if sys.platform == "darwin":
+        try:
+            import ctypes
+
+            from ..macobjc import cls, sel, send
+
+            workspace = send(ctypes.c_void_p)(cls("NSWorkspace"), sel("sharedWorkspace"))
+            return not send(ctypes.c_bool)(workspace, sel("accessibilityDisplayShouldReduceMotion"))
+        except Exception:  # noqa: BLE001 - a system call (ctypes/Objective-C) can fail in ways it doesn't type
+            from wick.log import ignored
+            ignored("gui.style.animations_on")
+    return True
+
+
 def high_contrast_tokens(pal: QPalette) -> Tokens:
     """The app's colors taken from Windows' contrast theme (the user's own choices), for everything the app
     draws itself: icons, switches, the sidebar, charts. No color coding of its own: success, warning and
@@ -759,9 +786,9 @@ _POLISH_CLASSES = {"QComboBoxPrivateContainer", "QTipLabel"}
 
 @lru_cache(maxsize=1)
 def _POLISH_TYPES():
-    from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QMenu
+    from PySide6.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QComboBox, QMenu
 
-    return (QComboBox, QAbstractSpinBox, QMenu)
+    return (QComboBox, QAbstractSpinBox, QMenu, QAbstractScrollArea)
 
 
 def _polish_widget(obj: QWidget) -> None:
@@ -771,13 +798,18 @@ def _polish_widget(obj: QWidget) -> None:
     * dropdowns get a styled-item delegate so their rows follow the stylesheet;
     * number fields get the same text inset as other fields;
     * the parts screen readers land on inside a dropdown (its list) or a number field (its text box) carry
-      the control's own name, so Narrator says "Quality" rather than nothing.
+      the control's own name, so Narrator says "Quality" rather than nothing;
+    * everything that scrolls glides when a mouse wheel turns (smooth_scroll.py).
     """
     cls = obj.metaObject().className()
     if cls not in _POLISH_CLASSES and not isinstance(obj, _POLISH_TYPES()):
         return   # nearly every widget: nothing to do
-    from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QMenu, QStyledItemDelegate
+    from PySide6.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QComboBox, QMenu, QStyledItemDelegate
 
+    if isinstance(obj, QAbstractScrollArea):
+        from .smooth_scroll import smooth
+
+        smooth(obj)
     if isinstance(obj, QComboBox):
         if type(obj.itemDelegate()).__name__ != "QStyledItemDelegate":
             obj.setItemDelegate(QStyledItemDelegate(obj))
@@ -854,13 +886,18 @@ def _popup_filter() -> _PopupFilter:
 def _app_style():
     """Fusion with our widget fixes. Qt calls polish() once per widget, instead of a filter that would
     see every event in the app (mouse moves, paints...)."""
-    from PySide6.QtWidgets import QProxyStyle, QStyleFactory
+    from PySide6.QtWidgets import QAbstractItemView, QProxyStyle, QStyle, QStyleFactory
 
     class AppStyle(QProxyStyle):
         def polish(self, arg):
             if isinstance(arg, QWidget):
                 _polish_widget(arg)
             return super().polish(arg)
+
+        def styleHint(self, hint, option=None, widget=None, returnData=None):
+            if hint == QStyle.StyleHint.SH_ItemView_ScrollMode:
+                return QAbstractItemView.ScrollMode.ScrollPerPixel.value   # (lists move smoothly, not row by row)
+            return super().styleHint(hint, option, widget, returnData)
 
     return AppStyle(QStyleFactory.create("Fusion"))
 
@@ -1013,7 +1050,10 @@ class _TipCard(QWidget):
         self.anchor = anchor
         was_shown = self.isVisible()
         self.move(QPoint(left, top))
-        if not was_shown:                      # (moving to another row: no second fade)
+        if not was_shown and not animations_on():
+            self.setWindowOpacity(1.0)
+            self.show()
+        elif not was_shown:                    # (moving to another row: no second fade)
             self.setWindowOpacity(0.0)
             self.show()
             self._fade.stop()

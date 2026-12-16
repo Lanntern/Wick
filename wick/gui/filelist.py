@@ -583,6 +583,7 @@ def file_tree(name: str, columns: Sequence[str], *, flat: bool = True, fixed_row
     tree.setFrameShape(QFrame.Shape.NoFrame)
     tree.setAlternatingRowColors(True)
     tree.setUniformRowHeights(True)
+    tree.setTextElideMode(Qt.TextElideMode.ElideMiddle)   # (a long path keeps its file name, as in Compress's list)
     tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
     if fixed_rows:
         tree.setProperty("rows", "fixed")          # (one row height for every list: style.py)

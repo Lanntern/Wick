@@ -147,3 +147,161 @@ def test_tooltips_are_cards_under_the_control():
     assert not card.isVisible()
     b.setToolTip("")
     assert tips.eventFilter(b, QHelpEvent(QEvent.ToolTip, QPoint(5, 5), pointer)) is False
+
+
+def _widgets_app():
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtWidgets import QApplication
+
+    if QGuiApplication.instance() is None:
+        QApplication([])
+    if not isinstance(QGuiApplication.instance(), QApplication):
+        pytest.skip("an earlier test made a QGuiApplication (no widgets possible)")
+    return QGuiApplication.instance()
+
+
+def _long_list(glide: bool):
+    from PySide6.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem
+
+    from wick.gui.smooth_scroll import smooth
+
+    tree = QTreeWidget()
+    tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    if not glide:
+        tree.setProperty("_glide", True)     # (Qt's own wheel, to compare with: once the app's style is set, as an
+                                             # earlier test may have, it would glide too)
+    for i in range(300):
+        QTreeWidgetItem(tree, [f"row {i}"])
+    tree.resize(300, 300)
+    tree.show()
+    _settle(0.05)                                               # (laid out: its scroll range is known)
+    if glide:
+        smooth(tree)
+    return tree
+
+
+def _wheel(view, angle: int = -120, pixels: int = 0, modifiers=None) -> None:
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+
+    at = QPointF(50, 50)
+    ev = QWheelEvent(at, QPointF(view.viewport().mapToGlobal(QPoint(50, 50))), QPoint(0, pixels), QPoint(0, angle),
+                     Qt.MouseButton.NoButton, modifiers or Qt.KeyboardModifier.NoModifier,
+                     Qt.ScrollPhase.ScrollUpdate if pixels else Qt.ScrollPhase.NoScrollPhase, False)
+    QApplication.sendEvent(view.viewport(), ev)
+
+
+def _settle(seconds: float = 0.5) -> None:
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
+def test_lists_scroll_by_pixels_not_whole_rows():
+    from PySide6.QtWidgets import QAbstractItemView, QTableView, QTreeWidget
+
+    from wick.gui import style
+
+    _widgets_app()
+    app_style = style._app_style()
+    for view in (QTreeWidget(), QTableView()):
+        view.setStyle(app_style)
+        assert view.verticalScrollMode() == QAbstractItemView.ScrollMode.ScrollPerPixel, type(view).__name__
+        assert view.horizontalScrollMode() == QAbstractItemView.ScrollMode.ScrollPerPixel, type(view).__name__
+
+
+def test_a_wheel_notch_glides_as_far_as_qt_would_jump(monkeypatch):
+    from wick.gui import style
+
+    _widgets_app()
+    monkeypatch.setattr(style, "animations_on", lambda: True)
+    plain, smooth = _long_list(glide=False), _long_list(glide=True)
+    _wheel(plain)
+    jump = plain.verticalScrollBar().value()
+    assert jump > 0
+    _wheel(smooth)
+    assert smooth.verticalScrollBar().value() < jump            # not there at once: it glides
+    seen = set()
+    for _ in range(40):
+        _settle(0.01)
+        seen.add(smooth.verticalScrollBar().value())
+    assert smooth.verticalScrollBar().value() == jump           # and ends where Qt's own jump would
+    assert len(seen - {0, jump}) >= 2, seen                     # (through steps in between)
+
+    _wheel(smooth)
+    _wheel(smooth)                                              # two more notches while gliding: they add up
+    _settle()
+    assert smooth.verticalScrollBar().value() == 3 * jump
+
+
+def test_trackpads_keys_and_reduced_motion_scroll_at_once(monkeypatch):
+    from PySide6.QtCore import Qt
+
+    from wick.gui import style
+
+    _widgets_app()
+    monkeypatch.setattr(style, "animations_on", lambda: True)
+    for kind in ("trackpad", "ctrl", "reduced motion"):
+        plain, smooth = _long_list(glide=False), _long_list(glide=True)
+        if kind == "reduced motion":
+            monkeypatch.setattr(style, "animations_on", lambda: False)
+        args = {"trackpad": {"pixels": -40}, "ctrl": {"modifiers": Qt.KeyboardModifier.ControlModifier}}.get(kind, {})
+        _wheel(plain, **args)
+        _wheel(smooth, **args)
+        assert smooth.verticalScrollBar().value() == plain.verticalScrollBar().value(), kind
+
+
+def test_a_glide_gives_way_and_the_end_of_a_list_passes_the_wheel_on(monkeypatch):
+    from wick.gui import smooth_scroll, style
+
+    _widgets_app()
+    monkeypatch.setattr(style, "animations_on", lambda: True)
+    tree = _long_list(glide=True)
+    bar = tree.verticalScrollBar()
+    for _ in range(3):
+        _wheel(tree)
+    bar.setValue(5)                                             # an arrow key or the scroll bar mid-glide: it wins
+    _settle()
+    assert bar.value() == 5
+
+    bar.setValue(bar.maximum())
+    glide = smooth_scroll._live[next(k for k, g in smooth_scroll._live.items() if g.area is tree)]
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+
+    down = QWheelEvent(QPointF(50, 50), QPointF(50, 50), QPoint(), QPoint(0, -120), Qt.MouseButton.NoButton,
+                       Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+    assert glide.eventFilter(tree.viewport(), down) is False   # at the end: left to Qt (and an outer page)
+    assert bar.value() == bar.maximum()
+
+
+def test_long_paths_in_lists_keep_their_file_name():
+    from PySide6.QtCore import Qt
+
+    from wick.gui.filelist import file_tree
+
+    _widgets_app()
+    assert file_tree("Files", ["Name"]).textElideMode() == Qt.TextElideMode.ElideMiddle
+
+
+def test_with_animations_off_sections_open_at_once(monkeypatch):
+    from PySide6.QtWidgets import QLabel
+
+    from wick.gui import widgets
+
+    _widgets_app()
+    section = widgets.Section("Details", QLabel("inside"), expanded=False)
+    section.show()
+    _settle(0.05)
+    monkeypatch.setattr(widgets, "animations_on", lambda: False)
+    section.toggle.setChecked(True)
+    assert section._slide is None and section.content.isVisible()      # open now, not after a slide
+    monkeypatch.setattr(widgets, "animations_on", lambda: True)
+    section.toggle.setChecked(False)
+    assert section._slide is not None                                  # (as before when they're on)

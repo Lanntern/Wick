@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .style import Radius, Size, Space, Type, hide_tip, icon_pixmap, keyboard_focus, text_scale, tokens, ui_font
+from .style import Radius, Size, Space, Type, animations_on, hide_tip, icon_pixmap, keyboard_focus, text_scale, tokens, ui_font
 from .widgets import (
     button,
     hbox,
@@ -128,6 +128,10 @@ class InfoPopover(QWidget):
         """Appear with the same short fade as tooltips."""
         from PySide6.QtCore import QPropertyAnimation
 
+        if not animations_on():
+            self.setWindowOpacity(1.0)
+            self.show()
+            return
         self.setWindowOpacity(0.0)
         self.show()
         self._fade = QPropertyAnimation(self, b"windowOpacity", self)
