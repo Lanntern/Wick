@@ -731,15 +731,17 @@ def test_page_titles_line_up_with_or_without_header_buttons(win):
         assert page.title.minimumHeight() >= Size.CONTROL
 
 
-def test_an_options_section_slides_open_and_shut(win):
+def test_an_options_section_slides_open_and_shut(win, monkeypatch):
     """Opening or closing a section in the options moves what's below it over a short slide instead of jumping
     in one frame (it looked like the panel reloading), and the rows inside are clipped, never squeezed."""
     from PySide6.QtWidgets import QApplication, QFormLayout, QLabel, QWidget
 
+    from wick.gui import widgets
     from wick.gui.widgets import Section
 
     from .conftest import _wait
 
+    monkeypatch.setattr(widgets, "animations_on", lambda: True)   # (Windows runners have animation effects off)
     body = QWidget()
     form = QFormLayout(body)
     for i in range(6):

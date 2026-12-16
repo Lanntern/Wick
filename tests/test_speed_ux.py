@@ -109,28 +109,31 @@ def test_a_file_that_wouldnt_shrink_is_skipped_next_time(tmp_path, monkeypatch):
 
     monkeypatch.setattr(index, "path", lambda: tmp_path / "index.sqlite")
     monkeypatch.setattr(index._state, "conn", None)          # (a database of its own, in tmp_path)
-    index.set_enabled(True)
-    p = tmp_path / "a.jpg"
-    p.write_bytes(b"x" * 100)
-    st = p.stat()
-    calls = []
+    try:
+        index.set_enabled(True)
+        p = tmp_path / "a.jpg"
+        p.write_bytes(b"x" * 100)
+        st = p.stat()
+        calls = []
 
-    def fake(entry, plan, s, writer, cancel, progress):
-        calls.append(entry.path)
-        return engine.FileResult(entry, engine.SKIPPED, "Result would be larger; original kept", not_smaller=True)
+        def fake(entry, plan, s, writer, cancel, progress):
+            calls.append(entry.path)
+            return engine.FileResult(entry, engine.SKIPPED, "Result would be larger; original kept", not_smaller=True)
 
-    monkeypatch.setattr(engine, "process_file", fake)
-    item = (FileEntry(p, st.st_size, JPEG, st.st_mtime), Plan(True, "jpeg_opt", "", ".jpg"))
-    engine.run_job([item], Settings(), tmp_path)
-    results, _ = engine.run_job([item], Settings(), tmp_path)
-    assert len(calls) == 1 and "Tried before" in results[0].message
-    engine.run_job([item], Settings(workers=3), tmp_path)                 # (speed settings: still known)
-    assert len(calls) == 1
-    engine.run_job([item], Settings(image_effort=9), tmp_path)            # other settings: tried again
-    assert len(calls) == 2
-    picked = (FileEntry(p, st.st_size, JPEG, st.st_mtime, picked=True), item[1])
-    engine.run_job([picked], Settings(), tmp_path)                        # chosen by itself: tried again
-    assert len(calls) == 3
+        monkeypatch.setattr(engine, "process_file", fake)
+        item = (FileEntry(p, st.st_size, JPEG, st.st_mtime), Plan(True, "jpeg_opt", "", ".jpg"))
+        engine.run_job([item], Settings(), tmp_path)
+        results, _ = engine.run_job([item], Settings(), tmp_path)
+        assert len(calls) == 1 and "Tried before" in results[0].message
+        engine.run_job([item], Settings(workers=3), tmp_path)                 # (speed settings: still known)
+        assert len(calls) == 1
+        engine.run_job([item], Settings(image_effort=9), tmp_path)            # other settings: tried again
+        assert len(calls) == 2
+        picked = (FileEntry(p, st.st_size, JPEG, st.st_mtime, picked=True), item[1])
+        engine.run_job([picked], Settings(), tmp_path)                        # chosen by itself: tried again
+        assert len(calls) == 3
+    finally:
+        index.clear()          # (closes this test's database; monkeypatch then puts the shared one back)
 
 
 def test_the_scan_lists_files_before_reading_them(tmp_path):

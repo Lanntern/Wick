@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidgetItem,
 )
 
-from .style import Size, Space, Type, icon, tokens, ui_font
+from .style import Size, Space, Type, animations_on, icon, tokens, ui_font
 
 QWIDGETSIZE_MAX = (1 << 24) - 1      # (Qt's "no maximum")
 
@@ -680,7 +680,7 @@ class Section(QWidget):
         if self._slide is not None:
             self._slide.stop()
         self.content.setVisible(on or self.clip.isVisible())
-        if not (animate and self.isVisible()):
+        if not (animate and self.isVisible() and animations_on()):
             self._finish(on)
             return
         from PySide6.QtCore import QEasingCurve, QPropertyAnimation
