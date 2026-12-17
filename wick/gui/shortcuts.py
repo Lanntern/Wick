@@ -14,6 +14,9 @@ from PySide6.QtWidgets import (
     QDialog,
     QGridLayout,
     QHBoxLayout,
+    QLineEdit,
+    QPlainTextEdit,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -34,6 +37,7 @@ if TYPE_CHECKING:
 SHORTCUTS = [
     ("Ctrl+O", "Add files to the page you're on", "Files"),
     ("Ctrl+Shift+O", "Add a folder", "Files"),
+    ("Ctrl+V", "Add copied files, or a copied picture, to the page you're on", "Files"),
     ("Ctrl+A / Ctrl+Shift+A", "Tick all or none in any list", "Lists"),
     ("Space", "Tick or untick the row, or preview it on Compress", "Lists"),
     ("Menu key, Shift+F10", "Actions for the selected files", "Lists"),
@@ -126,6 +130,7 @@ class ShortcutsMixin(Mixin):
         "Ctrl+K",
         "Ctrl+Q",
         "Ctrl+/",
+        "Ctrl+V",
         *(f"Ctrl+{n}" for n in range(1, 8)),
     })
 
@@ -142,6 +147,7 @@ class ShortcutsMixin(Mixin):
             self._setup_mac_menus()
 
         add("Ctrl+O", lambda: self._add_files(folder=False))
+        add("Ctrl+V", self.paste)
         add("Ctrl+Shift+O", lambda: self._add_files(folder=True))
         add("Ctrl+L", lambda: (self.go_to(c), c.type_path()))
         add("Ctrl+R", c.start_scan, c.page, page_ctx)
@@ -200,8 +206,9 @@ class ShortcutsMixin(Mixin):
         act(file, f"Quit {APP_NAME}", self.quit, "Ctrl+Q", QAction.MenuRole.QuitRole)
 
         edit = bar.addMenu("Edit")  # (for text fields: forwarded to whatever has the focus)
-        for label, method, seq in (("Cut", "cut", "Ctrl+X"), ("Copy", "copy", "Ctrl+C"), ("Paste", "paste", "Ctrl+V")):
+        for label, method, seq in (("Cut", "cut", "Ctrl+X"), ("Copy", "copy", "Ctrl+C")):
             act(edit, label, lambda m=method: getattr(QApplication.focusWidget(), m, lambda: None)(), seq)
+        act(edit, "Paste", self.paste, "Ctrl+V")
 
         go = bar.addMenu("Go")
         for n, name in enumerate(
@@ -246,6 +253,28 @@ class ShortcutsMixin(Mixin):
         if page is not current:
             self.go_to(self.compress)
         (page.browse_folder if folder else page.browse_files)()
+
+    def paste(self) -> None:
+        """Ctrl+V: into the text field being typed in; anywhere else, copied files (or a copied picture, saved
+        to the Pictures folder as a PNG) join the list of the page you're on (Convert, Metadata), else Compress."""
+        focus = QApplication.focusWidget()
+        if isinstance(focus, (QLineEdit, QTextEdit, QPlainTextEdit)):
+            focus.paste()
+            return
+        from PySide6.QtCore import QStandardPaths
+
+        from .clipboard_share import clipboard_media
+
+        pictures = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)
+        folder = Path(pictures) if pictures and Path(pictures).is_dir() else Path.home()
+        files = clipboard_media(folder)
+        if not files:
+            return
+        current = self.pages.currentWidget()
+        page = current if isinstance(current, TakesFiles) else self.compress
+        if page is not current:
+            self.go_to(self.compress)
+        page.add_paths([str(f) for f in files])
 
     def show_shortcuts(self) -> None:
         ShortcutsDialog(self).exec()

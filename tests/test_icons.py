@@ -119,6 +119,30 @@ def test_website_icon_set(tmp_path):
     assert "icon.svg" not in {p.name for p in made}
 
 
+def test_website_icon_backgrounds(tmp_path):
+    """The Apple icon's square: the colour around the picture by default (white around a cut-out logo), a colour
+    chosen, or left transparent when asked."""
+    photo = Image.new("RGB", (64, 64), (30, 90, 200))
+    photo.paste((250, 250, 0), (20, 20, 44, 44))
+    assert icons.edge_color(photo) == (30, 90, 200)
+    cut = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    cut.paste((200, 0, 0, 255), (16, 16, 48, 48))
+    assert icons.edge_color(cut) == (255, 255, 255)
+    photo.save(tmp_path / "photo.png")
+    cut.save(tmp_path / "cut.png")
+    for src, background, corner in (("photo.png", icons.AUTO, (30, 90, 200, 255)),
+                                    ("cut.png", icons.AUTO, (255, 255, 255, 255)),
+                                    ("cut.png", (0, 0, 0), (0, 0, 0, 255)),
+                                    ("cut.png", None, (0, 0, 0, 0))):
+        out = tmp_path / f"{src}-{background}"
+        icons.web_icons(tmp_path / src, out, background)
+        with Image.open(out / "apple-touch-icon.png") as im:
+            rgba = im.convert("RGBA")
+            px = rgba.getpixel((0, 0))
+            assert (px if corner[3] else px[3]) == (corner if corner[3] else 0), (src, background)
+            assert rgba.getpixel((90, 90))[:3] != corner[:3]                # (the picture itself, in the middle)
+
+
 def test_mac_icons_and_cursors(tmp_path):
     (tmp_path / "logo.svg").write_text(INKSCAPE)
     icons.make_icns(tmp_path / "logo.svg", tmp_path / "logo.icns")

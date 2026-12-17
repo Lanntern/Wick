@@ -6,8 +6,9 @@ is drawn at that size; a photo is scaled down with a Lanczos filter) and stored 
 possible (oxipng): every browser and Windows since Vista read PNG icons.
 
 Website icon set, as recommended in "How to Favicon in 2024" (Evil Martians) and by browser makers: favicon.ico
-(16, 32 and 48), icon.svg (when the source is a drawing), apple-touch-icon.png (180, on a solid background:
-iOS shows transparency as black), icon-192.png and icon-512.png for the web app manifest, which is written too.
+(16, 32 and 48), icon.svg (when the source is a drawing), apple-touch-icon.png (180, on a solid background,
+by default the colour around the picture's edges: iOS shows transparency as black), icon-192.png and
+icon-512.png for the web app manifest, which is written too.
 
 SVG optimization removes only what can't change how the drawing looks: comments, editor data (Inkscape,
 Illustrator, Sketch...), metadata, unused IDs and namespaces, layout whitespace, and digits beyond what the
@@ -21,6 +22,7 @@ import json
 import math
 import re
 import struct
+from collections import Counter
 from pathlib import Path
 from typing import Any, cast
 
@@ -202,13 +204,50 @@ def ico_sizes(path: Path) -> list[int]:
 WEB_FILES = ("favicon.ico", "icon.svg", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "site.webmanifest")
 
 
-def web_icons(src: Path, dest: Path, background: tuple[int, int, int] = (255, 255, 255)) -> list[Path]:
-    """Write a website's icon set for ``src`` into ``dest``. Returns the files written."""
+Color = tuple[int, int, int]
+AUTO = "auto"           # the Apple icon's background: the colour around the picture's edges
+
+
+def edge_color(img) -> Color:
+    """The colour around ``img``'s edges (an RGBA image): what the Apple icon's square is filled with so the
+    picture seems to carry on to its corners. White when the edges are mostly transparent (a logo cut out)."""
+    small = img.convert("RGBA").resize((32, 32))
+    w, h = small.size
+    border = [small.getpixel((x, y)) for x in range(w) for y in (0, h - 1)] + \
+             [small.getpixel((x, y)) for y in range(1, h - 1) for x in (0, w - 1)]
+    solid = [px[:3] for px in border if px[3] >= 200]
+    if len(solid) < len(border) / 2:
+        return (255, 255, 255)
+    # (the commonest colour, its shades grouped: a gradient or noise still gives one colour)
+    common = Counter((r >> 4, g >> 4, b >> 4) for r, g, b in solid).most_common(1)[0][0]
+    near = [c for c in solid if (c[0] >> 4, c[1] >> 4, c[2] >> 4) == common]
+    return cast(Color, tuple(sum(c[i] for c in near) // len(near) for i in range(3)))
+
+
+def web_icon_images(src: Path, background: Color | str | None = AUTO) -> dict[str, Any]:
+    """The website icon set's pictures (Pillow RGBA images), by file name: what web_icons writes and the
+    preview shows. ``background``: the Apple icon's (an RGB colour, AUTO, or None for transparent)."""
     from PIL import Image
 
+    picture = None if src.suffix.lower() == ".svg" else load_picture(src)
+    out: dict[str, Any] = {f"favicon-{s}": source_at(src, s, picture) for s in (16, 32, 48)}
+    if background == AUTO:
+        background = edge_color(source_at(src, 64, picture))
+    # iOS rounds the corners itself and shows transparency as black: by default a solid square, the picture
+    # with a little margin.
+    inner = source_at(src, 140, picture)
+    touch = Image.new("RGBA", (180, 180), (0, 0, 0, 0) if background is None else (*cast(Color, background), 255))
+    touch.alpha_composite(inner, (20, 20))
+    out["apple-touch-icon.png"] = touch
+    for s in (192, 512):
+        out[f"icon-{s}.png"] = source_at(src, s, picture)
+    return out
+
+
+def web_icons(src: Path, dest: Path, background: Color | str | None = AUTO) -> list[Path]:
+    """Write a website's icon set for ``src`` into ``dest``. Returns the files written."""
+    images = web_icon_images(src, background)
     dest.mkdir(parents=True, exist_ok=True)
-    is_svg = src.suffix.lower() == ".svg"
-    picture = None if is_svg else load_picture(src)
     made = []
 
     def write(name: str, data: bytes) -> None:
@@ -216,16 +255,13 @@ def web_icons(src: Path, dest: Path, background: tuple[int, int, int] = (255, 25
         p.write_bytes(data)
         made.append(p)
 
-    write("favicon.ico", ico_bytes({s: source_at(src, s, picture) for s in (16, 32, 48)}))
-    if is_svg:
+    write("favicon.ico", ico_bytes({s: images[f"favicon-{s}"] for s in (16, 32, 48)}))
+    if src.suffix.lower() == ".svg":
         write("icon.svg", optimize_svg(src.read_bytes()))
-    # iOS shows transparency as black and rounds the corners itself: a solid square with a little margin.
-    touch = Image.new("RGBA", (180, 180), background + (255,))
-    inner = source_at(src, 140, picture)
-    touch.alpha_composite(inner, (20, 20))
-    write("apple-touch-icon.png", png_bytes(touch.convert("RGB")))
+    touch = images["apple-touch-icon.png"]
+    write("apple-touch-icon.png", png_bytes(touch if background is None else touch.convert("RGB")))
     for s in (192, 512):
-        write(f"icon-{s}.png", png_bytes(source_at(src, s, picture)))
+        write(f"icon-{s}.png", png_bytes(images[f"icon-{s}.png"]))
     manifest = {"icons": [{"src": f"/icon-{s}.png", "type": "image/png", "sizes": f"{s}x{s}"} for s in (192, 512)]}
     write("site.webmanifest", (json.dumps(manifest, indent=2) + "\n").encode())
     return made
@@ -389,5 +425,6 @@ def looks_same(a: bytes, b: bytes, size: int = 256) -> bool:
     return all(hi <= 8 for _lo, hi in diff)
 
 
-__all__ = ["ICO_PRESETS", "ICO_SIZES", "make_ico", "ico_bytes", "ico_sizes", "web_icons", "web_snippet",
+__all__ = ["ICO_PRESETS", "ICO_SIZES", "make_ico", "ico_bytes", "ico_sizes", "web_icons", "web_icon_images",
+           "edge_color", "AUTO", "web_snippet",
            "optimize_svg", "looks_same", "draw_svg", "preset_of", "WEB_FILES"]
