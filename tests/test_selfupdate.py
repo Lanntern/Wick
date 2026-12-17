@@ -42,12 +42,13 @@ class _Server:
             def do_GET(self):
                 server.requests.append(self.path)
                 if self.path.startswith("/dl/"):
-                    name = self.path[4:]
-                    if name not in server.files:
+                    # (The address is built from the server's own file names, never from the request.)
+                    known = next((n for n in server.files if n == self.path[4:]), None)
+                    if known is None:
                         self.send_error(404)
                         return
                     self.send_response(302)
-                    self.send_header("Location", f"/signed/{name}?sig=1")
+                    self.send_header("Location", f"/signed/{known}?sig=1")
                     self.end_headers()
                     return
                 name = self.path[len("/signed/"):].partition("?")[0]
