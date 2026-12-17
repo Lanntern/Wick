@@ -3,8 +3,8 @@
 #   brew install --cask wick
 # Version and checksum are updated by scripts/update_cask.py when a release is published.
 cask "wick" do
-  version "0.3.2"
-  sha256 "16b9649f4ddd115345d35deed7f82b970dcc8f5d3d3506d0b8e84a6e99dcf89f"
+  version "0.3.3"
+  sha256 "d397cb4afb977b3be740f09d7184c287a3c98921aa74cb1c20a20d5b8fdc1e78"
 
   url "https://github.com/Lanntern/Wick/releases/download/v#{version}/Wick-macos-arm64.dmg"
   name "Wick"
