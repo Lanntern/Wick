@@ -106,6 +106,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Wick.exe"; Comment: "Shrink p
 Filename: "{app}\Wick.exe"; Parameters: "--installer-setup {code:SetupArgs}"; Flags: runhidden waituntilterminated runasoriginaluser; StatusMsg: "Applying your choices…"
 Filename: "ms-windows-store://pdp/?ProductId=9MZPRTH5C0TB"; Flags: shellexec nowait skipifsilent runasoriginaluser; Tasks: jxlext
 Filename: "{app}\Wick.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; An update installed from the app (Install and Restart: /VERYSILENT /RELAUNCH=1) opens Wick again when it's done.
+Filename: "{app}\Wick.exe"; Flags: nowait runasoriginaluser; Check: RelaunchAfterUpdate
 ; The downloaded installer isn't needed any more (removed a few seconds after Setup closes).
 ; (Also the folder it was unzipped into, and that .zip, when both are named after the installer: see CleanupCommand.)
 Filename: "{cmd}"; Parameters: "{code:CleanupCommand}"; WorkingDir: "{sys}"; Description: "Delete the installer"; Flags: postinstall runhidden nowait skipifsilent runasoriginaluser
@@ -184,6 +186,11 @@ begin
     UpdatesLabel.Anchors := [akLeft, akBottom];
     UpdatesCombo.Anchors := [akLeft, akBottom];
   end;
+end;
+
+function RelaunchAfterUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
 end;
 
 function UpdatesChoice(): String;

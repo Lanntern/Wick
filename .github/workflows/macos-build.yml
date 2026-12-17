@@ -123,9 +123,17 @@ jobs:
       - name: Disk image (drag Wick to Applications)
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         run: python packaging/make_dmg.py dist/Wick.app Wick-macos-arm64.dmg
+      - name: The app as a zip, and its files' checksums (what the app's updater downloads from)
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: |
+          python packaging/update_files.py zip dist/Wick.app Wick-macos-arm64.zip
+          python packaging/update_files.py manifest Wick-macos-arm64.zip "$(python -c 'import wick; print(wick.__version__)')" Wick-macos-arm64.files.json
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         with:
           name: Wick-macos-arm64
-          path: Wick-macos-arm64.dmg
+          path: |
+            Wick-macos-arm64.dmg
+            Wick-macos-arm64.zip
+            Wick-macos-arm64.files.json
           retention-days: 14

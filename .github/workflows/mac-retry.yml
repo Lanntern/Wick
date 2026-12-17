@@ -4,17 +4,27 @@ name: Retry Mac jobs that never started
 # any step runs, and says "The job was not acquired by Runner of type hosted even after multiple attempts". A
 # version tag's build then publishes no disk image. When a run's Mac job ended that way, run it again, once (on
 # a run's first attempt only). Jobs cancelled for any other reason (a newer push, by hand) are left alone.
+# A release's build is started by the Release workflow with its own token, and GitHub starts no workflows from
+# what that token does, so workflow_run never fires for it: release.yml waits for the build and asks here instead
+# (workflow_dispatch with the run's id).
 on:
   workflow_run:
     workflows: ["macOS", "Test and build"]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "The run whose Mac job may have got no machine"
+        required: true
 
 permissions:
   contents: read
 
 jobs:
   retry:
-    if: github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'success'
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -26,8 +36,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          RUN: ${{ github.event.workflow_run.id }}
+          RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
         run: |
+          case "$RUN" in ''|*[!0-9]*) echo "::error::Not a run id: $RUN"; exit 1;; esac
+          read -r attempt conclusion < <(gh api "repos/$REPO/actions/runs/$RUN" --jq '"\(.run_attempt) \(.conclusion)"')
+          if [ "$attempt" != 1 ] || [ "$conclusion" = success ]; then
+            echo "Run $RUN: attempt $attempt, $conclusion: nothing to retry"; exit 0
+          fi
           jobs=$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" \
             --jq '.jobs[] | select((.name | test("macos$")) and .conclusion == "cancelled") | .id')
           for job in $jobs; do

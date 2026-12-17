@@ -398,6 +398,10 @@ def main(argv: list[str] | None = None) -> int:
                 from wick.log import ignored
                 ignored("cli.main")
         return 0
+    if argv and argv[0] == "--apply-update":     # installing an update once the app has closed (selfupdate.py)
+        from .selfupdate import main as apply_main
+
+        return apply_main(argv[1:])
     if argv and argv[0] == "--installer-setup":   # the installer: apply the choices made on its options page
         return _installer_setup(argv[1:])
     if argv and argv[0] == "--decoder-check" and len(argv) == 2:   # packaging/smoke_test.py: the built app's

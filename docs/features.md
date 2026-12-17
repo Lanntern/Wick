@@ -374,6 +374,14 @@ in Settings → About. The bundled decoders (FFmpeg, libjxl, Pillow, libheif, qp
 versions, checked weekly for new releases and security advisories. Settings → About → About Wick lists each
 component's version.
 
+When there is one, **Install and Restart** in the update notice installs it: Wick downloads the update, checks
+it against the release's `SHA256SUMS.txt`, and installs it as it closes, then opens again. An installed copy on
+Windows runs the new installer silently (for the same people as before). The Windows zip and the Mac app download
+only the files that changed, usually a few MB instead of the whole app: each is checked against the release's
+list of files, and if replacing any of them fails, every file is put back and the old version opens. Copies
+installed with Scoop, winget or Homebrew get the update command instead, and one Wick can't change (run from the
+disk image, or a folder it can't write to) the download page.
+
 ### Verifying a release
 
 Each release lists SHA-256 checksums in `SHA256SUMS.txt`. Compare with:
