@@ -115,9 +115,17 @@ class ConvertTab(FileJobPage):
     def __init__(self, window):
         self.qs = window.qsettings
         self.overrides: dict[str, convert.ConvertOptions] = {}     # a file's own format and settings
+        self.formats: dict[str, tuple[str, str]] = {}               # a file's own format only: (option, format)
         super().__init__(window, "Convert", "",
                          "Drop photos, videos, music or documents to convert",
                          "Choose the formats above, then press Convert. Originals are kept unless you choose to replace them.")
+        from .convert_single import SingleFile
+
+        self.single = SingleFile(self)            # (one file: shown large, instead of a one-row list)
+        self.single.hide()
+        results = self.results_layout
+        results.insertWidget(results.indexOf(self.list_card), self.single, 0, Qt.AlignmentFlag.AlignTop)
+        self._update()
 
     def build_options(self, card: Card) -> None:
         qs = self.qs
@@ -222,6 +230,47 @@ class ConvertTab(FileJobPage):
         self.originals_dir.textChanged.connect(self._changed)
         self._visibility()
 
+    # ---- one file: shown large (convert_single.py)
+    def one_file(self) -> FileEntry | None:
+        single = getattr(self, "single", None)       # (not yet while the page is being built)
+        return self.entries[0] if single is not None and len(self.entries) == 1 else None
+
+    def _update(self) -> None:
+        super()._update()
+        one = self.one_file()
+        if getattr(self, "single", None) is None:
+            return
+        self.single.setVisible(one is not None)
+        self.list_card.setVisible(one is None)
+        if one is not None:
+            self.single.show_entry(one)
+        self._relevant()
+
+    def _set_status(self, e, kind: str, msg: str, progress: float | None = None) -> None:
+        super()._set_status(e, kind, msg, progress)
+        if self.one_file() is e:
+            self.single.refresh()
+
+    def _done_one(self, r) -> None:
+        super()._done_one(r)
+        if self.one_file() is r.entry:
+            self.single.refresh()
+
+    def result_of(self, e: FileEntry) -> str:
+        """Where this file's result was saved ("" if it hasn't been converted)."""
+        from .filejob_page import ROLE_OUT
+
+        it = self.rows.get(id(e))
+        return str(it.data(0, ROLE_OUT) or "") if it is not None else ""
+
+    def single_menu(self, e: FileEntry, anchor: QWidget) -> None:
+        """The list's context menu, for the one file, under ``anchor``."""
+        from .filelist import file_menu
+
+        extra: list[Any] = [*self.menu_entries([e]), None,
+                            ("Remove from List", lambda: self.remove_items([self.rows[id(e)]]))]
+        file_menu(self, [e.path], extra).exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+
     def accepts(self, path: Path) -> bool:
         from ..office import OFFICE_EXTS
 
@@ -281,6 +330,7 @@ class ConvertTab(FileJobPage):
         w.start()
 
     def after_scan(self) -> None:
+        self._relevant()
         self._show_pandoc()
         self.music_note.setVisible(any(e.kind == AUDIO for e in self.entries))
     # ---- Explorer's "Convert with Wick"
@@ -386,11 +436,36 @@ class ConvertTab(FileJobPage):
         set_visible(self.suffix, out == "suffix")
         for w in self._folder_widgets:
             set_visible(w, out == "folder")
-        target = self.image_target.currentData()
-        self.jxl_note.setVisible(target == "jxl")
-        info = convert.IMAGE_TARGETS.get(target)
-        self.lossless.setEnabled(bool(info and info[3] and info[4]))
-        self.quality.setEnabled(bool(info and info[4]) and not (self.lossless.isChecked() and self.lossless.isEnabled()))
+        self._relevant()
+
+    def listed_groups(self) -> set[str]:
+        """The kinds of file in the list, as Convert Settings groups them ("image", "video", "documents"...)."""
+        from .convert_settings import kind_group
+
+        return {kind_group(e.kind) for e in self.entries}
+
+    def _relevant(self) -> None:
+        """Only the choices for the kinds of file in the list (a PNG gets the image format and quality, not
+        videos, music or documents). With nothing listed every kind's choice shows: what files get when added."""
+        from .convert_settings import DOCS, FONTS, IMAGE, PDFS
+
+        groups = self.listed_groups()
+        one = self.one_file()
+        # (Quality and Lossless go with the format the picture gets: the one file's own, else the page's.)
+        chosen = self.formats.get(self._key(one)) if one is not None else None
+        image_target = chosen[1] if chosen and chosen[0] == "image_target" else self.image_target.currentData()
+        info = convert.IMAGE_TARGETS.get(image_target)
+        lossy = bool(info and info[4])                  # (quality only for formats that have it)
+        self.lossless.setEnabled(lossy and bool(info and info[3]))
+        self.quality.setEnabled(lossy and not (self.lossless.isChecked() and self.lossless.isEnabled()))
+        set_visible(self.quality, lossy and (not groups or IMAGE in groups))
+        self.lossless.setVisible(self.lossless.isEnabled() and (not groups or IMAGE in groups))
+        mine = self.targets_for([one])[0] if one is not None else ""
+        for w, group in ((self.image_target, IMAGE),
+                         (self.video_target, VIDEO), (self.audio_target, AUDIO), (self.document_target, DOCS),
+                         (self.pdf_target, PDFS), (self.font_target, FONTS)):
+            set_visible(w, (not groups or group in groups) and w is not getattr(self, mine, None))
+        self.jxl_note.setVisible(image_target == "jxl" and (not groups or IMAGE in groups))
 
     def _changed(self, *_) -> None:
         qs = self.qs
@@ -466,7 +541,16 @@ class ConvertTab(FileJobPage):
 
     def opts_for(self, e: FileEntry) -> convert.ConvertOptions:
         own = self.overrides.get(self._key(e))
-        return dataclasses.replace(own, only_if_smaller=self.smaller.isChecked()) if own else self.opts()
+        o = dataclasses.replace(own, only_if_smaller=self.smaller.isChecked()) if own else self.opts()
+        chosen = self.formats.get(self._key(e))
+        change: dict[str, Any] = {chosen[0]: chosen[1]} if chosen else {}
+        return dataclasses.replace(o, **change)
+
+    def choose_format(self, e: FileEntry, field: str, target: str) -> None:
+        """This file's format only (from the one-file view): its other settings still follow the page's."""
+        self.formats[self._key(e)] = (field, target)
+        self.refresh_rows()
+        self._relevant()
 
     _made_worker: QThread | None = None
     _archive_target = "none"         # page-wide repacking: only for this session, after choosing it
@@ -477,6 +561,7 @@ class ConvertTab(FileJobPage):
     def clear(self) -> None:
         if not self.busy():
             self.overrides.clear()
+            self.formats.clear()
         super().clear()
         self.after_scan()          # (notes about the list go with it)
 
@@ -588,10 +673,14 @@ class ConvertTab(FileJobPage):
     def _page_settings(self) -> None:
         from .convert_settings import ARCHIVES, COMICS, DOCS, FONTS, IMAGE, PDFS, ConvertSettingsDialog
 
-        dlg = ConvertSettingsDialog(self.opts(), {IMAGE, VIDEO, AUDIO, DOCS, PDFS, FONTS, COMICS, ARCHIVES},
+        listed = self.listed_groups()
+        dlg = ConvertSettingsDialog(self.opts(), listed or {IMAGE, VIDEO, AUDIO, DOCS, PDFS, FONTS, COMICS, ARCHIVES},
                                     "Convert Settings",
-                                    "For every file without its own settings. To choose for some files, "
-                                    "select them in the list and use the context menu.", self)
+                                    "For the files in the list without their own settings (and the files you add "
+                                    "next). To choose for some files, select them in the list and use the context "
+                                    "menu." if listed else
+                                    "For every file you add, unless you choose otherwise for some of them (select "
+                                    "them in the list and use the context menu).", self)
         if dlg.exec() != dlg.DialogCode.Accepted:
             return
         o = dlg.result_options()
@@ -610,10 +699,43 @@ class ConvertTab(FileJobPage):
         self.lossless.blockSignals(False)
         self._changed()
 
-    def _set_own(self, entries: list[FileEntry], make) -> None:
+    def set_own(self, entries: list[FileEntry], make) -> None:
+        """These files' own settings (``make``: from their current ones)."""
         for e in entries:
             self.overrides[self._key(e)] = make(self.opts_for(e))
+            self.formats.pop(self._key(e), None)                  # (part of its own settings now)
         self.refresh_rows()
+
+    def targets_for(self, entries: list[FileEntry]) -> tuple[str, dict[str, Any]]:
+        """The option these files' format is (``image_target``, ``video_target``...) and the formats worth
+        offering them ("" and {} when they're of different kinds)."""
+        from .convert_settings import kind_group
+
+        groups = {kind_group(e.kind) for e in entries}
+        if len(groups) != 1:
+            return "", {}
+        group = groups.pop()
+        all_targets: dict[str, dict[str, Any]] = {"video": convert.VIDEO_TARGETS, "audio": convert.AUDIO_TARGETS,
+                                                  "documents": convert.DOCUMENT_TARGETS, "fonts": convert.FONT_TARGETS,
+                                                  "comics": {"pdf": ("PDF, a page per picture", ".pdf")},
+                                                  "archives": convert.ARCHIVE_TARGETS,
+                                                  "pdfs": {k: convert.PDF_TARGETS[k] for k in convert.PDF_PAGE_TARGETS}}
+        targets = all_targets.get(group, convert.IMAGE_TARGETS)
+        if group == "image":
+            targets = convert.suggested_image_targets(entries)
+        elif group == "video":
+            targets = {k: v for k, v in targets.items() if k != "keep" and
+                       (k not in convert.SOUND_TARGETS or all(e.video and e.video.audio_streams() for e in entries)) and
+                       not all(e.video and e.video.codec == v[2] for e in entries)}
+        elif group == "audio":
+            lossless = {"flac", "alac", "pcm_s16le", "pcm_s24le", "pcm_s32le", "wavpack", "ape"}
+            targets = {k: v for k, v in targets.items() if
+                       not all(e.path.suffix.lower() == v[1] for e in entries) and
+                       (k not in ("flac", "wav") or all(e.audio and e.audio.codec in lossless for e in entries))}
+        field = {"video": "video_target", "audio": "audio_target", "documents": "document_target",
+                 "pdfs": "pdf_target", "fonts": "font_target", "comics": "comic_target",
+                 "archives": "archive_target"}.get(group, "image_target")
+        return field, targets
 
     def menu_entries(self, entries: list[FileEntry]) -> list[MenuEntry]:
         from .convert_settings import ConvertSettingsDialog, kind_group
@@ -621,37 +743,17 @@ class ConvertTab(FileJobPage):
         groups = {kind_group(e.kind) for e in entries}
         out: list[MenuEntry] = []
         if len(groups) == 1:
-            group = groups.pop()
-            all_targets: dict[str, dict[str, Any]] = {"video": convert.VIDEO_TARGETS, "audio": convert.AUDIO_TARGETS,
-                                            "documents": convert.DOCUMENT_TARGETS, "fonts": convert.FONT_TARGETS,
-                                            "comics": {"pdf": ("PDF, a page per picture", ".pdf")},
-                                            "archives": convert.ARCHIVE_TARGETS,
-                                            "pdfs": {k: convert.PDF_TARGETS[k] for k in convert.PDF_PAGE_TARGETS}}
-            targets = all_targets.get(group, convert.IMAGE_TARGETS)
-            if group == "image":
-                targets = convert.suggested_image_targets(entries)
-            elif group == "video":
-                targets = {k: v for k, v in targets.items() if k != "keep" and
-                           (k not in convert.SOUND_TARGETS or all(e.video and e.video.audio_streams() for e in entries)) and
-                           not all(e.video and e.video.codec == v[2] for e in entries)}
-            elif group == "audio":
-                lossless = {"flac", "alac", "pcm_s16le", "pcm_s24le", "pcm_s32le", "wavpack", "ape"}
-                targets = {k: v for k, v in targets.items() if
-                           not all(e.path.suffix.lower() == v[1] for e in entries) and
-                           (k not in ("flac", "wav") or all(e.audio and e.audio.codec in lossless for e in entries))}
-            field = {"video": "video_target", "audio": "audio_target", "documents": "document_target",
-                     "pdfs": "pdf_target", "fonts": "font_target", "comics": "comic_target",
-                     "archives": "archive_target"}.get(group, "image_target")
+            group = next(iter(groups))
+            field, targets = self.targets_for(entries)
 
             def convert_to(target: str) -> Callable[[], None]:
-                return lambda: self._set_own(entries, lambda o: dataclasses.replace(o, **{field: target}))
+                return lambda: self.set_own(entries, lambda o: dataclasses.replace(o, **{field: target}))
 
             out.append(("Convert To", [(v[0], convert_to(k)) for k, v in targets.items()]))
             if group == "pdfs":
                 out.append(("PDF", self._pdf_menu(entries)))
             if group in ("image", "video"):
                 out.append(("Rotate", self._turn_menu(entries, field)))
-            groups = {group}
 
         def edit() -> None:
             n = len(entries)
@@ -660,7 +762,7 @@ class ConvertTab(FileJobPage):
             if dlg.exec() == dlg.DialogCode.Accepted:
                 chosen = dlg.result_options()
                 fields = set().union(*(_FIELDS[g] for g in groups))
-                self._set_own(entries, lambda o: dataclasses.replace(o, **{k: getattr(chosen, k) for k in fields}))
+                self.set_own(entries, lambda o: dataclasses.replace(o, **{k: getattr(chosen, k) for k in fields}))
 
         out.append(("Format and Settings…", edit))
 
@@ -673,10 +775,11 @@ class ConvertTab(FileJobPage):
 
         if all(e.kind in (*IMAGE_KINDS, ICO, PSD, PICTURE, PDF) for e in entries):
             out.append(("Combine Into One PDF…", lambda: self._combine_pdf(entries)))
-        if any(self._key(e) in self.overrides for e in entries):
+        if any(self._key(e) in self.overrides or self._key(e) in self.formats for e in entries):
             def reset() -> None:
                 for e in entries:
                     self.overrides.pop(self._key(e), None)
+                    self.formats.pop(self._key(e), None)
                 self.refresh_rows()
             out.append(("Use the Page's Settings", reset))
         return out
@@ -708,7 +811,7 @@ class ConvertTab(FileJobPage):
     # ---- PDFs
     def _pdf_menu(self, entries: list[FileEntry]) -> list[MenuAction | None]:
         def own(target: str, password: str = "") -> None:
-            self._set_own(entries, lambda o: dataclasses.replace(o, pdf_target=target, pdf_password=password))
+            self.set_own(entries, lambda o: dataclasses.replace(o, pdf_target=target, pdf_password=password))
 
         def protect() -> None:
             pw = self._ask_password("Add a Password", "The copy will only open with this password. Keep it "
@@ -975,14 +1078,22 @@ class ConvertTab(FileJobPage):
 
         from .dialogs import choose, inform
         from .file_model import open_in_file_manager
+        from .web_icons_dialog import WebIconsDialog
 
+        try:
+            preview = WebIconsDialog(e.path, self)
+        except Exception as ex:  # noqa: BLE001 - an untrusted picture; shown to the user
+            inform(self, "The icons couldn't be made.", str(ex))
+            return
+        if not preview.exec():
+            return
         dest = e.path.parent / f"{e.path.stem} website icons"
         n = 2
         while dest.exists():
             dest = e.path.parent / f"{e.path.stem} website icons ({n})"
             n += 1
         try:
-            made = icons.web_icons(e.path, dest)
+            made = icons.web_icons(e.path, dest, preview.chosen())
         except Exception as ex:  # noqa: BLE001 - shown to the user
             inform(self, "The icons couldn't be made.", str(ex))
             return

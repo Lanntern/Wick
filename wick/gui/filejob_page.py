@@ -116,6 +116,7 @@ class FileJobPage(Page):
 
         results = QWidget()
         rl = QVBoxLayout(results)
+        self.results_layout = rl
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(Space.L)
         self.job_status = JobStatus(*self.status_words)
@@ -124,6 +125,7 @@ class FileJobPage(Page):
         self.pauser = PauseControl(self.job_status, window)
         rl.addWidget(self.job_status)
         card = Card(padding=0, spacing=0, inset=True)
+        self.list_card = card
         self.summary = text("", Type.BODY, secondary=True, wrap=True)
         self.summary.setTextFormat(Qt.TextFormat.RichText)
         self.summary.setContentsMargins(Space.L, Space.M, Space.L, Space.S)

@@ -217,7 +217,9 @@ def test_lists_scroll_by_pixels_not_whole_rows():
 
 
 def test_a_wheel_notch_glides_as_far_as_qt_would_jump(monkeypatch):
-    from wick.gui import style
+    from PySide6.QtCore import Qt
+
+    from wick.gui import smooth_scroll, style
 
     _widgets_app()
     monkeypatch.setattr(style, "animations_on", lambda: True)
@@ -226,13 +228,19 @@ def test_a_wheel_notch_glides_as_far_as_qt_would_jump(monkeypatch):
     jump = plain.verticalScrollBar().value()
     assert jump > 0
     _wheel(smooth)
-    assert smooth.verticalScrollBar().value() < jump            # not there at once: it glides
-    seen = set()
-    for _ in range(40):
-        _settle(0.01)
-        seen.add(smooth.verticalScrollBar().value())
-    assert smooth.verticalScrollBar().value() == jump           # and ends where Qt's own jump would
-    assert len(seen - {0, jump}) >= 2, seen                     # (through steps in between)
+    bar = smooth.verticalScrollBar()
+    assert bar.value() < jump                                   # not there at once: it glides
+    # (through steps in between: read at set points of the glide's own clock, not by waiting, which on a busy
+    # machine can miss every frame but one)
+    glide = next(g for g in smooth_scroll._live.values() if g.area is smooth)
+    anim = glide._anims[Qt.Orientation.Vertical]
+    steps = []
+    for t in (smooth_scroll.GLIDE_MS // 4, smooth_scroll.GLIDE_MS // 2, 3 * smooth_scroll.GLIDE_MS // 4):
+        anim.setCurrentTime(t)
+        steps.append(bar.value())
+    assert 0 < steps[0] < steps[1] < steps[2] < jump, steps
+    _settle()
+    assert bar.value() == jump                                  # and ends where Qt's own jump would
 
     _wheel(smooth)
     _wheel(smooth)                                              # two more notches while gliding: they add up

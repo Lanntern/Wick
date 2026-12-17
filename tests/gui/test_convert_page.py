@@ -83,18 +83,40 @@ def test_icon_sizes_and_website_icons_from_convert(win, tmp_path, monkeypatch):
     assert not dlg.ico_preset.isVisibleTo(dlg)                         # (only for icons)
     dlg.deleteLater()
 
-    Image.new("RGB", (64, 64), "teal").save(tmp_path / "logo.png")
+    logo = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    logo.paste((0, 128, 128, 255), (16, 16, 48, 48))                # (a logo cut out: transparent around it)
+    logo.save(tmp_path / "logo.png")
     conv = win.converter
     conv.clear()
     conv.add_paths([str(tmp_path)])
     assert _wait(lambda: not conv.busy() and conv.tree.topLevelItemCount() == 1, 30)
     shown = []
-    from wick.gui import dialogs
+    from wick.gui import dialogs, web_icons_dialog
     monkeypatch.setattr(dialogs, "choose", lambda _p, text, info, *a: shown.append((text, info)) or False)
     menu = dict((x[0], x[1]) for x in conv.menu_entries(conv.entries) if x)
-    menu["Make Website Icons…"]()
     out = tmp_path / "logo website icons"
+
+    monkeypatch.setattr(web_icons_dialog.WebIconsDialog, "exec", lambda self: 0)      # Cancel: nothing made
+    menu["Make Website Icons…"]()
+    assert not out.exists() and not shown
+
+    previews = []
+
+    def transparent(self) -> int:
+        """Looks at the previews, then picks a transparent iPhone icon and saves."""
+        previews.append([lab.pixmap().isNull() for lab in (self.tabs, self.phone, self.app)])
+        assert self.chosen() == icons.AUTO
+        self.background.setCurrentIndex(self.background.findData(None))
+        self.background.activated.emit(self.background.currentIndex())
+        assert self.chosen() is None and "black" in self.note.text()
+        return 1
+
+    monkeypatch.setattr(web_icons_dialog.WebIconsDialog, "exec", transparent)
+    menu["Make Website Icons…"]()
+    assert previews == [[False, False, False]]
     assert sorted(p.name for p in out.iterdir()) == sorted(n for n in icons.WEB_FILES if n != "icon.svg")
+    with Image.open(out / "apple-touch-icon.png") as apple:                # kept transparent, as asked
+        assert apple.convert("RGBA").getpixel((0, 0))[3] == 0
     assert shown and "<link rel=\"icon\"" in shown[0][1]
     from PySide6.QtWidgets import QApplication
 
@@ -316,3 +338,65 @@ def test_music_in_the_list_points_to_music_for_your_phone(win, tmp_path):
     conv.clear()
     assert conv.music_note.isHidden()
     win.go_to(conv)
+
+
+def test_only_the_relevant_choices_and_one_file_shown_large(win, tmp_path):
+    """A PNG on its own: no video, music or document formats on the page, and the file shown large with its own
+    format choice, which leaves the page's choice (for the next files) alone. Two files: the list again."""
+    from PySide6.QtCore import Qt
+
+    Image.new("RGB", (64, 48), "teal").save(tmp_path / "a.png")
+    conv = win.converter
+    conv.clear()
+    smaller = conv.smaller.isChecked()
+    conv.smaller.setChecked(False)
+    conv.image_target.setCurrentIndex(conv.image_target.findData("png"))
+    targets = (conv.image_target, conv.video_target, conv.audio_target, conv.document_target, conv.pdf_target,
+               conv.font_target)
+    assert all(not w.isHidden() for w in targets)                        # (nothing listed: every kind)
+    conv.add_paths([str(tmp_path / "a.png")])
+    assert _wait(lambda: not conv.busy() and conv.tree.topLevelItemCount() == 1, 30)
+    one = conv.single
+    assert not one.isHidden() and conv.list_card.isHidden()
+    assert all(w.isHidden() for w in targets)    # (not the others' formats, nor the image one: the file has its own)
+    assert one.name.text() == "a.png" and "64 × 48" in one.details.text()
+    assert one.target.currentIndex() == -1 and "already PNG" in one.status.text()
+    assert not one.go.isEnabled()
+
+    one.target.setCurrentIndex(one.target.findData("jpeg"))
+    one.target.activated.emit(one.target.currentIndex())
+    assert conv.image_target.currentData() == "png"                       # (the page's choice is kept)
+    assert conv.opts_for(conv.entries[0]).image_target == "jpeg" and conv.quality.isVisibleTo(conv)
+    assert one.status.text() == "Ready to convert to JPEG." and one.go.isEnabled()
+    one.go.click()
+    assert _wait(lambda: (tmp_path / "a.jpg").exists() and not conv.busy(), 60)
+    assert _wait(lambda: one.result.isVisibleTo(one), 10)
+    assert (tmp_path / "a.png").exists()
+
+    Image.new("RGB", (64, 48), "teal").save(tmp_path / "b.png")
+    conv.add_paths([str(tmp_path / "b.png")])
+    assert _wait(lambda: not conv.busy() and conv.tree.topLevelItemCount() == 2, 30)
+    assert one.isHidden() and not conv.list_card.isHidden()
+    assert not conv.image_target.isHidden() and conv.video_target.isHidden()
+    assert conv.tree.topLevelItem(0).checkState(0) in (Qt.Checked, Qt.Unchecked)
+    conv.smaller.setChecked(smaller)
+    conv.clear()
+    assert all(not w.isHidden() for w in targets)
+
+
+def test_paste_adds_copied_files_to_the_page(win, tmp_path):
+    from PySide6.QtCore import QMimeData, QUrl
+    from PySide6.QtWidgets import QApplication
+
+    Image.new("RGB", (64, 48), "teal").save(tmp_path / "copied.png")
+    conv = win.converter
+    conv.clear()
+    win.go_to(conv)
+    data = QMimeData()
+    data.setUrls([QUrl.fromLocalFile(str(tmp_path / "copied.png"))])
+    QApplication.clipboard().setMimeData(data)
+    win.setFocus()
+    win.paste()
+    assert _wait(lambda: not conv.busy() and conv.tree.topLevelItemCount() == 1, 30)
+    assert conv.entries[0].path.name == "copied.png"
+    conv.clear()
