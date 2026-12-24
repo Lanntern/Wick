@@ -35,10 +35,10 @@ class Addon:
 
 
 PANDOC = Addon(
-    "pandoc", "3.14",
-    "https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-windows-x86_64.zip",
-    "0144b96e8c7b023fd382ec5ef5bdc475e873f1019d6fa72502492df2c9a94a3b", 43_614_099,
-    "pandoc-3.14/pandoc.exe", "pandoc-3.14/COPYRIGHT.txt",
+    "pandoc", "3.15",
+    "https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-windows-x86_64.zip",
+    "e2a4ef90759932b574f4e4afcf624b7f8b9b14cbba8744e86266a9096d351247", 46_261_717,
+    "pandoc-3.15/pandoc.exe", "pandoc-3.15/COPYRIGHT.txt",
     "Pandoc converts documents (Word, OpenDocument, Markdown, web pages, EPUB, RTF). It's free software "
     "(GPL) by John MacFarlane.")
 

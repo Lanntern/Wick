@@ -88,9 +88,9 @@ LINUX_FFMPEG = Download(
 # Pandoc (documents): on Windows the app downloads it when first needed (wick/addons.py pins the same
 # version); this is for Linux CI and builds. Distribution packages may be too old to run --sandbox.
 LINUX_PANDOC = Download(
-    "pandoc", "3.14",
-    "https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-linux-amd64.tar.gz",
-    "c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8",
+    "pandoc", "3.15",
+    "https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-linux-amd64.tar.gz",
+    "b1b952cf00581713d9141f571b1855bc40fc766061ea97e51bba6f48efa0ddac",
     {"pandoc": "pandoc"})
 
 
