@@ -247,6 +247,7 @@ class Original:
 
         self.path, self.threads = path, threads
         with Image.open(path) as im:
+            self.size: tuple[int, int] = im.size
             self.icc: bytes | None = im.info.get("icc_profile")
             self._native = self._prepare(im) if native is not None else None
 
