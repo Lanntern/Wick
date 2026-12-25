@@ -17,6 +17,7 @@ from typing import Any
 
 from . import tools
 from .formats import plural
+from .isolated import isolated
 from .probe import StreamInfo, VideoInfo
 
 FONT_TYPES = {"application/x-truetype-font", "application/x-font-ttf", "application/x-font-otf",
@@ -210,6 +211,7 @@ def _safe_ext(st: StreamInfo) -> str:
     return ext if ext in FONT_EXTS | {".jpg", ".jpeg", ".png"} else ".png" if "png" in st.mimetype else ".bin"
 
 
+@isolated
 def plan(src: Path, info: VideoInfo, subs: list[StreamInfo], folder: Path, fonts_too: bool = True) -> FontPlan | None:
     """The plan for ``src``'s attachments, given the subtitle tracks kept: fonts cut (``fonts_too``) and cover
     pictures stored smaller. None when nothing would change."""
@@ -218,6 +220,7 @@ def plan(src: Path, info: VideoInfo, subs: list[StreamInfo], folder: Path, fonts
     return result if result.cut or result.dropped or result.pictures else None
 
 
+@isolated
 def mp4_covers(src: Path, info: VideoInfo, folder: Path) -> FontPlan | None:
     """MP4/MOV cover pictures (attached picture streams) stored smaller with the same pixels."""
     from .documents import shrink_jpeg, shrink_png

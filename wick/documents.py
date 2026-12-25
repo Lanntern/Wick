@@ -22,6 +22,7 @@ from typing import cast
 
 from .fileops import remove_quietly, work_name
 from .images import NotWorthIt, VerificationFailed
+from .isolated import isolated
 from .log import ignored
 
 OFFICE_EXTS = {".docx", ".docm", ".dotx", ".pptx", ".pptm", ".potx", ".ppsx", ".xlsx", ".xlsm", ".xltx",
@@ -430,6 +431,7 @@ def _pdf_structure(path: Path, pages: int, fonts: bool) -> Path:
     return path
 
 
+@isolated(raises=(Unsupported,))
 def optimize(src: Path, reduce: bool = False, fonts: bool = True, editing: bool = False, crop: bool = False,
              pivots: bool = False, zopfli: bool = False) -> Path:
     if src.suffix.lower() in PDF_EXTS:

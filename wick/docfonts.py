@@ -21,6 +21,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+from . import icons
 from .log import ignored
 from .subfonts import BASE
 
@@ -330,6 +331,7 @@ def same_pages(a: Path, b: Path, dpi: int = 72) -> bool:
     from PySide6.QtCore import QSize
     from PySide6.QtPdf import QPdfDocument, QPdfDocumentRenderOptions
 
+    icons.qt_app()
     options = QPdfDocumentRenderOptions()
     options.setRenderFlags(QPdfDocumentRenderOptions.RenderFlag.Annotations)     # (form and comment appearances too)
     docs = [QPdfDocument(), QPdfDocument()]

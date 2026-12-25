@@ -881,7 +881,8 @@ def run_job(
 
 
 def preview_file(entry: FileEntry, plan: Plan, s: Settings) -> Path:
-    """Convert one image into a temp file (original untouched). Caller deletes it."""
+    """Convert one image into a temp file (original untouched). Caller deletes it (or, in a job, it goes with the
+    job's work folder)."""
     if entry.kind == VIDEO:
         raise ValueError("Preview is for images")
     return convert_image(entry.path, entry.kind, entry.image, plan, s)

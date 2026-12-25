@@ -16,14 +16,18 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from . import metadata as md
 from . import steps, tools
-from .fileops import link_or_copy, remove_quietly, work_dir, work_name
+from .fileops import remove_quietly, staged, work_dir, work_name
 from .formats import BMP, GIF, HEIC, JPEG, PNG, TIFF, WEBP, ImageInfo, human, register_heif
+from .isolated import isolated
 from .plan import Plan
 from .settings import ImageSettings
+
+if TYPE_CHECKING:
+    from .quality import Score
 
 
 class VerificationFailed(RuntimeError):
@@ -80,10 +84,12 @@ class Ctx:
 
 # ======================================================================= entry
 
+HEIC_EXTS = (".heic", ".heif", ".hif")
 SMART_ROUTES = {"jxl", "webp", "avif", "heic", "jpeg", "png_quant"}
 SMART_QUALITIES = [96, 93, 90, 88, 85, 82, 79, 76, 72, 68, 64, 60, 55, 50]  # best quality first
 
 
+@isolated
 def convert_image(src: Path, kind: str, info, plan: Plan, s: ImageSettings) -> Path:
     """Encode ``src`` per ``plan`` into a temp file next to it, verify, return its path.
 
@@ -173,7 +179,7 @@ def _convert_smart(src: Path, kind: str, info, plan: Plan, s: ImageSettings) -> 
     outputs: list[Path] = []
     by_quality: dict[int, Path] = {}
     try:
-        link_or_copy(src, ref_ctx.staged)
+        ref_ctx.staged = staged(src, ref_ctx.staged)
         reference = _intermediate_png(ref_ctx)
 
         def attempt(q: int) -> tuple[bool, tuple[Path, quality.Score]]:
@@ -209,14 +215,15 @@ def _convert_smart(src: Path, kind: str, info, plan: Plan, s: ImageSettings) -> 
         remove_quietly(*ref_ctx.temps)
 
 
-def measure_quality(src: Path, kind: str, info, plan: Plan, s: ImageSettings, out: Path):
+@isolated
+def measure_quality(src: Path, kind: str, info, plan: Plan, s: ImageSettings, out: Path) -> Score:
     """Perceptual score of ``out`` against the (resized) original, as Smart quality measures it."""
     from . import quality
 
     ctx = Ctx(src, kind, info, plan, s, work_name(src.parent, ".png"))
     ctx.staged = ctx.tmp(src.suffix.lower(), "-in")
     try:
-        link_or_copy(src, ctx.staged)
+        ctx.staged = staged(src, ctx.staged)
         reference = _intermediate_png(ctx)
         shown = ctx.tmp(".png", "-q")
         shown.write_bytes(decode_for_display(out))
@@ -231,7 +238,7 @@ def _convert_once(src: Path, kind: str, info, plan: Plan, s: ImageSettings, labe
     ctx = Ctx(src, kind, info, plan, s, work_name(src.parent, plan.target_ext))
     with building(ctx):
         ctx.staged = ctx.tmp(src.suffix.lower(), "-in")
-        link_or_copy(src, ctx.staged)
+        ctx.staged = staged(src, ctx.staged)
         if s.metadata != "keep" and kind in (JPEG, PNG, WEBP):
             cleaned = ctx.tmp(src.suffix.lower(), "-meta")
             if md.rewrite_file_meta(ctx.staged, cleaned, kind, s.metadata):
@@ -494,13 +501,16 @@ def decoded_path(ctx: Ctx, path: Path) -> Path:
     return out
 
 
-def _orientation(path: Path) -> int:
+@isolated(reads_only=True)
+def orientation_of(path: Path) -> int:
     try:
+        if path.suffix.lower() in HEIC_EXTS:
+            register_heif()
         with open_image(path) as im:
             return int(im.getexif().get(0x0112, 1) or 1)
     except Exception:  # noqa: BLE001 - Pillow raises many kinds of error on damaged or unusual pictures
         from wick.log import ignored
-        ignored("images._orientation")
+        ignored("images.orientation_of")
         return 1
 
 
@@ -513,11 +523,11 @@ def digest_file(ctx: Ctx, path: Path, apply_orientation: bool = False) -> tuple[
     with open_image(path) as im:
         if getattr(im, "format", "") == "MPO":            # (a JPEG with pictures after it: the photo is the first)
             first = im.copy()
-            if apply_orientation and _orientation(path) != 1:
+            if apply_orientation and orientation_of(path) != 1:
                 first = ImageOps.exif_transpose(first)
             return digest_images([first])
         if apply_orientation:
-            o = _orientation(path)
+            o = orientation_of(path)
             frames = (ImageOps.exif_transpose(fr.copy()) if o != 1 else fr.copy()
                       for fr in ImageSequence.Iterator(im))
             return digest_images(frames)
@@ -563,7 +573,7 @@ def _check_decodes(ctx: Ctx):
     assert ctx.info is not None, "read before converting"
     want = ctx.plan.resize or (ctx.info.width, ctx.info.height)
     frames = ctx.info.frames if ctx.plan.route not in ("jpeg", "png_quant", "heic") else 1
-    rotated = _orientation(ctx.staged) in (5, 6, 7, 8)
+    rotated = orientation_of(ctx.staged) in (5, 6, 7, 8)
 
     def check():
         check_picture(decoded_path(ctx, ctx.out), want, frames, turned=rotated)
@@ -822,7 +832,7 @@ def open_for_display(path: Path):
 
     from PIL import Image, ImageOps
 
-    if path.suffix.lower() in (".heic", ".heif", ".hif"):
+    if path.suffix.lower() in HEIC_EXTS:
         register_heif()
     if path.suffix.lower() == ".jxl":
         made: list[Path] = []
@@ -854,4 +864,5 @@ def decode_for_display(path: Path) -> bytes:
 
 
 __all__ = ["convert_image", "VerificationFailed", "NotWorthIt", "decode_for_display", "open_for_display", "pixel_hash",
+           "orientation_of",
            "BMP", "GIF", "TIFF"]

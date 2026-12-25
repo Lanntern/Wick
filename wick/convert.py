@@ -18,7 +18,7 @@ from typing import Any
 
 from . import audio, icons, steps, tools
 from . import metadata as md
-from .fileops import link_or_copy, remove_quietly, scratch_dir, work_name
+from .fileops import link_or_copy, remove_quietly, scratch_dir, staged, work_name
 from .formats import (
     ARCHIVE,
     AUDIO,
@@ -50,7 +50,9 @@ from .images import (
     load_static,
     open_image,
 )
+from .isolated import isolated
 from .log import ignored
+from .pdftools import WrongPassword
 from .plan import Plan
 from .probe import VideoInfo, probe_audio, probe_video
 from .settings import Settings
@@ -328,6 +330,7 @@ def _flatten(img, background=(255, 255, 255)):
     return img
 
 
+@isolated
 def convert_image(src: Path, kind: str, info, target: str, opts: ConvertOptions, s: Settings) -> Path:
     """Convert to a temp file next to ``src`` and verify it decodes. Caller owns the result."""
     if target == "keep":                                  # only turned or flipped: in its own format
@@ -346,7 +349,7 @@ def convert_image(src: Path, kind: str, info, target: str, opts: ConvertOptions,
     ctx = Ctx(src, kind, info, plan, s, work_name(src.parent, ext))
     with building(ctx):
         ctx.staged = ctx.tmp(src.suffix.lower(), "-in")
-        link_or_copy(src, ctx.staged)
+        ctx.staged = staged(src, ctx.staged)
         if kind == JXL:
             if target == "jpeg" and not opts.max_side and _rebuild_jpeg(ctx, s):
                 return ctx.out
@@ -656,6 +659,7 @@ def _draw_svg(ctx: Ctx, size: int) -> None:
     from PySide6.QtSvg import QSvgRenderer
 
     steps.report("Drawing the SVG")
+    icons.qt_app()
     r = QSvgRenderer(str(ctx.staged))
     if not r.isValid():
         raise RuntimeError("The SVG can't be read")
@@ -876,6 +880,7 @@ def _webp_with_pillow(decode_args: list[str], w: int, h: int, fps: float, out: P
                    loop=0, quality=80, method=4, lossless=False)
 
 
+@isolated
 def video_to_animation(src: Path, info: VideoInfo, target: str, opts: ConvertOptions, s: Settings,
                        on_progress: Callable[[float], None] | None = None,
                        cancel: threading.Event | None = None) -> Path:
@@ -921,6 +926,7 @@ def video_to_animation(src: Path, info: VideoInfo, target: str, opts: ConvertOpt
         raise
 
 
+@isolated
 def animation_to_video(src: Path, opts: ConvertOptions, on_progress: Callable[[float], None] | None = None,
                        cancel: threading.Event | None = None) -> Path:
     """An animated GIF, WebP or PNG as an MP4 (H.264, plays everywhere), each frame shown as long as in the
@@ -1001,6 +1007,7 @@ def extract_audio(src: Path, target: str, opts: ConvertOptions, s: Settings,
     return convert_audio(src, info, fmt, s, on_progress, cancel, opts), ""
 
 
+@isolated(raises=(WrongPassword,))
 def convert_pdf(src: Path, target: str, opts: ConvertOptions,
                 on_progress: Callable[[float], None] | None = None,
                 cancel: threading.Event | None = None) -> Path:
@@ -1040,6 +1047,7 @@ def convert_pdf(src: Path, target: str, opts: ConvertOptions,
         raise
 
 
+@isolated
 def convert_archive(src: Path, target: str, on_progress: Callable[[float], None] | None = None,
                     cancel: threading.Event | None = None) -> Path:
     from . import archives
@@ -1054,6 +1062,7 @@ def convert_archive(src: Path, target: str, on_progress: Callable[[float], None]
         raise
 
 
+@isolated
 def convert_font(src: Path, target: str, opts: ConvertOptions) -> Path:
     from . import fonts
 
@@ -1126,6 +1135,7 @@ def comic_pages(src: Path, folder: Path) -> list[Path]:
     return out
 
 
+@isolated(raises=(WrongPassword,))
 def convert_comic(src: Path, opts: ConvertOptions, on_progress: Callable[[float], None] | None = None,
                   cancel: threading.Event | None = None) -> Path:
     """A comic book as one PDF, a page per picture (JPEGs as they are)."""

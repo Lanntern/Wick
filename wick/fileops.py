@@ -115,6 +115,24 @@ def in_job() -> bool:
     return getattr(_work, "job", None) is not None
 
 
+def job_folders() -> tuple[Path, Path] | None:
+    """(the folder of the file being worked on, the job's work folder), or None outside a job."""
+    job = getattr(_work, "job", None)
+    return None if job is None else (cast(Path, job[0]), work_dir(cast(Path, job[0])))
+
+
+@contextmanager
+def working_in(folders: list[str] | None, links: list[list[str]]):
+    """In a decoder worker: part of the job Wick is doing (job_folders), whose work folder Wick makes and removes.
+    ``links``: the originals Wick linked into it beforehand, as [original, link] (see ``staged``)."""
+    _work.job = [Path(p) for p in folders] if folders else None
+    _work.links = {Path(a): Path(b) for a, b in links}
+    try:
+        yield
+    finally:
+        _work.job, _work.links = None, {}
+
+
 _LOW_WRITABLE = "S:(ML;OICI;NW;;;LW)"     # low integrity, inherited by what's made inside: the worker may write
 _MEDIUM = "S:(ML;;NW;;;ME)"              # medium: as any file of yours (no low-integrity process may change it)
 
@@ -180,6 +198,17 @@ def link_or_copy(src: Path, dst: Path) -> None:
         os.link(src, dst)
     except OSError:
         shutil.copy2(src, dst)
+
+
+def staged(src: Path, dst: Path) -> Path:
+    """``src`` under a plain name in the work folder, to work on without touching it: a hard link at ``dst`` (or a
+    copy, where links can't be made). In a decoder worker it's the link Wick made before the step, if there is one:
+    on Windows a low-integrity process can't link your files, and a copy would write the whole file again."""
+    ready: Path | None = getattr(_work, "links", {}).get(src)
+    if ready is not None and ready.exists():
+        return ready
+    link_or_copy(src, dst)
+    return dst
 
 
 def remove_quietly(*paths: Path | None) -> None:

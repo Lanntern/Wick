@@ -400,3 +400,28 @@ def test_paste_adds_copied_files_to_the_page(win, tmp_path):
     assert _wait(lambda: not conv.busy() and conv.tree.topLevelItemCount() == 1, 30)
     assert conv.entries[0].path.name == "copied.png"
     conv.clear()
+
+
+def test_a_file_made_from_several_is_made_in_the_worker_and_put_in_place(win, tmp_path, monkeypatch):
+    """Combine into a PDF: Pillow and pikepdf work in the restricted worker, the PDF replaces the one there (which
+    goes to the Trash), and nothing is left beside it."""
+    from wick.gui import convert_tab, dialogs
+
+    for name in ("a.jpg", "b.jpg"):
+        Image.new("RGB", (64, 48), "teal").save(tmp_path / name)
+    dest = tmp_path / "out" / "Both.pdf"
+    dest.parent.mkdir()
+    dest.write_text("the old one")
+    trashed = []
+    monkeypatch.setattr(convert_tab, "move_to_trash", lambda p: (trashed.append(p.read_text()), p.unlink()))
+    monkeypatch.setattr(dialogs, "choose", lambda *a, **k: False)
+    monkeypatch.setattr(Image, "open", lambda *a, **k: pytest.fail("a picture was opened in Wick itself"))
+    from wick import pdftools
+
+    conv = win.converter
+    paths = [tmp_path / "a.jpg", tmp_path / "b.jpg"]
+    conv.run_made(dest, lambda out, step, cancel: pdftools.combine(paths, out, "picture", step, cancel), paths,
+                  "2 files → one PDF", "Combining")
+    assert _wait(lambda: conv._made_worker is None, 60)
+    assert pdftools.page_count(dest) == 2 and trashed == ["the old one"]
+    assert [p.name for p in dest.parent.iterdir()] == ["Both.pdf"]

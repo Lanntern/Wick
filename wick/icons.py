@@ -20,12 +20,14 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 import re
 import struct
 from collections import Counter
 from pathlib import Path
 from typing import Any, cast
 
+from .isolated import isolated
 from .log import ignored
 
 ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
@@ -59,6 +61,19 @@ def _square(img, size: int):
     return img
 
 
+_qt: list[Any] = []
+
+
+def qt_app() -> None:
+    """In a decoder worker: an off-screen Qt application, which Qt needs to draw text (Wick has its own)."""
+    if _qt or not os.environ.get("WICK_IN_SANDBOX"):
+        return
+    from PySide6.QtGui import QGuiApplication
+
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    _qt.append(QGuiApplication.instance() or QGuiApplication(["wick-decoder"]))
+
+
 def draw_svg(path_or_data: Path | bytes, size: int):
     """An SVG drawn to fit ``size``×``size`` (centered, transparent around it) as a Pillow RGBA image."""
     from PIL import Image
@@ -66,6 +81,7 @@ def draw_svg(path_or_data: Path | bytes, size: int):
     from PySide6.QtGui import QImage, QPainter
     from PySide6.QtSvg import QSvgRenderer
 
+    qt_app()
     r = QSvgRenderer(QByteArray(path_or_data)) if isinstance(path_or_data, bytes) else QSvgRenderer(str(path_or_data))
     if not r.isValid():
         raise ValueError("The SVG can't be read")
@@ -224,6 +240,7 @@ def edge_color(img) -> Color:
     return cast(Color, tuple(sum(c[i] for c in near) // len(near) for i in range(3)))
 
 
+@isolated(reads_only=True)
 def web_icon_images(src: Path, background: Color | str | None = AUTO) -> dict[str, Any]:
     """The website icon set's pictures (Pillow RGBA images), by file name: what web_icons writes and the
     preview shows. ``background``: the Apple icon's (an RGB colour, AUTO, or None for transparent)."""
@@ -318,6 +335,7 @@ def _round_numbers(text: str, decimals: int) -> str:
     return _NUMBER.sub(fix, text)
 
 
+@isolated(reads_only=True)
 def optimize_svg(data: bytes) -> bytes:
     """A smaller SVG that looks the same (see the module's notes). Raises ValueError for one it can't read."""
     from lxml import etree
