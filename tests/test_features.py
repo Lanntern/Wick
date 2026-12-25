@@ -224,6 +224,9 @@ def test_smart_quality_measures_like_the_official_program(tmp_path, monkeypatch)
     see_through = base.convert("RGBA")
     see_through.putalpha(120)
     assert quality.Original(_png(tmp_path, see_through, None))._native is None
+    if quality.native is not None:
+        path, shown = _png(tmp_path, base, None), base.resize((200, 150)).resize(base.size).convert("RGBA")
+        assert len({quality.Original(path, threads).score(shown).value for threads in (1, 2, 5)}) == 1
 
 
 def _png(folder, img, icc):

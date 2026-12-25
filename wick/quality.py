@@ -242,10 +242,10 @@ class Original:
     twice as fast as starting the program for each; the program does what the native code doesn't: see-through or
     16-bit pictures, unusual colour profiles, very large ones, and everything on a Mac."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, threads: int = 1):
         from PIL import Image
 
-        self.path = path
+        self.path, self.threads = path, threads
         with Image.open(path) as im:
             self.icc: bytes | None = im.info.get("icc_profile")
             self._native = self._prepare(im) if native is not None else None
@@ -258,7 +258,7 @@ class Original:
         if native is None or im.mode not in ("RGB", "L") or depth != 8 or "transparency" in im.info \
                 or space is None or im.width * im.height * 220 > room:
             return None
-        return native.Original(im.convert("RGB").tobytes(), im.width, im.height, space == "p3")
+        return native.Original(im.convert("RGB").tobytes(), im.width, im.height, space == "p3", self.threads)
 
     def score(self, shown: Image.Image) -> Score:
         """``shown``: the result as decoded, in the original's own colours (every route keeps its profile). The

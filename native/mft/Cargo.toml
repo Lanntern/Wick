@@ -16,7 +16,8 @@ pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"] }
 
 # Smart quality's measure (SSIMULACRA2; src/looks.rs)
 bytemuck = "1.25"
-fast-ssim2 = "0.10.1"
+fast-ssim2 = { version = "0.10.1", features = ["rayon"] }
+rayon = "1.12"
 
 [profile.release]
 lto = true

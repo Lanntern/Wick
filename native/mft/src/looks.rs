@@ -3,8 +3,11 @@
 //! the reference the tests compare this with, prepares it again for every try.
 
 use fast_ssim2::{PixelFormat, PixelView, Ssimulacra2Reference};
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use rayon::{ThreadPool, ThreadPoolBuilder};
+
+use crate::priority;
 
 fn invalid(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -29,10 +32,12 @@ fn linear_from_p3(rgb: &[u8]) -> Vec<f32> {
     out
 }
 
-/// An original, ready to be compared with results of the same size. Pixels are 8-bit RGB, in sRGB or Display P3.
+/// An original, ready to be compared with results of the same size, on its own `threads` (the score is the same with
+/// any number). Pixels are 8-bit RGB, in sRGB or Display P3.
 #[pyclass(frozen)]
 pub struct Original {
     prepared: Ssimulacra2Reference,
+    pool: ThreadPool,
     size: (u32, u32),
     p3: bool,
 }
@@ -55,14 +60,22 @@ fn viewing<R>(rgb: &[u8], (w, h): (u32, u32), p3: bool, f: impl FnOnce(&PixelVie
 #[pymethods]
 impl Original {
     #[new]
-    fn new(py: Python<'_>, rgb: &[u8], width: u32, height: u32, p3: bool) -> PyResult<Self> {
+    fn new(py: Python<'_>, rgb: &[u8], width: u32, height: u32, p3: bool, threads: usize) -> PyResult<Self> {
         let size = (width, height);
-        let prepared = py.detach(|| viewing(rgb, size, p3, |v| Ssimulacra2Reference::new(v).map_err(invalid)))?;
-        Ok(Self { prepared, size, p3 })
+        let level = priority::current();
+        let pool = ThreadPoolBuilder::new()
+            .num_threads(threads.max(1))
+            .start_handler(move |_| priority::set(level))
+            .build()
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+        let prepare = || viewing(rgb, size, p3, |v| Ssimulacra2Reference::new(v).map_err(invalid));
+        let prepared = py.detach(|| pool.install(prepare))?;
+        Ok(Self { prepared, pool, size, p3 })
     }
 
     /// 100: the same; about 90 and up can't be told apart.
     fn score(&self, py: Python<'_>, rgb: &[u8]) -> PyResult<f64> {
-        py.detach(|| viewing(rgb, self.size, self.p3, |v| self.prepared.compare(v).map_err(invalid)))
+        let compare = || viewing(rgb, self.size, self.p3, |v| self.prepared.compare(v).map_err(invalid));
+        py.detach(|| self.pool.install(compare))
     }
 }

@@ -10,6 +10,8 @@
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+use crate::priority;
+
 /// More than one per block row and column can't happen in a picture this handles; more pixels go to mozjpeg.
 const MAX_BLOCKS: usize = 1 << 23;
 const MAX_CORR_BITS: usize = 1000;
@@ -1188,8 +1190,12 @@ fn both<A: Send, B: Send>(at_once: bool, a: impl FnOnce() -> A + Send, b: impl F
     if !at_once {
         return (a(), b());
     }
+    let level = priority::current();
     std::thread::scope(|scope| {
-        let a = scope.spawn(a);
+        let a = scope.spawn(move || {
+            priority::set(level);
+            a()
+        });
         let b = b();
         (a.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)), b)
     })
@@ -1243,10 +1249,14 @@ fn search(parts: &[Part<'_>], al_max: u8, at_once: bool) -> Option<Chosen> {
             break;
         }
     }
+    let level = priority::current();
     std::thread::scope(|scope| {
         for c in bands.iter_mut().chain(refinements.iter_mut().flatten()).filter(|c| c.written.is_none()) {
             if at_once {
-                scope.spawn(|| c.write(parts));
+                scope.spawn(move || {
+                    priority::set(level);
+                    c.write(parts);
+                });
             } else {
                 c.write(parts);
             }

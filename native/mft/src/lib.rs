@@ -6,6 +6,7 @@
 mod jpegopt;
 mod looks;
 mod matching;
+mod priority;
 
 use std::collections::HashMap;
 

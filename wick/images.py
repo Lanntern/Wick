@@ -180,7 +180,7 @@ def _convert_smart(src: Path, kind: str, info, plan: Plan, s: ImageSettings) -> 
     by_quality: dict[int, Path] = {}
     try:
         ref_ctx.staged = staged(src, ref_ctx.staged)
-        original = quality.Original(_intermediate_png(ref_ctx))
+        original = quality.Original(_intermediate_png(ref_ctx), s.threads_per_job())
         full_size = src.stat().st_size
 
         def attempt(q: int) -> tuple[bool, tuple[Path, quality.Score]]:
