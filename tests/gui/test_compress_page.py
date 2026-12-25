@@ -704,7 +704,7 @@ def test_files_from_the_context_menu_can_be_compressed_without_the_window(win, t
     pic = folder / "shot.png"
     Image.effect_noise((200, 150), 40).convert("RGB").save(pic)
     notes = []
-    monkeypatch.setattr(win, "tray_message", lambda msg, force=False, actions=(), launch="": notes.append(
+    monkeypatch.setattr(win, "tray_message", lambda msg, force=False, actions=(), launch="", pictures=(): notes.append(
         (msg, [a[1] for a in actions])))
     quits = []
     monkeypatch.setattr(win, "quick_done", lambda: quits.append(True))

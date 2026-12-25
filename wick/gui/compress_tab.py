@@ -31,6 +31,7 @@ from ..formats import AUDIO, DOCUMENT, KIND_LABEL, VIDEO, human, plural, type_la
 from ..mediainfo import describe
 from ..plan import plan_entry
 from ..settings import Settings
+from . import jumplist
 from .controls import DropZone, StatusDelegate
 from .dialogs import ask, ask_text, inform
 from .file_model import (
@@ -471,6 +472,7 @@ class CompressTab(QWidget):
             return
         if missing:
             inform(self, "Some items no longer exist", "\n".join(missing))
+            jumplist.forget(self.win.qsettings, missing)
             self.paths = [p for p in self.paths if p.exists()]
             if not self.paths:
                 self.update_summary()
@@ -486,6 +488,7 @@ class CompressTab(QWidget):
             return
         self.win.save_settings()
         self.scan_roots = paths
+        jumplist.remember(self.win.qsettings, [str(p) for p in paths if p.is_dir()])
         self.model.set_entries([], self.panel.settings())
         self.scan_thread = ScanThread(paths, self.panel.settings(), self)
         self.scan_thread.progress.connect(self._scan_progress)
@@ -952,7 +955,8 @@ class CompressTab(QWidget):
                 + ([("Undo", "undo-last")] if done and run_id else [])
                 + [("Show in History", "history")]
             )
-            self.win.tray_message(self.job_status.title.text(), actions=actions, launch="compress")
+            self.win.tray_message(self.job_status.title.text(), actions=actions, launch="compress",
+                                  pictures=[r.output for r in done if r.output])
             QApplication.alert(self.window())
         if quick:
             self.win.quick_done()

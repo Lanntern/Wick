@@ -391,7 +391,8 @@ class WatchTab(Page):
         if done or failed:
             self.win.tray_message(f"Compressed {plural(done, 'new file')}, saved {human(saved)}"
                                   + (f"; {failed} failed" if failed else ""),
-                                  actions=[("Show in History", "history")], launch="watch")
+                                  actions=[("Show in History", "history")], launch="watch",
+                                  pictures=[Path(p) for p in outputs if p])
 
     def _log(self, line: str) -> None:
         self.logw.insertItem(0, f"{time.strftime('%H:%M')}   {line}")

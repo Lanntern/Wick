@@ -477,7 +477,83 @@ def test_jump_list_tasks():
         assert jumplist.update(exe="unused") is False
         return
     jumplist.set_process_app_id()
-    assert jumplist.update(exe=sys.executable, args_prefix="-c pass ")     # COM calls all succeeded
+    assert jumplist.update(exe=sys.executable, args_prefix="-c pass ", folders=[r"C:\Windows", "C:\\"])   # all accepted
+    assert jumplist.update(exe=sys.executable, args_prefix="-c pass ")
+
+
+def test_recent_folders(tmp_path, monkeypatch):
+    """The folders compressed last, newest first and each once; the taskbar menu follows and opens Compress."""
+    from PySide6.QtCore import QSettings
+
+    from wick.gui import app, jumplist
+
+    lists = []
+    monkeypatch.setattr(jumplist, "update", lambda folders: lists.append(folders))
+    qs = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)
+    jumplist.remember(qs, ["/a"])
+    assert jumplist.recent(QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)) == ["/a"]
+    jumplist.remember(qs, ["/b", "/c"])
+    jumplist.remember(qs, ["/a"])
+    jumplist.remember(qs, ["/a"])                            # (nothing new: the menu isn't rebuilt)
+    jumplist.remember(qs, [])
+    assert jumplist.recent(qs) == ["/a", "/b", "/c"] and lists == [["/a"], ["/b", "/c", "/a"], ["/a", "/b", "/c"]]
+    jumplist.forget(qs, ["/b"])
+    assert lists[-1] == ["/a", "/c"]
+    jumplist.remember(qs, [f"/{i}" for i in range(9)])
+    assert jumplist.recent(qs) == [f"/{i}" for i in range(jumplist.MOST_RECENT)]
+    qs.setValue(jumplist.SHOW, False)
+    jumplist.refresh(qs)
+    assert lists[-1] == []
+    folder = str(tmp_path / "My Photos")
+    assert jumplist.folder_args(folder) == f'--open=compress "{folder}"'
+    argv = ["--open=compress", folder]
+    assert app.open_target(argv) == "compress" and app.parse_args(argv)[3] == [folder]
+
+
+def test_the_picture_on_a_notification(tmp_path, monkeypatch):
+    """Up to three finished pictures side by side, in a file Windows can read; only the last few are kept."""
+    import xml.dom.minidom
+
+    from PIL import Image
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    from wick.gui import toastpicture, toasts
+
+    qt = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(toastpicture, "data_dir", lambda: tmp_path / "data å")
+    files = []
+    for name, color, size in (("a.png", "red", (90, 300)), ("b.jpg", "lime", (400, 50)), ("c.webp", "blue", (64, 64)),
+                              ("d.png", "white", (9, 9))):
+        Image.new("RGB", size, color).save(tmp_path / name)
+        files.append(tmp_path / name)
+    chosen = toastpicture.shown([tmp_path / "song.mp3", *files])
+    assert [p.name for p, _k in chosen] == ["a.png", "b.jpg", "c.webp"]
+    made = [toastpicture.make(chosen) for _ in range(7)]
+    img = QImage(str(made[-1]))
+    assert (img.width(), img.height()) == (toastpicture.WIDTH, toastpicture.HEIGHT)
+    seen = [img.pixelColor(x, 180) for x in (120, 364, 608)]
+    assert seen[0].red() > 200 > 60 > seen[0].green() and seen[1].green() > 200 and seen[2].blue() > 200
+    assert sorted(toastpicture.folder().iterdir()) == made[-toastpicture.KEEP:]
+    (tmp_path / "broken.jpg").write_bytes(b"not a picture")
+    assert toastpicture.make([(tmp_path / "broken.jpg", "jpeg")]) is None
+
+    doc = xml.dom.minidom.parseString(toasts.toast_xml("t", "m", picture=str(made[-1])))
+    image = doc.getElementsByTagName("image")[0]
+    assert image.getAttribute("placement") == "hero" and image.getAttribute("src").startswith("file:///")
+
+    got = []
+    toastpicture.then(qt, chosen, got.append)
+    monkeypatch.setattr(toastpicture, "WAIT_MS", 1)
+    toastpicture.then(qt, chosen, got.append)                # (too slow: the message goes without)
+    import time
+
+    end = time.monotonic() + 20
+    while (len(got) < 2 or qt.findChildren(toastpicture._Made)) and time.monotonic() < end:     # (the late one too)
+        qt.processEvents()
+        qt.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert len(got) == 2 and got[0] == "" and got[1].endswith(".png")
 
 
 def test_support_prompt_rules(tmp_path):

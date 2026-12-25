@@ -10,6 +10,7 @@ Off in Settings, off Windows, or if anything fails, the caller falls back to the
 from __future__ import annotations
 
 import re
+import shutil
 import sys
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
@@ -36,13 +37,14 @@ def target_from_link(url: str) -> str:
     return target if re.fullmatch(r"[a-z]+(-[a-z]+)?", target) else ""     # a page name, nothing else
 
 
-def toast_xml(title: str, message: str, actions=(), launch: str = "") -> str:
-    """The toast's XML: a title, the message, and up to 3 (label, target) buttons."""
+def toast_xml(title: str, message: str, actions=(), launch: str = "", picture: str = "") -> str:
+    """The toast's XML: a title, the message, up to 3 (label, target) buttons, and a picture file across the top."""
     buttons = "".join(
         f'<action content={quoteattr(label)} activationType="protocol" arguments={quoteattr(link(target))}/>'
         for label, target in list(actions)[:3])
     launch_attr = f' activationType="protocol" launch={quoteattr(link(launch))}' if launch else ""
-    return (f"<toast{launch_attr}><visual><binding template=\"ToastGeneric\">"
+    image = f'<image placement="hero" src={quoteattr(Path(picture).as_uri())}/>' if picture else ""
+    return (f"<toast{launch_attr}><visual><binding template=\"ToastGeneric\">{image}"
             f"<text>{escape(title)}</text><text>{escape(message)}</text></binding></visual>"
             + (f"<actions>{buttons}</actions>" if buttons else "") + "</toast>")
 
@@ -85,6 +87,10 @@ def unregister() -> None:
     if not IS_WINDOWS:
         return
     import winreg
+
+    from .toastpicture import folder
+
+    shutil.rmtree(folder(), ignore_errors=True)
 
     for sub in (rf"Software\Classes\{SCHEME}\shell\open\command", rf"Software\Classes\{SCHEME}\shell\open",
                 rf"Software\Classes\{SCHEME}\shell", rf"Software\Classes\{SCHEME}\DefaultIcon",
@@ -135,7 +141,7 @@ def _build(xml: str):
             com.release()
 
 
-def show(title: str, message: str, actions=(), launch: str = "") -> bool:
+def show(title: str, message: str, actions=(), launch: str = "", picture: str = "") -> bool:
     """Show a toast through Windows' own notification API. False when it can't be shown this way, so the
     caller uses the tray balloon instead."""
     if not IS_WINDOWS or not register():
@@ -144,7 +150,7 @@ def show(title: str, message: str, actions=(), launch: str = "") -> bool:
 
     notifier = toast = None
     try:
-        notifier, toast = _build(toast_xml(title, message, actions, launch))
+        notifier, toast = _build(toast_xml(title, message, actions, launch, picture))
         notifier.call(6, (ctypes.c_void_p,), toast.ptr)                                 # Show
         return True
     except OSError as e:
