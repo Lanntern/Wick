@@ -789,7 +789,15 @@ class _Job:
         self.events.file_finished(r)
 
     def run_all(self, pool: ThreadPoolExecutor, jobs: list[tuple[FileEntry, Plan]], fn) -> None:
-        futures = [pool.submit(fn, e, p) for e, p in jobs]
+        def stop_after_error(fut) -> None:
+            # (on the thread that ran it, before it takes the next file: this one may only get to look later)
+            if not fut.cancelled() and fut.exception() is not None:
+                self.cancel.set()
+
+        futures = []
+        for e, p in jobs:
+            futures.append(pool.submit(fn, e, p))
+            futures[-1].add_done_callback(stop_after_error)
         try:
             for fut in futures:
                 fut.result()

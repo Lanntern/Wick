@@ -130,7 +130,34 @@ def test_an_interrupted_job_starts_nothing_new(tmp_path):
 
     with pytest.raises(KeyboardInterrupt):
         run_job(items, s, tmp_path, Events(), cancel)
-    assert cancel.is_set() and len(started) < len(items)
+    assert cancel.is_set() and len(started) == 1
+
+
+def test_a_failing_job_stops_before_the_next_file_however_late_the_caller_looks():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from wick.engine import JobEvents, _Job
+    from wick.settings import Settings
+
+    cancel, ran, finished = threading.Event(), [], threading.Event()
+
+    def one(entry, _plan):
+        if not cancel.is_set():
+            ran.append(entry)
+            raise KeyboardInterrupt
+
+    class LatePool(ThreadPoolExecutor):
+        def submit(self, fn, *args):                    # the last file has been through before anyone waits
+            fut = super().submit(fn, *args)
+            if args[0] == 5:
+                self.shutdown(wait=True)
+                finished.set()
+            return fut
+
+    job = _Job(Settings(), JobEvents(), cancel, None, None, None, False, "")
+    with LatePool(max_workers=1) as pool, pytest.raises(KeyboardInterrupt):
+        job.run_all(pool, [(i, None) for i in range(6)], one)
+    assert finished.is_set() and ran == [0]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the internet mark is an NTFS stream")
