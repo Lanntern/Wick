@@ -310,6 +310,16 @@ class Ticker:
                 self.progress(f"{what}… {self.done:,} of {total:,}", self.done, total)
 
 
+def popcount(x):
+    """How many bits are set in each number of the numpy array ``x``."""
+    import numpy as np
+
+    if hasattr(np, "bitwise_count"):     # numpy 2
+        return np.bitwise_count(x)
+    table = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
+    return table[x[..., None].view(np.uint8)].sum(axis=-1)
+
+
 def read_each(files: list[tuple[Path, os.stat_result]], kind: str, read: Callable[[Path], T | None], *,
               what: str, workers: int, progress: ProgressFn | None, cancel: threading.Event | None,
               fresh: Callable[[Any], bool] | None = None,

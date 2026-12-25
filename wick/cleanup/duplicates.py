@@ -1,4 +1,7 @@
-"""Exact duplicate files: size → partial fingerprint → full checksum."""
+"""Exact duplicate files: the same size, then the same start and end, then the same checksum.
+
+(Hashing in native code was tried: once small files were read once and handed out in batches, as here, a scan from
+disk was no more than about a tenth faster with it.)"""
 
 from __future__ import annotations
 
@@ -9,13 +12,13 @@ from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 from ..formats import plural
 from .common import Candidate, ProgressFn, ScanResult, cancelled, walk_files
 from .similar import add_live_companion, format_pair
 
-PARTIAL = 64 * 1024
+PARTIAL = 64 * 1024            # read from each end first; files no longer than both together are read whole then
 HASH_READERS = 4               # files read and hashed at once on SSDs (one on hard drives: see drives.readers)
 
 
@@ -30,29 +33,33 @@ def _hasher():
         return hashlib.blake2b(digest_size=32)
 
 
-def _partial(path: Path, size: int) -> bytes | None:
+def _ends(path: Path, size: int) -> bytes | None:
+    """The checksum of a file's first and last PARTIAL bytes, or of all of it when it's no longer than both."""
     try:
-        h = hashlib.blake2b(digest_size=16)
-        with open(path, "rb") as f:
-            h.update(f.read(PARTIAL))
-            if size > PARTIAL * 2:
+        h = _hasher()
+        with open(path, "rb", buffering=0) as f:
+            if size > 2 * PARTIAL:
+                h.update(f.read(PARTIAL))
                 f.seek(size - PARTIAL)
                 h.update(f.read(PARTIAL))
-        return h.digest()
+            else:
+                while chunk := f.read(1 << 20):
+                    h.update(chunk)
+        return cast(bytes, h.digest())
     except OSError:
         return None
 
 
-def _full(path: Path, cancel: threading.Event | None, on_bytes) -> bytes | None:
+def _full(path: Path, cancel: threading.Event | None, on_bytes: Callable[[int], None]) -> bytes | None:
     try:
         h = _hasher()
-        with open(path, "rb") as f:
+        with open(path, "rb", buffering=0) as f:
             while chunk := f.read(1 << 20):
                 if cancelled(cancel):
                     return None
                 h.update(chunk)
                 on_bytes(len(chunk))
-        return cast("bytes | None", h.digest())
+        return cast(bytes, h.digest())
     except OSError:
         return None
 
@@ -95,21 +102,17 @@ def find_duplicates(roots: list[Path], *, min_size: int = 100 * 1024, keep: str 
 
     same_size = _distinct_data([g for g in by_size.values() if len(g) > 1])
     workers = drives.readers([p for g in same_size for p, _ in g], HASH_READERS)
-    # Then: the same start and end (a quick look), then the same checksum (files read in parallel on SSDs).
-    same_ends = _split_by(same_size, lambda c: _partial(c[0], c[1].st_size), workers)
-    done = 0
-    total_bytes = sum(st.st_size for g in same_ends for _, st in g)
-    lock = threading.Lock()
+    same_ends = _split_by(same_size, _checksums(same_size, True, workers, cancel))
+    # (a small file was read whole by now)
+    groups = [g for g in same_ends if g[0][1].st_size <= 2 * PARTIAL]
+    large = [g for g in same_ends if g[0][1].st_size > 2 * PARTIAL]
+    total_bytes = sum(st.st_size for g in large for _, st in g)
 
-    def on_bytes(k: int) -> None:
-        nonlocal done
-        with lock:
-            done += k
-            now = done
+    def on_bytes(done: int) -> None:
         if progress:
-            progress("Comparing contents…", now, max(1, total_bytes))
+            progress("Comparing contents…", done, max(1, total_bytes))
 
-    groups = _split_by(same_ends, lambda c: _full(c[0], cancel, on_bytes), workers)
+    groups += _split_by(large, _checksums(large, False, workers, cancel, on_bytes))
     if cancelled(cancel):
         result.cancelled = True
         return result
@@ -151,17 +154,38 @@ def _distinct_data(groups: list[_Files]) -> list[_Files]:
     return out
 
 
-def _split_by(groups: list[_Files], digest: Callable[..., Any], workers: int) -> list[_Files]:
-    """Each group split by ``digest`` of its files (worked out in parallel); only splits of two or more stay.
-    A file whose digest is None (unreadable, or stopped) is left out."""
-    files = [c for g in groups for c in g]
+def _checksums(groups: list[_Files], ends: bool, workers: int, cancel: threading.Event | None,
+               on_bytes: Callable[[int], None] | None = None) -> dict[Path, bytes]:
+    """The checksum of each file (``ends``: of its two ends, see _ends), ``workers`` read at once. A file that
+    can't be read, or wasn't before a stop, isn't in it. ``on_bytes`` hears how many bytes have been read."""
+    files = [(p, st.st_size) for g in groups for p, st in g]
+    done = 0
+    lock = threading.Lock()
+
+    def add(k: int) -> None:
+        nonlocal done
+        with lock:
+            done += k
+            now = done
+        if on_bytes is not None:
+            on_bytes(now)
+
+    def some(part: list[tuple[Path, int]]) -> list[bytes | None]:
+        return [None if cancelled(cancel) else _ends(p, size) if ends else _full(p, cancel, add) for p, size in part]
+
+    step = 64 if ends else 1        # (handing each small file to a thread by itself costs more than reading it)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        digests = dict(zip([p for p, _ in files], pool.map(digest, files), strict=True))
+        found = [d for part in pool.map(some, (files[i:i + step] for i in range(0, len(files), step))) for d in part]
+    return {p: d for (p, _size), d in zip(files, found, strict=True) if d is not None}
+
+
+def _split_by(groups: list[_Files], checksums: dict[Path, bytes]) -> list[_Files]:
+    """Each group split by its files' checksums; only splits of two or more stay."""
     out: list[_Files] = []
     for g in groups:
         sub: dict[bytes, _Files] = defaultdict(list)
         for p, st in g:
-            d = digests.get(p)
+            d = checksums.get(p)
             if d is not None:
                 sub[d].append((p, st))
         out.extend(v for v in sub.values() if len(v) > 1)

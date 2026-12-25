@@ -30,7 +30,7 @@ from .extensions import TYPE_NAMES
 if TYPE_CHECKING:
     import numpy as np
 
-from .common import Candidate, Groups, ProgressFn, ScanResult, cancelled, read_each, walk_files
+from .common import Candidate, Groups, ProgressFn, ScanResult, cancelled, popcount, read_each, walk_files
 
 RATE = 5512
 SECONDS = 120
@@ -96,26 +96,15 @@ def fingerprint(samples: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return codes.astype(np.uint32), env.astype(np.float32)
 
 
-@lru_cache(maxsize=1)
-def _pop() -> np.ndarray:
-    """Set bits in each byte value."""
-    import numpy as np
-
-    return np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
-
-
 def bit_error(a: np.ndarray, b: np.ndarray, max_shift: int = MAX_SHIFT) -> float:
     """Share of differing fingerprint bits at the best alignment (0 = identical, ~0.5 = unrelated)."""
-    import numpy as np
-
     best = 1.0
     for s in range(-max_shift, max_shift + 1):
         x, y = (a[s:], b) if s >= 0 else (a, b[-s:])
         n = min(len(x), len(y))
         if n < 100:
             continue
-        diff = np.bitwise_xor(x[:n], y[:n]).view(np.uint8)
-        best = min(best, float(_pop()[diff].sum()) / (n * 32))
+        best = min(best, int(popcount(x[:n] ^ y[:n]).sum()) / (n * 32))
     return best
 
 
