@@ -46,10 +46,22 @@ jobs:
           uv pip install --require-hashes -r requirements.txt
           uv pip install --no-deps .
           uv pip install -r .github/requirements-test.txt
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            native/mft/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('native/mft/Cargo.lock') }}
+      - name: Build Wick's native code (Rust)
+        run: |
+          uv pip install --require-hashes -r .github/requirements-native.txt
+          maturin build --release --locked -m native/mft/Cargo.toml -o build/wheels
+          uv pip install --no-deps build/wheels/wick_mft-*.whl
       - name: Test core and integrations
         timeout-minutes: 20
         env:
           QT_QPA_PLATFORM: offscreen
+          WICK_REQUIRE_NATIVE: "1"
         run: >-
           python -u -m pytest -v -ra --durations=25
           --timeout=300 --timeout-method=thread -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=True
@@ -105,11 +117,12 @@ jobs:
           python packaging/make_icon.py build/Wick.icns
           pyinstaller --noconfirm --windowed --name Wick --icon build/Wick.icns \
             --osx-bundle-identifier com.lanntern.wick \
-            --collect-submodules wick \
+            --collect-submodules wick --hidden-import wick_mft \
             --collect-all pillow_heif --collect-all imagequant \
             --collect-all mozjpeg_lossless_optimization --collect-all oxipng --collect-all py7zr \
             --collect-all pikepdf --collect-all rawpy --collect-submodules fontTools \
             packaging/launch.py
+          find dist/Wick.app -name 'wick_mft*.so' | grep -q . || { echo "wick_mft isn't in the app"; exit 1; }
           python packaging/mac_tools.py dist/Wick.app       # the encoders go inside the app
           python packaging/mac_bundle.py dist/Wick.app
           du -sh dist/Wick.app

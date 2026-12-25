@@ -403,7 +403,7 @@ def _compress(entry: FileEntry, plan: Plan, s: Settings, on_progress, cancel) ->
         steps.report("Shrinking the pictures inside" if src.suffix.lower() != ".pdf" else "Optimizing the PDF")
         return optimize(src, reduce=s.documents == "reduce", fonts=s.document_fonts,
                         editing=s.document_drop_editing, crop=s.document_crop, pivots=s.document_pivots,
-                        zopfli=s.document_zopfli), ""
+                        zopfli=s.document_zopfli, threads=s.threads_per_job()), ""
     if plan.route == "svg":
         steps.report("Removing editor data")
         return _clean_svg(src), ""

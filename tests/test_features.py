@@ -254,6 +254,32 @@ def test_smart_quality_stops_once_a_result_that_misses_is_already_larger(tmp_pat
     assert entry.path.read_bytes() == before and [p.name for p in tmp_path.iterdir()] == ["n.jpg"]   # (nothing left)
 
 
+@pytest.mark.parametrize("spoil", ["cut short", "other size"])
+def test_smart_quality_refuses_a_result_that_isnt_right(tmp_path, monkeypatch, spoil):
+    """Its tries are checked by the same decoding that scores them."""
+    from wick import images
+    from wick.plan import plan_entry
+    from wick.scanner import scan
+
+    Image.radial_gradient("L").resize((300, 200)).convert("RGB").save(tmp_path / "g.png")
+    s = Settings(image_format="webp", png_mode="lossy", smart_quality=True, min_image_kb=0)
+    entry = scan([tmp_path], s).entries[0]
+    route = images.ROUTES["webp"]
+
+    def spoiled(ctx):
+        check = route(ctx)
+        if spoil == "cut short":
+            ctx.out.write_bytes(ctx.out.read_bytes()[:-200])
+        else:
+            Image.new("RGB", (200, 300)).save(ctx.out)
+        return check
+
+    monkeypatch.setitem(images.ROUTES, "webp", spoiled)
+    with pytest.raises(images.VerificationFailed):
+        images._convert_smart(entry.path, entry.kind, entry.image, plan_entry(entry, s), s)
+    assert [p.name for p in tmp_path.iterdir()] == ["g.png"]
+
+
 def test_smart_quality_image_reports_choice(tmp_path):
     from wick.engine import preview_file
     from wick.fileops import remove_quietly

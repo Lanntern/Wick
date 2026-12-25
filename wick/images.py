@@ -27,6 +27,8 @@ from .plan import Plan
 from .settings import ImageSettings
 
 if TYPE_CHECKING:
+    from PIL import Image
+
     from .quality import Score
 
 
@@ -185,10 +187,11 @@ def _convert_smart(src: Path, kind: str, info, plan: Plan, s: ImageSettings) -> 
 
         def attempt(q: int) -> tuple[bool, tuple[Path, quality.Score]]:
             out = _convert_once(src, kind, info, plan, s.with_image_quality(q),
-                                label=f"Trying quality {q} (Smart quality looks for the smallest that looks the same)")
+                                label=f"Trying quality {q} (Smart quality looks for the smallest that looks the same)",
+                                check=False)
             outputs.append(out)
             by_quality[q] = out
-            score = original.score(open_for_display(out))
+            score = original.score(_checked_for_display(out, original.size))
             good = score.meets(s.smart_target)
             if not good and plan.dest is None and out.stat().st_size >= full_size:
                 raise NotWorthIt("Result would be larger; original kept")       # (a better quality is larger still)
@@ -231,7 +234,9 @@ def measure_quality(src: Path, kind: str, info, plan: Plan, s: ImageSettings, ou
         remove_quietly(*ctx.temps)
 
 
-def _convert_once(src: Path, kind: str, info, plan: Plan, s: ImageSettings, label: str = "") -> Path:
+def _convert_once(src: Path, kind: str, info, plan: Plan, s: ImageSettings, label: str = "",
+                  check: bool = True) -> Path:
+    """``check=False``: the caller decodes the result itself, to check and to score it."""
     if kind == HEIC or plan.route == "heic":
         register_heif()
     ctx = Ctx(src, kind, info, plan, s, work_name(src.parent, plan.target_ext))
@@ -243,7 +248,8 @@ def _convert_once(src: Path, kind: str, info, plan: Plan, s: ImageSettings, labe
             if md.rewrite_file_meta(ctx.staged, cleaned, kind, s.metadata):
                 ctx.staged = cleaned
         steps.report(label or f"Encoding {steps.format_name(plan.target_ext)}")
-        return finish(ctx, ROUTES[plan.route](ctx))
+        checking = ROUTES[plan.route](ctx)
+        return finish(ctx, checking if check else lambda: None)
 
 
 def finish(ctx: Ctx, check: Callable[[], None]) -> Path:
@@ -265,6 +271,17 @@ def building(ctx: Ctx) -> Iterator[None]:
         raise
     finally:
         remove_quietly(*ctx.temps)
+
+
+def _checked_for_display(path: Path, size: tuple[int, int]) -> Image.Image:
+    """``open_for_display`` of a still picture just made. VerificationFailed unless it decodes to ``size``."""
+    try:
+        shown = open_for_display(path)
+    except Exception as e:
+        raise VerificationFailed(f"The result can't be opened ({e})") from e
+    if shown.size != size:
+        raise VerificationFailed(f"The result is {shown.width}×{shown.height}, expected {size[0]}×{size[1]}")
+    return cast("Image.Image", shown)
 
 
 def decode_fully(path: Path) -> tuple[tuple[int, int], int]:
