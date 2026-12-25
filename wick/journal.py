@@ -265,12 +265,7 @@ def _json_object(line: str) -> dict[str, Any] | None:
 
 
 def _typed(name: str, value: Any) -> bool:
-    kinds = _JSON_TYPES.get(name)
-    if kinds is None:
-        return False
-    if isinstance(value, bool) and bool not in kinds:      # (JSON true is not a size)
-        return False
-    return isinstance(value, kinds)
+    return type(value) in _JSON_TYPES.get(name, ())       # (exact: JSON's true is a bool, never a size)
 
 
 def _parse_line(line: str) -> _Line | None:
@@ -287,7 +282,7 @@ def _parse_line(line: str) -> _Line | None:
     if not isinstance(original, str):
         return None
     if kind == "file":
-        known = {k: v for k, v in obj.items() if k in FileRecord.__dataclass_fields__ and _typed(k, v)}
+        known = {k: v for k, v in obj.items() if type(v) in _JSON_TYPES.get(k, ())}
         return _FileLine(FileRecord(**known)) if _REQUIRED <= known.keys() else None
     if kind == "undo":
         note = obj.get("note", "")

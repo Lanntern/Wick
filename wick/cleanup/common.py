@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -115,17 +115,31 @@ def cancelled(cancel: threading.Event | None) -> bool:
 
 def walk_files(roots: list[Path], *, skip_program_folders: bool = True, include_hidden: bool = False,
                cancel: threading.Event | None = None, dirs_out: list[Path] | None = None,
-               into_packages: bool = False) -> Iterator[tuple[Path, os.stat_result]]:
+               into_packages: bool = False, exts: Collection[str] | None = None) -> Iterator[tuple[Path, os.stat_result]]:
     """``into_packages``: also inside app bundles and libraries (protected.py); only for tools that must, such as
-    compressing an app."""
+    compressing an app. ``exts``: only files with these extensions (much quicker than looking at each path: most
+    files aren't what a tool is after)."""
     cache = getattr(_scan_context, "inventory", None)
     if cache is None:
         yield from _walk_files(roots, skip_program_folders=skip_program_folders, include_hidden=include_hidden,
-                               cancel=cancel, dirs_out=dirs_out, into_packages=into_packages)
+                               cancel=cancel, dirs_out=dirs_out, into_packages=into_packages, exts=exts)
         return
+    for item in _shared_files(cache, roots, skip_program_folders, include_hidden, cancel, dirs_out, into_packages):
+        if exts is None or extension(item[0].name) in exts:
+            yield item
+
+
+def extension(name: str) -> str:
+    return os.path.splitext(name)[1].lower()
+
+
+def _shared_files(cache: dict[Any, Any], roots: list[Path], skip_program_folders: bool, include_hidden: bool,
+                  cancel: threading.Event | None, dirs_out: list[Path] | None,
+                  into_packages: bool) -> Iterator[tuple[Path, os.stat_result]]:
+    """Every file, from the listing several tools share (made by the first of them)."""
     key = (tuple(os.path.normcase(os.path.abspath(p)) for p in roots), skip_program_folders, include_hidden,
            into_packages)
-    if cache is not None and key in cache:
+    if key in cache:
         cached_files, cached_directories = cache[key]
         if dirs_out is not None:
             dirs_out.extend(cached_directories)
@@ -140,18 +154,19 @@ def walk_files(roots: list[Path], *, skip_program_folders: bool = True, include_
                             cancel=cancel, dirs_out=directories, into_packages=into_packages):
         # A bounded cache avoids consuming arbitrary memory on a whole drive. Oversized scans fall back
         # to separate walks; normal streaming remains active and no incomplete inventory is reused.
-        if cache is not None and len(files) <= 250_000:
+        if len(files) <= 250_000:
             files.append(item)
         yield item
     if dirs_out is not None:
         dirs_out.extend(directories)
-    if cache is not None and len(files) <= 250_000 and not cancelled(cancel):
+    if len(files) <= 250_000 and not cancelled(cancel):
         cache[key] = (files, directories)
 
 
 def _walk_files(roots: list[Path], *, skip_program_folders: bool = True, include_hidden: bool = False,
                cancel: threading.Event | None = None, dirs_out: list[Path] | None = None,
-               into_packages: bool = False) -> Iterator[tuple[Path, os.stat_result]]:
+               into_packages: bool = False,
+                exts: Collection[str] | None = None) -> Iterator[tuple[Path, os.stat_result]]:
     """All regular files under ``roots`` (no symlinks, no system/program folders, no cloud-only files)."""
 
     def enter(c: os.DirEntry[str]) -> bool:
@@ -180,6 +195,8 @@ def _walk_files(roots: list[Path], *, skip_program_folders: bool = True, include
             for c in folder.files():
                 if cancelled(cancel):
                     return
+                if exts is not None and extension(c.name) not in exts:
+                    continue
                 try:
                     if not include_hidden and is_hidden(c):
                         continue

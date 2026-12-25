@@ -374,3 +374,78 @@ def test_spotlights_answer_goes_through_the_usual_rules(tmp_path):
     assert sorted(e.path.name for e in result.entries) == ["a.png", "b.png"]
     assert any(p.name == "Photos Library.photoslibrary" for p in result.skipped_libraries)
     assert any(p.name == "Game" for p in result.skipped_program_dirs)
+
+
+def test_the_list_sorts_as_qt_did_and_keeps_the_selection(tmp_path):
+    """Every column, both ways: the order Qt's own sorting gives, equals as they were, the same rows selected;
+    a row whose value changes moves, and new entries come in sorted."""
+    import random
+    import time
+
+    pytest = __import__("pytest")
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QItemSelectionModel, QSortFilterProxyModel, Qt
+    from PySide6.QtWidgets import QApplication, QTableView
+
+    from wick.engine import DONE, FileResult
+    from wick.formats import JPEG, PNG, ImageInfo
+    from wick.gui.file_model import C_CHECK, C_NAME, C_SIZE, C_STATUS, COLUMNS, FileFilterProxy, FileTableModel
+    from wick.scanner import FileEntry
+
+    qt = QApplication.instance() or QApplication([])
+    rnd = random.Random(4)
+    entries = [FileEntry(tmp_path / f"f{rnd.randrange(4)}" / f"{rnd.choice('aBcå')}{i}.png", rnd.randrange(5) * 50_000,
+                         rnd.choice([PNG, JPEG]), float(rnd.randrange(6)), tmp_path,
+                         image=ImageInfo(rnd.choice([80, 900]), 600, lossless_source=True)) for i in range(60)]
+    model, proxy, plain = FileTableModel(), FileFilterProxy(), FileTableModel()
+    proxy.setSourceModel(model)
+    proxy.set_show_skipped(True)
+    table = QTableView()
+    table.setModel(proxy)
+    s = Settings(min_image_kb=60)
+    for m in (model, plain):
+        m.set_entries(entries, s)
+
+    class ByQt(QSortFilterProxyModel):
+        def lessThan(self, a, b):
+            return plain._sort_key(plain.rows[a.row()], a.column()) < plain._sort_key(plain.rows[b.row()], b.column())
+
+    def shown():
+        return [model.rows[proxy.mapToSource(proxy.index(i, 0)).row()].entry for i in range(proxy.rowCount())]
+
+    qt_way = ByQt()
+    qt_way.setSourceModel(plain)
+    chosen = [entries[i] for i in (3, 30, 59)]
+    for e in chosen:
+        table.selectionModel().select(proxy.mapFromSource(model.index(model.row_of(e), 0)),
+                                      QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+    for column in range(len(COLUMNS)):
+        for order in (Qt.SortOrder.AscendingOrder, Qt.SortOrder.DescendingOrder):
+            table.sortByColumn(column, order)
+            qt_way.sort(column, order)
+            want = [plain.rows[qt_way.mapToSource(qt_way.index(i, 0)).row()].entry for i in range(60)]
+            assert [id(e) for e in shown()] == [id(e) for e in want], (COLUMNS[column], order)
+            now = {id(model.rows[proxy.mapToSource(i).row()].entry) for i in table.selectionModel().selectedRows()}
+            assert now == {id(e) for e in chosen}
+    assert all(model.rows[model.row_of(e)].entry is e for e in entries)
+    assert [id(e) for e, _p in model.selected_items()] == [id(e) for e, _p in plain.selected_items()]    # (a job's order)
+    table.sortByColumn(-1, Qt.SortOrder.AscendingOrder)
+    assert [id(e) for e in shown()] == [id(e) for e in entries]
+
+    table.sortByColumn(C_STATUS, Qt.SortOrder.AscendingOrder)
+    e = shown()[-1]
+    model.set_result(FileResult(e, DONE, "AAA first"))
+    end = time.monotonic() + 10
+    while shown()[0] is not e and time.monotonic() < end:
+        qt.processEvents()
+    assert shown()[0] is e
+    table.sortByColumn(C_SIZE, Qt.SortOrder.DescendingOrder)
+    model.show_listed(entries[:20])
+    assert [x.size for x in shown()] == sorted((x.size for x in entries[:20]), reverse=True)
+    model.finish_listed(entries[::-1], s)
+    assert [x.size for x in shown()] == sorted((x.size for x in entries), reverse=True)
+
+    model.set_checked([r for r in model.rows if r.entry in chosen], False)
+    assert not any(r.checked for r in model.rows if r.entry in chosen)
+    assert {i.column() for i in model.persistentIndexList()} <= set(range(len(COLUMNS)))
+    assert C_CHECK == 0 and C_NAME == 1

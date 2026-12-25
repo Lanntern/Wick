@@ -91,7 +91,7 @@ max-complexity = 20
 paths = ["wick", "tests", ".github/vulture_allowlist.py"]
 exclude = ["wick/_ssimulacra2.py"]
 min_confidence = 60
-ignore_names = ["*Event", "paintSection", "filterAcceptsRow", "expandingDirections", "hasHeightForWidth",
+ignore_names = ["*Event", "paintSection", "filterAcceptsRow", "lessThan", "expandingDirections", "hasHeightForWidth",
                 "actualSize", "pytest_*", "pytestmark", "no_real_dialogs"]   # (an autouse fixture)
 
 [tool.coverage.run]

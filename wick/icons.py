@@ -49,16 +49,17 @@ def _square(img, size: int):
     """``img`` scaled to fit ``size``×``size``, centered on a transparent square."""
     from PIL import Image
 
-    img = img.convert("RGBA")
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGBA")
     if img.size != (size, size):
         scale = size / max(img.size)
         w, h = max(1, round(img.width * scale)), max(1, round(img.height * scale))
-        img = img.resize((w, h), Image.Resampling.LANCZOS, reducing_gap=3.0)
+        img = img.resize((w, h), Image.Resampling.LANCZOS, reducing_gap=3.0).convert("RGBA")
         if (w, h) != (size, size):
             canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
             canvas.paste(img, ((size - w) // 2, (size - h) // 2))
             img = canvas
-    return img
+    return img.convert("RGBA")
 
 
 _qt: list[Any] = []
@@ -109,12 +110,16 @@ def source_at(src: Path, size: int, picture=None):
 
 
 def load_picture(src: Path):
-    """The largest picture in the file (an icon's biggest size, a photo turned upright)."""
+    """The largest picture in the file (an icon's biggest size, a photo turned upright), RGBA, or RGB when nothing in
+    it can be see-through (a large photo scales down several times faster that way, to the same pixels)."""
     from PIL import Image, ImageOps
 
     with Image.open(src) as im:               # (an .ico opens on its largest size)
         im.load()
-        return (ImageOps.exif_transpose(im) or im).convert("RGBA")
+        upright = ImageOps.exif_transpose(im) or im
+        if upright.mode == "RGB" and "transparency" not in upright.info:
+            return upright.copy()
+        return upright.convert("RGBA")
 
 
 def png_bytes(img) -> bytes:

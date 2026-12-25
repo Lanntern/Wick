@@ -180,19 +180,21 @@ def _convert_smart(src: Path, kind: str, info, plan: Plan, s: ImageSettings) -> 
     by_quality: dict[int, Path] = {}
     try:
         ref_ctx.staged = staged(src, ref_ctx.staged)
-        reference = _intermediate_png(ref_ctx)
+        original = quality.Original(_intermediate_png(ref_ctx))
+        full_size = src.stat().st_size
 
         def attempt(q: int) -> tuple[bool, tuple[Path, quality.Score]]:
             out = _convert_once(src, kind, info, plan, s.with_image_quality(q),
                                 label=f"Trying quality {q} (Smart quality looks for the smallest that looks the same)")
             outputs.append(out)
             by_quality[q] = out
-            shown = ref_ctx.tmp(".png", "-q")
-            shown.write_bytes(decode_for_display(out))
-            score = quality.score_images(reference, shown)
-            return score.meets(s.smart_target), (out, score)
+            score = original.score(open_for_display(out))
+            good = score.meets(s.smart_target)
+            if not good and plan.dest is None and out.stat().st_size >= full_size:
+                raise NotWorthIt("Result would be larger; original kept")       # (a better quality is larger still)
+            return good, (out, score)
 
-        chosen = quality.search(SMART_QUALITIES, attempt)
+        chosen = quality.search(SMART_QUALITIES, attempt, lambda tried: tried[1].above(s.smart_target))
         if chosen is None:  # even the best quality misses the target: keep the best-quality attempt
             q = SMART_QUALITIES[0]
             out = by_quality.get(q)          # the attempt at this quality (not just any attempt)
@@ -224,10 +226,7 @@ def measure_quality(src: Path, kind: str, info, plan: Plan, s: ImageSettings, ou
     ctx.staged = ctx.tmp(src.suffix.lower(), "-in")
     try:
         ctx.staged = staged(src, ctx.staged)
-        reference = _intermediate_png(ctx)
-        shown = ctx.tmp(".png", "-q")
-        shown.write_bytes(decode_for_display(out))
-        return quality.score_images(reference, shown)
+        return quality.Original(_intermediate_png(ctx)).score(open_for_display(out))
     finally:
         remove_quietly(*ctx.temps)
 

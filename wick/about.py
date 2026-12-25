@@ -48,6 +48,8 @@ CREDITS: tuple[Credit, ...] = (
     Credit("Brotli", "WOFF2 compression", "MIT", "https://github.com/google/brotli"),
     Credit("blake3", "Fast checksums for finding duplicates", "CC0-1.0 or Apache-2.0",
            "https://github.com/oconnor663/blake3-py"),
+    Credit("fast-ssim2", "Measuring how alike two pictures look (Smart quality)", "BSD-2-Clause, BSD-3-Clause and MIT",
+           "https://github.com/imazen/fast-ssim2"),
     Credit("zopfli", "Denser compression for Office files and e-books", "Apache-2.0",
            "https://github.com/fonttools/py-zopfli"),
 )

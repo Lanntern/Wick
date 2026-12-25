@@ -3,7 +3,7 @@ name = "wick-mft"
 version = "1.0.0"
 edition = "2021"
 license = "GPL-3.0-only"
-description = "Wick's native code: the NTFS file table (MFT) record parser of wick/ntfs.py, and Clean Up's matching loops"
+description = "Wick's native code: the NTFS file table (MFT) record parser of wick/ntfs.py, Clean Up's matching loops, and Smart quality's measure"
 publish = false
 
 [lib]
@@ -13,6 +13,10 @@ crate-type = ["cdylib"]
 [dependencies]
 # abi3: one build serves every Python from 3.11 on (the app's minimum)
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"] }
+
+# Smart quality's measure (SSIMULACRA2; src/looks.rs)
+bytemuck = "1.25"
+fast-ssim2 = "0.10.1"
 
 [profile.release]
 lto = true

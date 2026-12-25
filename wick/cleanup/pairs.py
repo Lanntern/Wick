@@ -14,6 +14,7 @@ from ..formats import RAW_EXTS
 from .common import Candidate, ProgressFn, ScanResult, cancelled, walk_files
 
 DEVELOPED_EXTS = {".jpg", ".jpeg", ".heic", ".heif", ".hif"}
+PAIRED = frozenset({*RAW_EXTS, *DEVELOPED_EXTS})
 
 
 def find_pairs(roots: list[Path], keep: str = "raw", progress: ProgressFn | None = None,
@@ -21,7 +22,7 @@ def find_pairs(roots: list[Path], keep: str = "raw", progress: ProgressFn | None
     """List one file of each RAW + JPEG/HEIC pair: the JPEG (``keep="raw"``) or the RAW (``keep="jpeg"``)."""
     result = ScanResult("pairs")
     folders: dict[Path, dict[str, list[tuple[Path, int]]]] = {}
-    for path, st in walk_files(roots, cancel=cancel):
+    for path, st in walk_files(roots, cancel=cancel, exts=PAIRED):
         ext = path.suffix.lower()
         if ext in RAW_EXTS or ext in DEVELOPED_EXTS:
             folders.setdefault(path.parent, {}).setdefault(path.stem.lower(), []).append((path, st.st_size))

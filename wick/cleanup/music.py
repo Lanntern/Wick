@@ -219,7 +219,7 @@ def _music_files(roots: list[Path], min_size: int, exclude: list[Path] | None, p
                  cancel: threading.Event | None) -> list[tuple[Path, os.stat_result]]:
     skip = [os.path.normcase(str(p)) for p in exclude or []]
     files: list[tuple[Path, os.stat_result]] = []
-    for path, st in walk_files(roots, cancel=cancel):
+    for path, st in walk_files(roots, cancel=cancel, exts=AUDIO_EXTS):
         if path.suffix.lower() in AUDIO_EXTS and st.st_size >= min_size \
                 and not any(os.path.normcase(str(path)).startswith(s + os.sep) for s in skip):
             files.append((path, st))

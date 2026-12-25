@@ -238,7 +238,7 @@ def check_file(path: Path, size: int, thorough: bool = False) -> tuple[str, str]
 def find_broken(roots: list[Path], thorough: bool = False, progress: Callable[..., Any] | None = None,
                 cancel: threading.Event | None = None) -> ScanResult:
     files = []
-    for p, st in walk_files(roots, cancel=cancel):
+    for p, st in walk_files(roots, cancel=cancel, exts=CHECKED):
         if p.suffix.lower() in CHECKED:
             files.append((p, st.st_size))
             if progress and len(files) % 500 == 0:

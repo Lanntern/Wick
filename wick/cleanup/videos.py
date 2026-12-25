@@ -102,7 +102,7 @@ def find_similar_videos(roots: list[Path], *, strictness: str = "very", min_size
     result = ScanResult("videos")
     limit = STRICTNESS.get(strictness, STRICTNESS["very"])
     files = []
-    for path, st in walk_files(roots, cancel=cancel):
+    for path, st in walk_files(roots, cancel=cancel, exts=VIDEO_EXTS):
         if path.suffix.lower() in VIDEO_EXTS and st.st_size >= min_size:
             files.append((path, st))
             if progress and len(files) % 200 == 0:

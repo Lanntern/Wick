@@ -228,3 +228,38 @@ def test_a_live_photo_clip_keeps_its_name_and_link(tmp_path):
     assert not suffixed.convert and "separate" in suffixed.reason
     photo_plan = plan_entry(dataclasses.replace(entries["IMG_0001.JPG"], picked=True), Settings(image_format="jxl"))
     assert photo_plan.route == "jpeg_opt" and "same name" in photo_plan.reason
+
+
+def test_grain_is_measured_as_the_formula_says_and_stops_with_the_job(monkeypatch, tmp_path):
+    """The whole-number arithmetic gives what the estimator's own (Immerkær's, in decimals) gives, and frames read on
+    other threads still see this job's cancel switch."""
+    import threading
+    from types import SimpleNamespace
+
+    np = pytest.importorskip("numpy")
+    from wick import tools
+
+    w, h = 320, 240
+    rnd = np.random.default_rng(3)
+    ramp = np.linspace(30, 220, w)[None, :] + rnd.normal(0, 4, (h, w))
+    frame = np.clip(ramp, 0, 255).astype(np.uint8)
+    seen = []
+    monkeypatch.setattr(tools, "require", lambda name: name)
+    monkeypatch.setattr(tools, "run", lambda *a, **k: seen.append(tools.cancel_switch())
+                        or SimpleNamespace(stdout=frame.tobytes(), stderr="", returncode=0))
+    info = SimpleNamespace(width=w, height=h, duration=10.0, main_video_index=0)
+    stop = threading.Event()
+    with tools.cancelling(stop):
+        got = video.noise_sigma(tmp_path / "v.mp4", info)
+    assert len(seen) == video.GRAIN_SAMPLES and all(s is stop for s in seen)
+
+    y = frame.astype(np.float64)
+    conv = np.zeros_like(y)
+    for dy, row in enumerate(((1, -2, 1), (-2, 4, -2), (1, -2, 1))):
+        for dx, k in enumerate(row):
+            conv[1:-1, 1:-1] += k * y[dy:h - 2 + dy, dx:w - 2 + dx]
+    steep = np.abs(np.diff(y, axis=1, prepend=y[:, :1])) + np.abs(np.diff(y, axis=0, prepend=y[:1, :]))
+    noise, detail, level = (a.reshape(h // 16, 16, w // 16, 16).mean(axis=(1, 3)) for a in (np.abs(conv), steep, y))
+    usable = (level > 20) & (level < 235)
+    flat = detail[usable] <= np.percentile(detail[usable], 25)
+    assert got == pytest.approx(np.sqrt(np.pi / 2) / 6 * noise[usable][flat].mean(), rel=1e-5)

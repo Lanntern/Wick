@@ -12,19 +12,29 @@ differences are not visible in normal viewing.
 from __future__ import annotations
 
 import importlib.util
+import math
 import re
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
-from typing import TypeVar
+from typing import TYPE_CHECKING, Literal, TypeVar, cast
 
 from . import tools
 from .detected import detected
 from .fileops import remove_quietly, scratch_dir, work_name
 from .isolated import isolated
 from .video import BANDING_GRAIN
+
+if TYPE_CHECKING:
+    from PIL import Image
+
+try:                                      # (optional: native/mft, not built for the Mac)
+    import wick_mft as native
+except ImportError:
+    native = None
 
 # metric -> target -> minimum score
 THRESHOLDS = {
@@ -66,6 +76,10 @@ class Score:
     def meets(self, target: str) -> bool:
         limit = THRESHOLDS[self.metric][target]
         return self.value <= limit if self.metric in LOWER_IS_BETTER else self.value >= limit
+
+    def above(self, target: str) -> float:
+        """How far above the target, in steps of a picture's Smart quality list (roughly)."""
+        return (self.value - THRESHOLDS[self.metric][target]) / SCORE_PER_STEP[self.metric]
 
     def verdict(self) -> str:
         """In words: how the result looks next to the original."""
@@ -223,6 +237,61 @@ def score_images(reference: Path, candidate: Path) -> Score:
     return Score("SSIM", float(m.group(1)))
 
 
+class Original:
+    """A picture (a PNG file) to score results against. The native code prepares it once for all of them and is
+    twice as fast as starting the program for each; the program does what the native code doesn't: see-through or
+    16-bit pictures, unusual colour profiles, very large ones, and everything on a Mac."""
+
+    def __init__(self, path: Path):
+        from PIL import Image
+
+        self.path = path
+        with Image.open(path) as im:
+            self.icc: bytes | None = im.info.get("icc_profile")
+            self._native = self._prepare(im) if native is not None else None
+
+    def _prepare(self, im: Image.Image) -> native.Original | None:
+        with open(self.path, "rb") as f:
+            depth = f.read(25)[24]                 # (in the PNG's header: 8 or 16)
+        space = _colour_space(self.icc)
+        room = tools.encoder_memory_limit()        # (this process's too; it needs about 110 bytes a pixel)
+        if native is None or im.mode not in ("RGB", "L") or depth != 8 or "transparency" in im.info \
+                or space is None or im.width * im.height * 220 > room:
+            return None
+        return native.Original(im.convert("RGB").tobytes(), im.width, im.height, space == "p3")
+
+    def score(self, shown: Image.Image) -> Score:
+        """``shown``: the result as decoded, in the original's own colours (every route keeps its profile). The
+        measure must know both have that profile, or it takes the missing one for a difference in colour."""
+        from .quickpng import png
+
+        if self._native is not None and _opaque(shown):
+            return Score("SSIMULACRA2", self._native.score(shown.convert("RGB").tobytes()))
+        path = work_name(self.path.parent, ".png", "-q")
+        try:
+            path.write_bytes(png(shown, self.icc))
+            return score_images(self.path, path)
+        finally:
+            remove_quietly(path)
+
+
+def _opaque(img: Image.Image) -> bool:
+    return img.mode != "RGBA" or cast("tuple[int, int]", img.getchannel("A").getextrema())[0] == 255
+
+
+def _colour_space(icc: bytes | None) -> Literal["srgb", "p3"] | None:
+    """The colour space of a profile, when it's one the native measure knows (no profile means sRGB)."""
+    from PIL import ImageCms
+
+    if icc is None:
+        return "srgb"
+    try:
+        name = ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(BytesIO(icc))).strip()
+    except (ImageCms.PyCMSError, OSError):
+        return None
+    return "p3" if name == "Display P3" else "srgb" if name.startswith("sRGB") else None
+
+
 _PATTERNS = {
     "VMAF": r"VMAF score:\s*([0-9.]+)",
     "SSIM-video": r"SSIM .*?Y:([0-9.]+)",
@@ -358,25 +427,48 @@ def score_video_output(source: Path, output: Path, start: float, length: float, 
                     metric or _default_video_metric(), grain)
 
 
-def search(values: list[int], try_value: Callable[[int], tuple[bool, T]]) -> tuple[int, T] | None:
+def search(values: list[int], try_value: Callable[[int], tuple[bool, T]],
+           margin: Callable[[T], float] | None = None) -> tuple[int, T] | None:
     """Binary search for the most compressed setting that still meets the target.
 
     ``values`` are ordered from best quality to most compression. ``try_value(v)`` returns
     (meets_target: bool, payload). Returns (value, payload) of the chosen setting, or None
     if even the best quality misses the target.
+
+    ``margin``: how far a payload is above the target (below: negative), counted in steps of ``values``, roughly.
+    The first tries then go where the last ones point instead of halfway (measured on pictures: 3.4 tries instead
+    of 3.9, and the same choice).
     """
     lo, hi = 0, len(values) - 1
     best: tuple[int, T] | None = None
+    met: tuple[int, float] | None = None
+    missed: tuple[int, float] | None = None
+    guess: int | None = None
+    tries = 0
     while lo <= hi:
-        mid = (lo + hi) // 2
-        ok, payload = try_value(values[mid])
+        at = (lo + hi) // 2 if guess is None or tries >= GUIDED_TRIES else min(max(guess, lo), hi)
+        tries += 1
+        ok, payload = try_value(values[at])
         if ok:
-            best = (values[mid], payload)
-            lo = mid + 1      # try more compression
+            best = (values[at], payload)
+            lo = at + 1      # try more compression
         else:
-            hi = mid - 1      # need more quality
+            hi = at - 1      # need more quality
+        if margin is not None:
+            above = margin(payload)
+            if ok:
+                met = (at, max(above, 0.0))
+            else:
+                missed = (at, min(above, -1e-6))
+            guess = math.floor(at + above) if met is None or missed is None else \
+                math.floor(met[0] + (missed[0] - met[0]) * met[1] / (met[1] - missed[1]))   # (the last that should pass)
     return best
 
 
-__all__ = ["Score", "THRESHOLDS", "TARGET_LABELS", "VIDEO_METRICS", "VIDEO_METRIC_LABELS", "VIDEO_METRIC_HELP", "score_images",
+GUIDED_TRIES = 3     # then by halves: a picture whose scores jump about can't take more tries than that adds
+SCORE_PER_STEP = {"SSIMULACRA2": 1.5, "SSIM": 0.004}     # about how much one step of SMART_QUALITIES changes a score
+
+
+__all__ = ["Score", "Original", "THRESHOLDS", "TARGET_LABELS", "VIDEO_METRICS", "VIDEO_METRIC_LABELS",
+           "VIDEO_METRIC_HELP", "score_images",
            "score_video_segment", "score_video_output", "search", "image_metric", "video_metric", "worst", "mean"]
