@@ -15,7 +15,7 @@ from .. import log as applog
 from ..fileops import BIN_NAME
 from ..formats import human
 from ..log import diagnostics
-from . import devmode, integration
+from . import devmode, integration, jumplist
 from . import style as _style
 from .controls import ToggleSwitch
 from .dialogs import ask, inform
@@ -208,6 +208,18 @@ class AppSettingsTab(Page):
             self.native_notes.toggled.connect(lambda on: self.qs.setValue("notifications/native", on))
             card.lay.addWidget(setting_row("Windows notifications",
                                            "When it's off, the tray icon shows a short message instead.", self.native_notes))
+            card.lay.addWidget(separator())
+            self.note_pictures = ToggleSwitch("Pictures in notifications")
+            self.note_pictures.setChecked(stored(self.qs, "notifications/pictures", True))
+            self.note_pictures.toggled.connect(lambda on: self.qs.setValue("notifications/pictures", on))
+            card.lay.addWidget(setting_row("Pictures in notifications",
+                                           "Shows the finished photos and videos on the notification.", self.note_pictures))
+            card.lay.addWidget(separator())
+            self.recent_folders = ToggleSwitch("Recent folders in the taskbar menu")
+            self.recent_folders.setChecked(stored(self.qs, jumplist.SHOW, True))
+            self.recent_folders.toggled.connect(self._recent_folders_toggled)
+            card.lay.addWidget(setting_row("Recent folders in the taskbar menu",
+                                           "Right-click Wick on the taskbar to compress one again.", self.recent_folders))
         col.addWidget(card)
 
         # power
@@ -558,6 +570,10 @@ class AppSettingsTab(Page):
     def _taskbar_setting(self, key: str, on: bool) -> None:
         self.qs.setValue(key, on)
         self.win.taskbar._apply()             # show or hide it at once (during a job)
+
+    def _recent_folders_toggled(self, on: bool) -> None:
+        self.qs.setValue(jumplist.SHOW, on)
+        jumplist.refresh(self.qs)
 
     def update_dev_section(self) -> None:
         self.dev_section.setVisible(devmode.enabled(self.qs))

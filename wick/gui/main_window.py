@@ -759,14 +759,24 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         # something going on in the background.
         self.tray.setVisible(sys.platform == "darwin" or watching or not self.isVisible())
 
-    def tray_message(self, message: str, force: bool = False, actions=(), launch: str = "") -> None:
+    def tray_message(self, message: str, force: bool = False, actions=(), launch: str = "", pictures=()) -> None:
         """A notification: a Windows notification when that's on (Settings › Integration; ``actions``:
         (label, open target) buttons, ``launch``: where clicking it goes), else a tray balloon. ``force``: show
-        the tray icon for the balloon if it's hidden (the window is open)."""
+        the tray icon for the balloon if it's hidden (the window is open). ``pictures``: files to show on it."""
+        if sys.platform == "win32" and stored(self.qsettings, "notifications/native", True):
+            from . import toastpicture
+
+            files = toastpicture.shown(pictures) if stored(self.qsettings, "notifications/pictures", True) else []
+            if files:
+                toastpicture.then(self, files, lambda made: self._notify(message, force, actions, launch, made))
+                return
+        self._notify(message, force, actions, launch)
+
+    def _notify(self, message: str, force: bool, actions, launch: str, picture: str = "") -> None:
         if stored(self.qsettings, "notifications/native", True):
             from . import toasts
 
-            if toasts.show(APP_NAME, message, actions, launch):
+            if toasts.show(APP_NAME, message, actions, launch, picture):
                 return
         if self.tray is None:
             return

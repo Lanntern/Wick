@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         win.show()
     from PySide6.QtCore import QTimer
 
-    QTimer.singleShot(1500, jumplist.update)   # the taskbar / Start / Search tasks (cheap; once start-up settles)
+    QTimer.singleShot(1500, lambda: jumplist.refresh(open_qsettings()))   # (cheap; once start-up settles)
     from .. import sandbox
 
     QTimer.singleShot(4000, sandbox.prewarm)   # a decoder worker ready before the first thumbnail or preview

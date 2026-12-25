@@ -3,13 +3,16 @@ actions in Windows Search ("Compress files…", "Clean Up", …), plus the AppUs
 window, the installer's shortcuts and that list together.
 
 Plain ctypes calls to the shell's COM interfaces (ICustomDestinationList, IShellLinkW, IPropertyStore): Qt 6
-has no jump list API and this avoids another dependency. Everything here does nothing off Windows, and failing
+has no jump list API and this avoids another dependency. Above the tasks: the folders compressed last (kept in
+Wick's settings; Settings › Integration turns them off). Everything here does nothing off Windows, and failing
 is harmless: the app works the same without a jump list.
 """
 
 from __future__ import annotations
 
 import ctypes
+import os
+import subprocess
 import sys
 
 from .. import IS_WINDOWS
@@ -27,6 +30,40 @@ TASKS = (
     ("History", "history", "See and undo past runs"),
 )
 
+
+
+RECENT, SHOW = "recent/folders", "taskbar/recent"
+MOST_RECENT = 6
+
+
+def recent(qs) -> list[str]:
+    """The folders compressed last, newest first."""
+    kept = qs.value(RECENT) or []
+    return [str(p) for p in ([kept] if isinstance(kept, str) else kept)][:MOST_RECENT]   # (one comes back as a string)
+
+
+def _keep(qs, folders: list[str]) -> None:
+    if folders != recent(qs):
+        qs.setValue(RECENT, folders)
+        refresh(qs)
+
+
+def remember(qs, folders: list[str]) -> None:
+    """These folders were just opened in Compress."""
+    unique: dict[str, str] = {}
+    for f in [*folders, *recent(qs)]:
+        unique.setdefault(os.path.normcase(f), f)
+    _keep(qs, list(unique.values())[:MOST_RECENT])
+
+
+def forget(qs, folders: list[str]) -> None:
+    """These are gone (moved, deleted, a drive that isn't plugged in)."""
+    gone = {os.path.normcase(f) for f in folders}
+    _keep(qs, [f for f in recent(qs) if os.path.normcase(f) not in gone])
+
+
+def refresh(qs) -> bool:
+    return update(folders=recent(qs) if qs.value(SHOW, True, bool) else [])
 
 
 def set_process_app_id() -> None:
@@ -63,14 +100,14 @@ VT_LPWSTR = 31
 
 
 
-def _task_link(exe: str, args: str, title: str, description: str) -> Com:
-    """An IShellLinkW for one task: runs ``exe args``, shown as ``title``."""
+def _task_link(exe: str, args: str, title: str, description: str, icon: tuple[str, int] | None = None) -> Com:
+    """An IShellLinkW for one task: runs ``exe args``, shown as ``title``. ``icon``: (file, index), else the app's."""
     link = create_instance(CLSID_ShellLink, IID_IShellLinkW)
     w = ctypes.c_wchar_p
     link.call(20, (w,), exe)                      # SetPath
     link.call(11, (w,), args)                     # SetArguments
     link.call(7, (w,), description)               # SetDescription (the tooltip)
-    link.call(17, (w, ctypes.c_int), exe, 0)      # SetIconLocation: the app's own icon
+    link.call(17, (w, ctypes.c_int), *(icon or (exe, 0)))                              # SetIconLocation
     store = link.query(IID_IPropertyStore)
     try:
         key = _PROPERTYKEY(GUID.of(PKEY_Title[0]), PKEY_Title[1])
@@ -83,8 +120,68 @@ def _task_link(exe: str, args: str, title: str, description: str) -> Com:
     return link
 
 
-def update(exe: str | None = None, args_prefix: str = "") -> bool:
-    """Replace the jump list's tasks with TASKS. ``exe``: the program the tasks start (default: this app when
+def _arguments(link: Com) -> str:
+    text = ctypes.create_unicode_buffer(32768)
+    link.call(10, (ctypes.c_wchar_p, ctypes.c_int), ctypes.cast(text, ctypes.c_wchar_p), len(text))    # GetArguments
+    return text.value
+
+
+def _taken_out(removed: Com) -> set[str]:
+    """The arguments of the entries someone removed from the list by hand (Windows refuses a list that brings
+    them straight back)."""
+    count = ctypes.c_uint()
+    removed.call(3, (ctypes.POINTER(ctypes.c_uint),), ctypes.byref(count))                  # GetCount
+    out = set()
+    for i in range(count.value):
+        ptr = ctypes.c_void_p()
+        removed.call(4, (ctypes.c_uint, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)), i,
+                     ctypes.byref(GUID.of(IID_IShellLinkW)), ctypes.byref(ptr))             # GetAt
+        link = Com(ptr)
+        try:
+            out.add(_arguments(link))
+        finally:
+            link.release()
+    return out
+
+
+def folder_args(folder: str) -> str:
+    """Opens Compress with the folder (the window too, whatever "Compress right away" says: see app.main)."""
+    return subprocess.list2cmdline(["--open=compress", folder])
+
+
+def _add_folders(dest: Com, removed: Com, exe: str, args_prefix: str, folders: list[str], links: list[Com]) -> bool:
+    """The "Recent folders" group. False when Windows doesn't take it ("Show recently opened items" is off in
+    its settings): the tasks still go in."""
+    group = create_instance(CLSID_EnumerableObjectCollection, IID_IObjectCollection)
+    try:
+        taken_out = _taken_out(removed)
+        shell = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "shell32.dll")
+        added = 0
+        for folder in folders:
+            args = args_prefix + folder_args(folder)
+            if args in taken_out:
+                continue
+            link = _task_link(exe, args, os.path.basename(folder.rstrip("\\/")) or folder, folder, (shell, 3))
+            links.append(link)
+            group.call(5, (ctypes.c_void_p,), link.ptr)                                 # AddObject
+            added += 1
+        if not added:
+            return True
+        array = group.query(IID_IObjectArray)
+        try:
+            dest.call(5, (ctypes.c_wchar_p, ctypes.c_void_p), "Recent folders", array.ptr)      # AppendCategory
+        finally:
+            array.release()
+        return True
+    except OSError as e:
+        log.info("Recent folders not in the jump list: %s", e)
+        return False
+    finally:
+        group.release()
+
+
+def update(exe: str | None = None, args_prefix: str = "", folders: list[str] | None = None) -> bool:
+    """Replace the jump list with ``folders`` and TASKS. ``exe``: the program the tasks start (default: this app when
     packaged; nothing is done when running from source, where tasks would start python.exe). True if it worked."""
     if not IS_WINDOWS:
         return False
@@ -94,15 +191,17 @@ def update(exe: str | None = None, args_prefix: str = "") -> bool:
         exe = sys.executable
     ole32 = ctypes.windll.ole32
     hr_init = ole32.CoInitializeEx(None, 2)    # apartment-threaded; S_FALSE / changed mode: already initialized
-    dest = tasks = None
+    dest = tasks = removed = None
     links: list[Com] = []
     try:
         dest = create_instance(CLSID_DestinationList, IID_ICustomDestinationList)
         dest.call(3, (ctypes.c_wchar_p,), APP_ID)                                       # SetAppID
-        slots, removed = ctypes.c_uint(), ctypes.c_void_p()
+        slots, gone = ctypes.c_uint(), ctypes.c_void_p()
         dest.call(4, (ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)),
-                  ctypes.byref(slots), ctypes.byref(GUID.of(IID_IObjectArray)), ctypes.byref(removed))  # BeginList
-        Com(removed).release()
+                  ctypes.byref(slots), ctypes.byref(GUID.of(IID_IObjectArray)), ctypes.byref(gone))  # BeginList
+        removed = Com(gone)
+        if folders:
+            _add_folders(dest, removed, exe, args_prefix, folders, links)
         tasks = create_instance(CLSID_EnumerableObjectCollection, IID_IObjectCollection)
         for title, target, description in TASKS:
             link = _task_link(exe, f"{args_prefix}--open={target}".strip(), title, description)
@@ -126,7 +225,7 @@ def update(exe: str | None = None, args_prefix: str = "") -> bool:
     finally:
         for link in links:
             link.release()
-        for com in (tasks, dest):
+        for com in (tasks, removed, dest):
             if com is not None:
                 com.release()
         if hr_init in (0, 1):
