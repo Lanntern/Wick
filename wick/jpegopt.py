@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import cast
 
-try:                                      # (optional: native/mft, not built for the Mac)
+try:                                      # (optional: see native/mft)
     import wick_mft as native
 except ImportError:
     native = None
@@ -16,7 +16,7 @@ def optimize(data: bytes, markers: bool = True, threads: int = 1) -> bytes:
     isn't a readable JPEG.
 
     The native code makes the very same file as mozjpeg, about three times as fast, for ordinary pictures; mozjpeg
-    does the rest (CMYK, damaged ones), and everything on a Mac."""
+    does the rest (CMYK, damaged ones)."""
     if native is not None:
         out = native.optimize_jpeg(data, markers, threads)
         if out is not None:

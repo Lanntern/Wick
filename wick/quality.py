@@ -31,7 +31,7 @@ from .video import BANDING_GRAIN
 if TYPE_CHECKING:
     from PIL import Image
 
-try:                                      # (optional: native/mft, not built for the Mac)
+try:                                      # (optional: see native/mft)
     import wick_mft as native
 except ImportError:
     native = None
@@ -240,7 +240,7 @@ def score_images(reference: Path, candidate: Path) -> Score:
 class Original:
     """A picture (a PNG file) to score results against. The native code prepares it once for all of them and is
     twice as fast as starting the program for each; the program does what the native code doesn't: see-through or
-    16-bit pictures, unusual colour profiles, very large ones, and everything on a Mac."""
+    16-bit pictures, unusual colour profiles and very large ones."""
 
     def __init__(self, path: Path, threads: int = 1):
         from PIL import Image

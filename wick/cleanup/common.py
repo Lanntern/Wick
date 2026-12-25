@@ -327,7 +327,7 @@ class Ticker:
                 self.progress(f"{what}… {self.done:,} of {total:,}", self.done, total)
 
 
-try:                                      # (optional: native/mft, not built for the Mac)
+try:                                      # (optional: see native/mft)
     import wick_mft as native
 except ImportError:
     native = None
