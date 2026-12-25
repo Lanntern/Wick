@@ -18,7 +18,7 @@ Then get the encoders:
 
 Start the app with `wick`.
 
-Optional, for fast whole-drive scans on Windows: the native NTFS file table reader (`native/mft`, Rust).
+Optional, for fast whole-drive scans on Windows and faster photo and song matching: native code (`native/mft`, Rust).
 Without it the same reader runs in Python, about ten times slower. With [Rust](https://rustup.rs) installed:
 
 ```bash

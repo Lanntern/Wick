@@ -310,6 +310,12 @@ class Ticker:
                 self.progress(f"{what}… {self.done:,} of {total:,}", self.done, total)
 
 
+try:                                      # (optional: native/mft, not built for the Mac)
+    import wick_mft as native
+except ImportError:
+    native = None
+
+
 def popcount(x):
     """How many bits are set in each number of the numpy array ``x``."""
     import numpy as np

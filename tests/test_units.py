@@ -1077,3 +1077,97 @@ def test_the_mac_disk_image_is_made_again_when_hdiutil_is_busy(tmp_path, monkeyp
     with pytest.raises(subprocess.CalledProcessError):        # (busy every time: it gives up)
         make_dmg.create(tmp_path, tmp_path / "Wick.dmg", wait=0)
     assert len(calls) == make_dmg.CREATE_TRIES
+
+
+@pytest.mark.parametrize("mode", ["L", "LA", "RGB", "RGBA", "P", "1", "I;16"])
+def test_temporary_pictures_hold_the_same_pixels(tmp_path, mode):
+    """The quick PNG and PPM handed to the encoders: every pixel, the colour profile and a transparent colour."""
+    from PIL import Image, ImageCms
+
+    from wick import quickpng
+
+    img = Image.effect_noise((37, 23), 90).convert("RGB")
+    img = img.convert("L").convert("I;16") if mode == "I;16" else img.convert(mode)
+    icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    for profile in (None, icc):
+        path = quickpng.save_for_encoder(img, tmp_path / "x.png", profile)
+        assert (path.suffix == ".ppm") == (mode in ("L", "RGB") and profile is None)
+        with Image.open(path) as back:
+            assert back.size == img.size and back.tobytes() == img.tobytes()
+            assert back.info.get("icc_profile") == profile
+    if mode in ("L", "RGB"):
+        img.info["transparency"] = 7 if mode == "L" else (7, 7, 7)
+        with Image.open(quickpng.save_for_encoder(img, tmp_path / "t.png")) as back:
+            assert back.info["transparency"] == img.info["transparency"]
+
+
+def test_pixel_checks_see_every_change_but_not_how_the_file_stores_it():
+    from PIL import Image
+
+    from wick.images import digest_images
+
+    rgb = Image.effect_noise((40, 30), 60).convert("RGB")
+    same = digest_images([rgb])
+    assert digest_images([rgb.convert("RGBA")]) == same and digest_images([rgb, rgb]) != same
+    assert digest_images([rgb.convert("L")]) == digest_images([rgb.convert("L").convert("RGBA")])
+    other = rgb.copy()
+    other.putpixel((39, 29), tuple(255 - v for v in rgb.getpixel((39, 29))))
+    assert digest_images([other]) != same
+    clear = rgb.convert("RGBA")
+    clear.putpixel((0, 0), (1, 2, 3, 0))
+    hidden = clear.copy()
+    hidden.putpixel((0, 0), (200, 100, 50, 0))               # (nobody can see it)
+    assert digest_images([clear]) == digest_images([hidden]) != same
+    faint = clear.copy()
+    faint.putpixel((0, 0), (1, 2, 3, 1))
+    assert digest_images([faint]) != digest_images([clear])
+
+
+def test_jpeg_details_from_the_header_are_pillows(tmp_path, monkeypatch):
+    """Reading a JPEG's header directly gives what opening it with Pillow gave; damaged ones still go to Pillow."""
+    from PIL import Image, JpegImagePlugin
+
+    from wick import formats
+
+    exif = Image.Exif()
+    exif[0x010F], exif[0x0112] = "Maker", 6
+    files = {}
+    for mode in ("L", "RGB", "CMYK"):
+        img = Image.effect_noise((331, 77), 50).convert(mode)
+        for progressive in (False, True):
+            p = files[f"{mode}{progressive}"] = tmp_path / f"{mode}{progressive}.jpg"
+            img.save(p, progressive=progressive, exif=exif, icc_profile=b"x" * 70_000)
+    plain = files["RGBTrue"].read_bytes()
+    cut = JpegImagePlugin.JpegImageFile(files["RGBTrue"]).info["exif"]
+    for name, data in {
+        "motion": plain[:2] + b"\xff\xe1\x00\x1dhttp://ns.adobe MotionPhoto" + plain[2:],
+        "samsung": plain + b"\0" * 300_000 + b"MotionPhoto_Data" + b"\0" * 50_000,
+        "samsung-short": plain + b"MotionPhoto_Data",
+        "gainmap": plain[:2] + b"\xff\xe1\x00\x0chdrgm:Vers" + plain[2:],
+        "long-header": plain[:2] + (b"\xff\xfe\xff\xff" + b"c" * 65_533) * 5 + plain[2:],
+        "fill-bytes": plain[:2] + b"\xff\xff" + plain[2:],
+        "cut-in-header": plain[:200], "cut-in-exif": plain[:len(cut) // 2], "empty": b"", "not-a-jpeg": b"\xff\xd8abc" * 50,
+        "no-size": plain.replace((77).to_bytes(2, "big") + (331).to_bytes(2, "big"), b"\0\0\0\0", 1),
+    }.items():
+        files[name] = tmp_path / f"{name}.jpg"
+        files[name].write_bytes(data)
+    direct = {n: formats.read_image_info(p, formats.JPEG) for n, p in files.items()}
+    assert direct["motion"].motion and direct["samsung"].motion and direct["samsung-short"].motion
+    assert direct["gainmap"].extras == "gainmap" and not direct["RGBTrue"].motion
+    used = [n for n, p in files.items() if formats._read_jpeg_info(p, None) is not None]
+    assert {"LFalse", "RGBTrue", "CMYKTrue", "motion", "samsung", "gainmap", "fill-bytes"} <= set(used)
+    monkeypatch.setattr(formats, "_read_jpeg_info", lambda p, f: None)
+    assert direct == {n: formats.read_image_info(p, formats.JPEG) for n, p in files.items()}
+
+
+def test_a_scans_kinds_are_worked_out_per_extension_correctly(tmp_path):
+    """The remembered kinds are the ones asked for one by one, in every mode (".gz" is an archive only as ".tar.gz")."""
+    from wick.scanner import _LISTED_EXTS, _kind, _kind_by_ext
+    from wick.settings import Settings
+
+    names = [f"a{e}" for e in sorted(_LISTED_EXTS)] + ["b.gz", "b.tar.gz", "c.gz", "c.tar.GZ", "d.tgz", "e.JPG", "f.x.png"]
+    for settings in (Settings(), Settings(convert_inputs=True), Settings(archive_pictures=True, scan_jxl=True),
+                     Settings(image_svg=False)):
+        kind_of = _kind_by_ext(settings)
+        for name in names * 2:
+            assert kind_of(name, os.path.splitext(name)[1].lower()) == _kind(Path(name), settings), name

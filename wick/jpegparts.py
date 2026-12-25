@@ -39,6 +39,23 @@ def segments(data: bytes) -> list[tuple[int, int, int]]:
     return out
 
 
+def header(head: bytes) -> tuple[bytes, int, int, str] | None:
+    """(the header segments, width, height, Pillow's mode) of an ordinary JPEG from the file's start. None when the
+    header doesn't end within ``head`` or isn't of the usual kinds: for Pillow to read then."""
+    found = segments(head)
+    end = found[-1][2] if found else len(head)
+    if head[:2] != b"\xff\xd8" or head[end:end + 2] != b"\xff\xda":          # (the picture data starts here)
+        return None
+    frames = [head[start:stop] for marker, start, stop in found if marker in (0xC0, 0xC1, 0xC2)]
+    if len(frames) != 1 or len(frames[0]) < 10 or frames[0][4] != 8:
+        return None
+    height, width, layers = struct.unpack(">HHB", frames[0][5:10])
+    mode = {1: "L", 3: "RGB", 4: "CMYK"}.get(layers)
+    if mode is None or not width or not height or len(frames[0]) < 10 + 3 * layers:
+        return None
+    return head[:end], width, height, mode
+
+
 def primary_end(data: bytes) -> int:
     """Where the main picture ends (just after its EOI), following every scan of a progressive file."""
     if data[:2] != b"\xff\xd8":

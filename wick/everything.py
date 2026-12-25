@@ -66,9 +66,23 @@ def build_query(reply_hwnd: int, search: str) -> bytes:
     return head + (search + "\0").encode("utf-16-le")
 
 
+def _parse_usual(data: bytes, num: int) -> list[tuple[str, bool, int, float, int]]:
+    """parse_reply for the fields build_query asks for, read together."""
+    length, rest = struct.Struct("<I").unpack_from, struct.Struct("<qQI").unpack_from
+    out = []
+    for item_flags, at in struct.iter_unpack("<2I", data[20:20 + 8 * num]):
+        end = at + 4 + 2 * length(data, at)[0]
+        size, ft, attrs = rest(data, end + 2)
+        out.append((str(data[at + 4:end], "utf-16-le", "replace"), bool(item_flags & _FOLDER), max(0, size),
+                    max(0.0, (ft - _EPOCH_DIFF) / 10_000_000) if ft else 0.0, attrs))
+    return out
+
+
 def parse_reply(data: bytes) -> list[tuple[str, bool, int, float, int]]:
     """EVERYTHING_IPC_LIST2 -> (full path, is folder, size, modified (Unix time), attributes) per item."""
     total, num, _offset, flags, _sort = struct.unpack_from("<5I", data, 0)
+    if flags == _REQ_FULL_PATH | _REQ_SIZE | _REQ_DATE_MODIFIED | _REQ_ATTRIBUTES:
+        return _parse_usual(data, num)
     out = []
     for i in range(num):
         item_flags, at = struct.unpack_from("<2I", data, 20 + 8 * i)

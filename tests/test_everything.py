@@ -17,7 +17,8 @@ def _reply(items):
     base = 20 + 8 * len(items)
     for name, is_dir, size, mtime, attrs in items:
         ft = int(mtime * 10_000_000) + 116444736000000000
-        blob = struct.pack("<I", len(name)) + (name + "\0").encode("utf-16-le") + struct.pack("<qQI", size, ft, attrs)
+        text = (name + "\0").encode("utf-16-le")
+        blob = struct.pack("<I", len(text) // 2 - 1) + text + struct.pack("<qQI", size, ft, attrs)
         table += struct.pack("<2I", 1 if is_dir else 0, base + len(data))
         data += blob
     return head + table + data
@@ -32,6 +33,16 @@ def test_question_and_answer_round_trip():
              ("C:\\Users\\me\\Pictures\\Ålesund.jpg", False, 123_456, 1_700_000_100.0, 0x20)]
     got = everything.parse_reply(_reply(items))
     assert [(n, d, s, round(m), a) for n, d, s, m, a in got] == [(n, d, s, round(m), a) for n, d, s, m, a in items]
+
+
+def test_the_usual_answer_reads_the_same_as_field_by_field(monkeypatch):
+    items = [("C:\\", True, 0, 0.0, 0x10), ("C:\\å\U0001f600.jpg", False, 2 ** 40, 1_700_000_100.0, 0x20),
+             ("", False, -1, -1e10, 0)]
+    quick = everything.parse_reply(_reply(items))
+    monkeypatch.setattr(everything, "_parse_usual", lambda data, num: None)
+    monkeypatch.setattr(everything, "_REQ_ATTRIBUTES", 0x4000)                  # (so the general way is taken)
+    slow = everything.parse_reply(_reply(items))
+    assert [q[:4] for q in quick] == [s[:4] for s in slow] and len(quick) == 3
 
 
 def test_answer_becomes_the_scanners_listing(monkeypatch):

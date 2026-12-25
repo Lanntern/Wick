@@ -355,7 +355,7 @@ def dump(f, roots_parts: list[list[str]], keep: Callable[[str], bool], out: Path
     """
 
     tree = read_tree(f, progress)
-    with gzip.open(out, "wt", encoding="utf-8", newline="\n") as w:
+    with gzip.open(out, "wt", compresslevel=1, encoding="utf-8", newline="\n") as w:     # (read once, then removed)
         for i, parts in enumerate(roots_parts):
             top = tree.find(parts)
             if top is None:
@@ -401,7 +401,8 @@ def load(path: Path) -> Listing:
             elif parts[0] == "D":
                 rec, parent = int(parts[1]), int(parts[2])
                 out.dirs[rec] = (parent, int(parts[3]), parts[4] == "1", parts[5])
-                out.subdirs.setdefault(parent, []).append(rec)
+                if rec != parent:                  # (a drive's root folder is its own parent)
+                    out.subdirs.setdefault(parent, []).append(rec)
             elif parts[0] == "F":
                 out.files.setdefault(int(parts[1]), []).append(
                     (int(parts[2]), float(parts[3]), int(parts[4]), parts[5]))

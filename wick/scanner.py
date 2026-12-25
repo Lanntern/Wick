@@ -167,22 +167,23 @@ def mark_live_photos(entries: list[FileEntry], also_listed: Iterable[Path] = ())
     Files found by listing their folder are paired from the names already listed (``also_listed``: ones that are
     listed but not entries, such as cloud-only files), with no extra look at the disk: on a network drive, each
     look is a round trip. Files chosen by themselves are looked up."""
-    names: dict[Path, set[str]] = {}
+    names: dict[str, set[str]] = {}
     for p in (*(e.path for e in entries), *also_listed):
-        names.setdefault(p.parent, set()).add(p.name)
+        folder, name = os.path.split(p)
+        names.setdefault(folder, set()).add(name)
     for e in entries:
-        ext = e.path.suffix.lower()
-        if ext in _LIVE_PHOTO_EXTS:
-            partners = [e.path.with_suffix(x) for x in (".MOV", ".mov")]
-        elif ext == ".mov":
-            partners = [e.path.with_suffix(x) for x in (".HEIC", ".heic", ".JPG", ".jpg", ".JPEG", ".jpeg")]
+        stem, ext = os.path.splitext(e.path)
+        if ext.lower() in _LIVE_PHOTO_EXTS:
+            partners = [stem + x for x in (".MOV", ".mov")]
+        elif ext.lower() == ".mov":
+            partners = [stem + x for x in (".HEIC", ".heic", ".JPG", ".jpg", ".JPEG", ".jpeg")]
         else:
             continue
         if e.root is not None:
-            listed = names.get(e.path.parent, set())
-            e.live_pair = any(p.name in listed for p in partners)
+            listed = names[os.path.dirname(e.path)]
+            e.live_pair = any(os.path.basename(p) in listed for p in partners)
         else:
-            e.live_pair = any(p.is_file() for p in partners)
+            e.live_pair = any(os.path.isfile(p) for p in partners)
 
 
 def _kind(p: Path, settings: Settings | None) -> str | None:
@@ -205,6 +206,21 @@ def _kind(p: Path, settings: Settings | None) -> str | None:
 
             return CONVERT_INPUTS.get(ext) or (ARCHIVE if archive_ext(p) else None)
     return kind
+
+
+def _kind_by_ext(settings: Settings) -> Callable[[str, str], str | None]:
+    """``_kind`` for a whole scan, from a file's name and its extension in lower case: worked out once for each
+    extension (pathlib taking the same few extensions apart was most of the time of listing a drive)."""
+    known: dict[str, str | None] = {}
+
+    def kind_of(name: str, ext: str) -> str | None:
+        if ext in known:
+            return known[ext]
+        kind = _kind(Path(name), settings)
+        if kind != ARCHIVE and not (kind is None and settings.convert_inputs):   # (.gz: one of those only as .tar.gz)
+            known[ext] = kind
+        return kind
+    return kind_of
 
 
 def _add_file(result: ScanResult, p: Path, root: Path | None, seen: set[str], settings: Settings | None = None,
@@ -297,6 +313,7 @@ def walk_listing(result: ScanResult, root: Path, listing, root_index: int, setti
     top = listing.roots.get(root_index)
     if top is None:
         return
+    kind_of = _kind_by_ext(settings)
     stack = [(top, root)]
     while stack:
         if cancel is not None and cancel.is_set():
@@ -318,31 +335,31 @@ def walk_listing(result: ScanResult, root: Path, listing, root_index: int, setti
             if not settings.include_hidden and (sname.startswith(".") or sattrs & (HIDDEN | SYSTEM)):
                 continue
             subdirs.append((sname, sub))
+        prefix = os.path.join(path, "")
         for size, mtime, fattrs, fname in listing.files.get(d, []):
             if cancel is not None and cancel.is_set():
                 return
-            if (fname.startswith(TEMP_PREFIX) or fattrs & REPARSE
-                    or os.path.splitext(fname)[1].lower() not in _LISTED_EXTS):
+            ext = os.path.splitext(fname)[1].lower()
+            if ext not in _LISTED_EXTS or fattrs & REPARSE or fname.startswith(TEMP_PREFIX):
                 continue
             if not settings.include_hidden and (fname.startswith(".") or fattrs & (HIDDEN | SYSTEM)):
                 continue
-            p = path / fname
-            kind = _kind(p, settings)
+            kind = kind_of(fname, ext)
             if kind is None:
-                if fname.lower().endswith(".jxl"):
+                if ext == ".jxl":
                     result.jxl_files += 1
                     result.jxl_bytes += size
                 continue
             if fattrs & CLOUD_ONLY:
                 result.cloud_only_files += 1
                 if kind in (VIDEO, JPEG, HEIC):
-                    result.cloud_only_live.append(p)
+                    result.cloud_only_live.append(path / fname)
                 continue
-            key = os.path.normcase(str(p))
+            key = os.path.normcase(prefix + fname)
             if key in seen:
                 continue
             seen.add(key)
-            entry = FileEntry(p, size, kind, mtime, root)
+            entry = FileEntry(Path(prefix + fname), size, kind, mtime, root)
             result.entries.append(entry)
             if found:
                 found(entry)
@@ -352,6 +369,8 @@ def walk_listing(result: ScanResult, root: Path, listing, root_index: int, setti
 def _walk(result: ScanResult, root: Path, settings: Settings, progress: ProgressFn | None,
           cancel: threading.Event | None, seen: set[str],
           found: Callable[[FileEntry], None] | None = None) -> None:
+
+    kind_of = _kind_by_ext(settings)
 
     def enter(c: os.DirEntry[str]) -> bool:
         if c.name.lower() in EXCLUDED_DIR_NAMES or c.name.startswith(PARTS_PREFIX):
@@ -373,14 +392,14 @@ def _walk(result: ScanResult, root: Path, settings: Settings, progress: Progress
             if cancel is not None and cancel.is_set():
                 return
             try:
-                if c.name.startswith(TEMP_PREFIX) or os.path.splitext(c.name)[1].lower() not in _LISTED_EXTS:
+                ext = os.path.splitext(c.name)[1].lower()
+                if ext not in _LISTED_EXTS or c.name.startswith(TEMP_PREFIX):
                     continue            # (most files: no path made, and on a Mac no extra look for the hidden flag)
                 if not settings.include_hidden and is_hidden(c):
                     continue
-                p = Path(c.path)
-                kind = _kind(p, settings)
+                kind = kind_of(c.name, ext)
                 if kind is None:
-                    if c.name.lower().endswith(".jxl"):
+                    if ext == ".jxl":
                         result.jxl_files += 1
                         result.jxl_bytes += c.stat(follow_symlinks=False).st_size
                     continue
@@ -388,13 +407,13 @@ def _walk(result: ScanResult, root: Path, settings: Settings, progress: Progress
                 if cloud_only(st):
                     result.cloud_only_files += 1
                     if kind in (VIDEO, JPEG, HEIC):
-                        result.cloud_only_live.append(p)
+                        result.cloud_only_live.append(Path(c.path))
                     continue
                 key = os.path.normcase(c.path)
                 if key in seen:
                     continue
                 seen.add(key)
-                entry = FileEntry(p, st.st_size, kind, st.st_mtime, root)
+                entry = FileEntry(Path(c.path), st.st_size, kind, st.st_mtime, root)
                 result.entries.append(entry)
                 if found:
                     found(entry)

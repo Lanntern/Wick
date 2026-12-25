@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import faulthandler
+import gc
 import json
 import os
 import shutil
@@ -363,6 +364,9 @@ def _installer_setup(args: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
+    # Python looks through its objects for unused ones after every 700-2,000 new ones: listing a whole drive spent
+    # more time on that than on the files.
+    gc.set_threshold(10_000, 10, 10)
     if args and args[0] == "mcp":       # an AI agent's connection (stdio): before anything touches stdout
         from .mcp_server import main as mcp_main
 

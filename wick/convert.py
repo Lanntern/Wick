@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import audio, icons, steps, tools
+from . import audio, icons, quickpng, steps, tools
 from . import metadata as md
 from .fileops import link_or_copy, remove_quietly, scratch_dir, staged, work_name
 from .formats import (
@@ -713,10 +713,10 @@ def _save_static(img, target: str, ctx: Ctx, opts: ConvertOptions, meta: md.Meta
         else:
             img.save(out, "HEIF", quality=q, **kw)
     elif target == "jxl":
-        mid = ctx.tmp(".png", "-mid")
         if img.mode == "CMYK":
             img = img.convert("RGB")
-        img.save(mid, "PNG", compress_level=0, **icc)
+        mid = quickpng.save_for_encoder(img, ctx.tmp(".png", "-mid"), meta.icc)
+        ctx.temps.append(mid)
         args = [tools.require("cjxl"), mid.name, out.name, "-e", str(ctx.s.image_effort), "--quiet"]
         args += ["-d", "0"] if opts.lossless else ["-q", str(q)]
         tools.run(args, cwd=ctx.dir, timeout=3600)

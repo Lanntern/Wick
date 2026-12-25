@@ -3,7 +3,7 @@ name = "wick-mft"
 version = "1.0.0"
 edition = "2021"
 license = "GPL-3.0-only"
-description = "Wick's NTFS file table (MFT) record parser, the per-record part of wick/ntfs.py in native code"
+description = "Wick's native code: the NTFS file table (MFT) record parser of wick/ntfs.py, and Clean Up's matching loops"
 publish = false
 
 [lib]
