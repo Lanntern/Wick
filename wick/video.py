@@ -648,15 +648,22 @@ def _rate_args(info: VideoInfo, s: VideoSettings, encoder: str, q: int | None, f
     return args, pix
 
 
-def _video_filters(info: VideoInfo, s: VideoSettings, fit, segment) -> list[str]:
-    """Deinterlacing, black bars, repeated frames, size and frame rate, in that order."""
+def reference_filter(info: VideoInfo, s: VideoSettings) -> str:
+    """Deinterlacing, black bars and repeated frames: what the original goes through too before a result is compared
+    with it, or the frames wouldn't be the same ones."""
     filters = []
     if info.interlaced:
         filters.append("bwdif=mode=send_frame:deint=all")  # one progressive frame per frame, no combing
     if info.crop:
         filters.append(crop_filter(info))                  # black bars removed
     if drops_repeats(info, s):
-        filters.append(f"decimate=cycle={info.cadence}")  # drops the most similar frame in each cycle
+        filters.append(f"decimate=cycle={info.cadence}")   # drops the most similar frame in each cycle
+    return ",".join(filters)
+
+
+def _video_filters(info: VideoInfo, s: VideoSettings, fit, segment) -> list[str]:
+    """Deinterlacing, black bars, repeated frames, size and frame rate, in that order."""
+    filters = [f for f in (reference_filter(info, s),) if f]
     tw, th = fit[2] if fit is not None else frame_size(info, s)
     if (tw, th) != picture_size(info):
         filters.append(f"scale={tw}:{th}:flags=lanczos")
@@ -932,7 +939,7 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
             samples.append(sample)
             tools.run(build_args(src, sample, info, s, encoder, q, segment=(start, length), progress=False,
                                  grain=grain), timeout=1800)
-            scores.append(quality.score_video_segment(src, start, length, sample, size, crop_filter(info), metric,
+            scores.append(quality.score_video_segment(src, start, length, sample, size, reference_filter(info, s), metric,
                                                       grain))
             remove_quietly(sample)
             if not scores[-1].meets(target):
@@ -975,7 +982,7 @@ def measure(src: Path, info: VideoInfo, out: Path, s: VideoSettings, cancel: thr
         for start, length in sample_segments(info.duration):
             if cancel is not None and cancel.is_set():
                 return None
-            scores.append(quality.score_video_output(src, out, start, length, size, crop_filter(info), metric,
+            scores.append(quality.score_video_output(src, out, start, length, size, reference_filter(info, s), metric,
                                                      grain))
     except tools.Cancelled:
         raise
@@ -1072,7 +1079,7 @@ def preview_video(src: Path, info: VideoInfo, s: VideoSettings, cancel: threadin
         steps.report("Measuring preview quality")
         try:
             size = frame_size(info, s)
-            sc = quality.score_video_segment(src, start, length, sample, size, crop_filter(info))
+            sc = quality.score_video_segment(src, start, length, sample, size, reference_filter(info, s))
             note = f"{note}, {sc} ({sc.verdict()})" if note else f"{sc} ({sc.verdict()})"
         except tools.Cancelled:
             raise

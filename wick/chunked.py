@@ -276,7 +276,7 @@ class _SceneEncode:
     def _search(self, i: int, level: int):
         """The quality setting that meets the target for part ``i`` (encoding short probes of it)."""
         from . import quality
-        from .video import SMART_STEPS, build_args, crop_filter
+        from .video import SMART_STEPS, build_args, reference_filter
 
         s, start = self.s, self.parts[i][0]
         probe = self.folder / f"probe-{i:04d}.mkv"
@@ -289,7 +289,7 @@ class _SceneEncode:
                 tools.run(build_args(self.src, probe, self.info, s, self.encoder, q, segment=self._segment(i),
                                      progress=False, grain=level, threads=self.threads, probe=True), timeout=3600)
                 score = quality.score_video_segment(self.src, start, self.lengths[i], probe, self.size,
-                                                    crop_filter(self.info), self.metric, level, subsample=4)
+                                                    reference_filter(self.info, s), self.metric, level, subsample=4)
             finally:
                 remove_quietly(probe)
             return score.meets(target), score

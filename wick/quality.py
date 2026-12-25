@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import math
+import os
 import re
 import tempfile
 from collections.abc import Callable
@@ -309,24 +310,52 @@ def _parse(text: str, metric: str) -> float | None:
 FRAMES_PER_STRETCH = 4      # frames compared per stretch by the frame-based measures (SSIMULACRA2, Butteraugli)
 
 
-def _compare(dist: list[str], ref: list[str], length: float, size: tuple[int, int], crop: str, metric: str,
-             grain: int = 0, subsample: int = 1) -> Score:
+@detected
+def _pairs_nearest(name: str) -> bool:
+    """Whether this FFmpeg's comparing filter ``name`` can pair each frame with the nearest one in time (6.1+)."""
+    try:
+        return "ts_sync_mode" in tools.run([tools.require("ffmpeg"), "-hide_banner", "-h", f"filter={name}"],
+                                           timeout=30, check=False).stdout
+    except tools.RUN_ERRORS:
+        from wick.log import ignored
+        ignored("quality._pairs_nearest")
+        return False
+
+
+def _frame_by_frame(name: str, options: str = "") -> tuple[str, str]:
+    """The comparing filter ``name``, and what its original's times need so each frame meets its own original. By
+    default FFmpeg takes the last original *at or before* a frame's time, and Matroska rounds times to milliseconds:
+    a frame stored at 0.033 instead of 0.0333 was compared with the one before it (at 30 fps every third frame),
+    and hardly any video with movement could reach its target."""
+    if _pairs_nearest(name):
+        return f"{name}=" + ":".join(x for x in (options, "ts_sync_mode=nearest") if x), ""
+    return name + (f"={options}" if options else ""), "-0.002/TB"
+
+
+def _compare(dist: list[str], ref: list[str], length: float, size: tuple[int, int], prepare: str, metric: str,
+             grain: int = 0, subsample: int = 1, whole: bool = False) -> Score:
     """Compare a stretch of a candidate (``dist``: ffmpeg input arguments) with the same stretch of the original
-    (``ref``), at the candidate's size. ``grain``: the candidate was encoded with film-grain synthesis, so it's
+    (``ref``), at the candidate's size. ``prepare``: the filters the candidate's picture went through before scaling
+    (video.reference_filter). ``whole``: the candidate is only this stretch, starting with its first frame; else both
+    keep the times they have after seeking. ``grain``: the candidate was encoded with film-grain synthesis, so it's
     decoded without the grain and compared with a lightly denoised original (comparing grain with different
     grain would measure only the grain)."""
     ffmpeg = tools.require("ffmpeg")
     w, h = size
     clean = _denoise_filter(grain)
-    ref_chain = ",".join(x for x in (crop, f"scale={w}:{h}:flags=bicubic", clean) if x)   # (denoise after any
+    if metric in ("SSIMULACRA2-video", "Butteraugli"):      # (single frames: no repeats to drop)
+        prepare = ",".join(f for f in prepare.split(",") if not f.startswith("decimate="))
+    ref_chain = ",".join(x for x in (prepare, f"scale={w}:{h}:flags=bicubic", clean) if x)   # (denoise after any
     # downscale: much quicker, and the measured stretches are short)
     no_grain = ["-export_side_data", "film_grain"] if grain else []   # (the decoder hands the grain over, unapplied)
     if metric in ("SSIMULACRA2-video", "Butteraugli"):
         return _compare_frames(ffmpeg, no_grain + dist, ref, length, ref_chain, metric)
-    ref_f = f"[1:v]{ref_chain},format=yuv420p,setpts=PTS-STARTPTS[r]"
-    dist_f = "[0:v]format=yuv420p,setpts=PTS-STARTPTS[d]"
-    compare = {"VMAF": f"libvmaf=n_threads=4:n_subsample={max(1, subsample)}", "SSIM-video": "ssim",
-               "XPSNR": "xpsnr"}[metric]
+    compare, shift = _frame_by_frame(*{
+        "VMAF": ("libvmaf", f"n_threads={os.cpu_count() or 4}:n_subsample={max(1, subsample)}"),
+        "SSIM-video": ("ssim",), "XPSNR": ("xpsnr",)}[metric])
+    times = "PTS-STARTPTS" if whole else "PTS"
+    ref_f = f"[1:v]{ref_chain},format=yuv420p,setpts={times}{shift}[r]"
+    dist_f = f"[0:v]format=yuv420p,setpts={times}[d]"
     proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, *no_grain, *dist, *ref, "-lavfi",
                       f"{dist_f};{ref_f};[d][r]{compare}", "-f", "null", "-"], timeout=3600, check=False, untrusted=True)
     value = _parse(proc.stderr, metric)
@@ -413,18 +442,18 @@ def _input(path: Path, start: float | None, length: float) -> list[str]:
 
 
 def score_video_segment(source: Path, start: float, length: float, sample: Path,
-                        size: tuple[int, int], crop: str = "", metric: str | None = None, grain: int = 0,
+                        size: tuple[int, int], prepare: str = "", metric: str | None = None, grain: int = 0,
                         subsample: int = 1) -> Score:
     """Compare a sample encode (of ``length`` seconds from ``start``) with the same stretch of the source, at the
     sample's resolution."""
-    return _compare(["-t", f"{length:.3f}", "-i", str(sample)], _input(source, start, length), length, size, crop,
-                    metric or _default_video_metric(), grain, subsample)
+    return _compare(["-t", f"{length:.3f}", "-i", str(sample)], _input(source, start, length), length, size,
+                    prepare, metric or _default_video_metric(), grain, subsample, whole=True)
 
 
 def score_video_output(source: Path, output: Path, start: float, length: float, size: tuple[int, int],
-                       crop: str = "", metric: str | None = None, grain: int = 0) -> Score:
+                       prepare: str = "", metric: str | None = None, grain: int = 0) -> Score:
     """Compare a stretch of the finished video with the same stretch of the original."""
-    return _compare(_input(output, start, length), _input(source, start, length), length, size, crop,
+    return _compare(_input(output, start, length), _input(source, start, length), length, size, prepare,
                     metric or _default_video_metric(), grain)
 
 

@@ -293,3 +293,39 @@ def test_nvenc_uses_the_best_tuning_the_gpu_takes(monkeypatch):
     assert video_encoders.gpu_quality_args("av1_nvenc", 30, tuned=False)[:4] == list(video_encoders.NVENC_BASIC)
     detected.forget()
 
+
+
+@pytest.mark.parametrize("kind", ["30 fps", "60 fps", "repeated frames", "interlaced", "older FFmpeg"])
+def test_each_frame_is_compared_with_its_own_original(tmp_path, monkeypatch, kind):
+    """A nearly lossless copy scores nearly perfect. Matroska's times (whole milliseconds) used to pair every third
+    frame of a 30 fps video with the one before it, and a video whose repeats are dropped, or whose fields are joined,
+    was compared with an original that still had them: Smart quality then always took its best (largest) setting."""
+    src = tmp_path / "src.mp4"
+    # (moves by a few pixels a frame: a neighbouring frame looks clearly different)
+    picture = f"testsrc2=s=320x180:d=4:r={60 if kind == '60 fps' else 24 if kind == 'repeated frames' else 30}"
+    chain, extra = "null", []
+    if kind == "repeated frames":
+        chain = "fps=30"
+    elif kind == "interlaced":
+        picture = "testsrc2=s=320x180:d=4:r=60"
+        chain, extra = "tinterlace=interleave_top,setfield=tff", ["-flags", "+ildct+ilme", "-x264-params", "tff=1"]
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", picture, "-vf", chain, "-c:v", "libx264", "-crf",
+                    "4", "-preset", "veryfast", "-pix_fmt", "yuv420p", *extra, str(src)], check=True)
+    info = probe_video(src)
+    info.cadence = 5 if kind == "repeated frames" else 0
+    assert info.interlaced is (kind == "interlaced")
+    if kind == "older FFmpeg":
+        monkeypatch.setattr(quality, "_pairs_nearest", lambda name: False)
+    s = Settings(video_codec="hevc", video_encoder="cpu", video_effort="veryfast")
+    size, prepare = video.frame_size(info, s), video.reference_filter(info, s)
+    whole, sample = tmp_path / "whole.mkv", tmp_path / "sample.mkv"
+    subprocess.run(video.build_args(src, whole, info, s, "libx265", 6, progress=False), check=True)
+    for start in (1.0, 1.508):
+        subprocess.run(video.build_args(src, sample, info, s, "libx265", 6, segment=(start, 2.0), progress=False),
+                       check=True)
+        for metric, least in (("SSIM-video", 0.985), ("VMAF", 95.0)):
+            if metric == "VMAF" and not quality.has_vmaf():
+                continue
+            scores = {"sample": quality.score_video_segment(src, start, 2.0, sample, size, prepare, metric),
+                      "whole": quality.score_video_output(src, whole, start, 2.0, size, prepare, metric)}
+            assert all(x.value > least for x in scores.values()), (start, metric, scores)
