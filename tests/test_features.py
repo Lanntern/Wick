@@ -217,7 +217,8 @@ def test_smart_quality_measures_like_the_official_program(tmp_path, monkeypatch)
             got = quality.Original(path).score(shown).value
             with monkeypatch.context() as m:
                 m.setattr(quality, "native", None)
-                assert got == pytest.approx(quality.Original(path).score(shown).value, abs=0.1 if icc else 1e-3)
+                # (two builds round differently: 0.003 apart on Windows; one step of quality is about 1.5)
+                assert got == pytest.approx(quality.Original(path).score(shown).value, abs=0.1 if icc else 0.01)
         assert quality.Original(_png(tmp_path, img, icc)).score(img.convert("RGBA")).value > 99.9
     see_through = base.convert("RGBA")
     see_through.putalpha(120)
