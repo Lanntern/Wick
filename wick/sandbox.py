@@ -118,7 +118,7 @@ class _Worker:
         self.proc.join(5)
 
 
-def _borrow() -> _Worker | None:
+def borrow() -> _Worker | None:
     """An idle worker, or a new one; None if workers can't be started here (logged once)."""
     global _unavailable
     with _lock:
@@ -145,7 +145,7 @@ def _borrow() -> _Worker | None:
     return w
 
 
-def _give_back(w: _Worker) -> None:
+def give_back(w: _Worker) -> None:
     with _lock:
         if len(_idle) < MAX_IDLE:
             _idle.append(w)
@@ -154,7 +154,7 @@ def _give_back(w: _Worker) -> None:
     w.kill()
 
 
-def _discard(w: _Worker) -> None:
+def discard(w: _Worker) -> None:
     with _lock:
         _all.discard(w)
     w.kill()
@@ -176,7 +176,7 @@ def call(fn: str, *args, timeout: float = 120.0, max_bytes: int = 0) -> tuple[di
         except Exception as e:  # noqa: BLE001 - the same as a worker's failure
             raise DecoderFailed(f"{type(e).__name__}: {e}") from None
         return {"ok": True, **header}, payload or b""
-    w = _borrow()
+    w = borrow()
     if w is None:          # (decode here: available() now says so)
         return call(fn, *args, timeout=timeout, max_bytes=max_bytes)
     try:
@@ -188,10 +188,10 @@ def call(fn: str, *args, timeout: float = 120.0, max_bytes: int = 0) -> tuple[di
             failure = DecoderCrashed(f"the decoder stopped ({type(e).__name__})")
         else:
             failure = DecoderFailed(f"malformed reply ({type(e).__name__})")
-        _discard(w)                          # (crashed, hung or misbehaved: never reused)
+        discard(w)                          # (crashed, hung or misbehaved: never reused)
         _log_failure(fn, args, failure, w.proc.exitcode)
         raise failure from None
-    _give_back(w)
+    give_back(w)
     if not header.get("ok"):
         raise DecoderFailed(str(header.get("error", "failed"))[:300])
     return header, payload
@@ -209,7 +209,7 @@ def run_tool(cmd: list[str], cwd: str | None, timeout: float | None, cancel=None
     DecoderFailed when the worker can't run it (then the caller runs it itself)."""
     from . import tools
 
-    w = _borrow()
+    w = borrow()
     if w is None:
         raise DecoderFailed("decoder workers aren't available")
     started = time.monotonic()
@@ -236,30 +236,30 @@ def run_tool(cmd: list[str], cwd: str | None, timeout: float | None, cancel=None
                 raise DecoderCrashed("the worker didn't stop the tool")
         header = message
         if isinstance(header, dict) and header.get("ok") is False:     # (it couldn't start the program)
-            _give_back(w)
+            give_back(w)
             raise DecoderFailed(str(header.get("error", "failed"))[:300])
         size, split, code = (header.get(k) for k in ("bytes", "out", "code")) if isinstance(header, dict) else (
             None, None, None)
         if not (isinstance(size, int) and isinstance(split, int) and isinstance(code, int)
                 and 0 <= split <= size <= TOOL_REPLY_MAX):
-            _discard(w)
+            discard(w)
             raise DecoderFailed("malformed reply")
         payload = w.conn.recv_bytes(TOOL_REPLY_MAX) if size else b""
         if len(payload) != size:
-            _discard(w)
+            discard(w)
             raise DecoderFailed("reply doesn't match its size")
     except DecoderCrashed:
-        _discard(w)
+        discard(w)
         raise
     except DecoderFailed:
         raise                                    # (given back or ended above)
     except (EOFError, OSError, ValueError) as e:
-        _discard(w)
+        discard(w)
         raise DecoderCrashed(f"the decoder stopped ({type(e).__name__})") from None
     except BaseException:                        # (interrupted mid-run: the worker's state is unknown)
-        _discard(w)
+        discard(w)
         raise
-    _give_back(w)
+    give_back(w)
     outcome = header.get("outcome")
     if outcome == "cancelled":
         raise tools.Cancelled()
@@ -286,9 +286,9 @@ def prewarm() -> None:
         return
 
     def start() -> None:
-        w = _borrow()             # (None: logged once in _borrow, and files are decoded in Wick itself)
+        w = borrow()             # (None: logged once in borrow, and files are decoded in Wick itself)
         if w is not None:
-            _give_back(w)
+            give_back(w)
 
     threading.Thread(target=start, name="decoder-prewarm", daemon=True).start()
 
@@ -378,4 +378,4 @@ def shutdown() -> None:
 
 
 __all__ = ["DecoderFailed", "DecoderCrashed", "available", "call", "prewarm", "broken_check", "similar_fingerprint",
-           "similar_inspect", "rgba", "run_tool", "shutdown", "tmp_dir"]
+           "similar_inspect", "rgba", "run_tool", "shutdown", "tmp_dir", "borrow", "give_back", "discard"]

@@ -27,9 +27,9 @@ from PySide6.QtWidgets import (
 
 from .. import steps, tools
 from ..engine import preview_file, unique_path
-from ..fileops import remove_quietly
+from ..fileops import remove_quietly, working_beside
 from ..formats import KIND_LABEL, VIDEO, human
-from ..images import NotWorthIt, measure_quality
+from ..images import NotWorthIt, measure_quality, orientation_of
 from ..log import log
 from ..plan import plan_entry
 from ..scanner import FileEntry
@@ -92,7 +92,8 @@ class PreviewThread(QThread):
             if self.entry.kind == VIDEO:
                 self._video(plan)
             else:
-                self._image(plan)
+                with working_beside(self.entry.path):      # (made as a job would make it: in the restricted worker)
+                    self._image(plan)
         except tools.Cancelled:
             return
         except NotWorthIt as e:
@@ -166,11 +167,8 @@ def _display_size(entry: FileEntry) -> tuple[int, int] | None:
         return None
     w, h = info.width, info.height
     try:
-        from PIL import Image
-
-        with Image.open(entry.path) as im:              # (header only)
-            if int(im.getexif().get(0x0112, 1) or 1) in (5, 6, 7, 8):
-                w, h = h, w
+        if orientation_of(entry.path) in (5, 6, 7, 8):
+            w, h = h, w
     except Exception:  # noqa: BLE001 - no EXIF, or a format Pillow doesn't read: as stored
         from wick.log import ignored
         ignored("gui.preview._display_size")

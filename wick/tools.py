@@ -46,8 +46,22 @@ def _popen_kwargs() -> dict[str, Any]:
             flags |= _BELOW_NORMAL
         else:
             kw["preexec_fn"] = _nice
+    if sys.platform.startswith("linux") and os.environ.get("WICK_IN_SANDBOX"):
+        kw["preexec_fn"] = _nice_and_end_with_worker if LOW_PRIORITY else _end_with_worker
     kw["creationflags"] = flags
     return kw
+
+
+def _end_with_worker() -> None:  # pragma: no cover - runs in the child
+    """Linux: a decoder worker's program ends when the worker does (so ending a worker ends its encoder too)."""
+    import ctypes
+
+    ctypes.CDLL(None).prctl(1, 9)                       # PR_SET_PDEATHSIG, SIGKILL
+
+
+def _nice_and_end_with_worker() -> None:  # pragma: no cover - runs in the child
+    _nice()
+    _end_with_worker()
 
 
 # ---------------------------------------------------------------- Windows: tidy, considerate child processes
@@ -265,6 +279,11 @@ def cancelling(cancel: threading.Event):
         yield
     finally:
         _cancel_context.event = previous
+
+
+def cancel_switch() -> threading.Event | None:
+    """The cancel switch set by ``cancelling`` on this thread, if any."""
+    return getattr(_cancel_context, "event", None)
 
 
 _pause_context = threading.local()

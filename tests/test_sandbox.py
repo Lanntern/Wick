@@ -50,11 +50,11 @@ def test_workers_are_reused_and_a_reply_larger_than_allowed_is_refused(tmp_path)
 
 
 def test_a_decoder_that_crashes_or_hangs_never_takes_wick_with_it(tmp_path):
-    w = sandbox._borrow()
+    w = sandbox.borrow()
     assert w is not None
     w.proc.kill()                        # (a decoder a crafted file crashed)
     w.proc.join()
-    sandbox._give_back(w)
+    sandbox.give_back(w)
     found = sandbox.broken_check(tmp_path / "x.jpg", 10, False)
     assert found is not None and found[0] == "damaged" and "decoder stop" in found[1]
     assert w not in sandbox._all
@@ -111,11 +111,11 @@ def test_a_worker_that_fails_is_logged_with_its_file(tmp_path, caplog):
     with caplog.at_level(logging.WARNING, logger="wick"):
         with pytest.raises(sandbox.DecoderCrashed):
             sandbox.call("_test_sleep", 30, timeout=1)
-        w = sandbox._borrow()
+        w = sandbox.borrow()
         assert w is not None
         w.proc.kill()
         w.proc.join()
-        sandbox._give_back(w)
+        sandbox.give_back(w)
         sandbox.broken_check(tmp_path / "evil.jpg", 10, False)
     messages = [r.getMessage() for r in caplog.records]
     assert any("_test_sleep" in m for m in messages)
@@ -329,13 +329,14 @@ def test_compressing_runs_the_encoder_in_a_worker_and_leaves_no_work_folder(tmp_
 
     Image.effect_noise((200, 150), 40).convert("RGB").save(tmp_path / "noise.png")
     s = Settings(image_format="jxl", png_mode="lossless", min_image_kb=0, min_savings_pct=0, require_savings=False)
-    ran: list[str] = []
-    real = sandbox.run_tool
-    monkeypatch.setattr(sandbox, "run_tool", lambda cmd, *a, **k: (ran.append(Path(cmd[0]).stem), real(cmd, *a, **k))[1])
+
+    def started(cmd, **_k):
+        raise AssertionError(f"{cmd[0]} was started by Wick itself")
     entry = scan([tmp_path], s).entries[0]
+    monkeypatch.setattr(tools.subprocess, "Popen", started)
     result = engine.process_file(entry, plan_entry(entry, s), s, None)
     assert result.status == engine.DONE, result.message
-    assert "cjxl" in ran and result.output is not None and result.output.parent == tmp_path
+    assert result.output is not None and result.output.parent == tmp_path
     assert not _work_folders(tmp_path)
     if os.name == "nt":
         header, _ = sandbox.call("_test_write", str(result.output))
@@ -343,12 +344,8 @@ def test_compressing_runs_the_encoder_in_a_worker_and_leaves_no_work_folder(tmp_
 
     Image.effect_noise((200, 150), 40).convert("RGB").save(tmp_path / "again.png")
 
-    def broken(cmd, *a, **k):
-        if Path(cmd[0]).stem == "cjxl":
-            raise tools.ToolError(cmd, 1, "broken")
-        return real(cmd, *a, **k)
-
-    monkeypatch.setattr(sandbox, "run_tool", broken)
     entry = next(e for e in scan([tmp_path], s).entries if e.path.name == "again.png")
+    damaged = entry.path.read_bytes()
+    entry.path.write_bytes(damaged[:200] + bytes(len(damaged) - 200))          # (the encoder can't read it)
     assert engine.process_file(entry, plan_entry(entry, s), s, None).status == engine.FAILED
     assert not _work_folders(tmp_path) and (tmp_path / "again.png").exists()

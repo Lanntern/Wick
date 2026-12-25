@@ -17,7 +17,7 @@ from typing import Any, cast
 
 from ..formats import HEIC, IMAGE_KINDS, classify, plural, register_heif
 from ..log import ignored
-from .common import Candidate, Groups, ProgressFn, ScanResult, Ticker, cancelled, read_each, walk_files
+from .common import Candidate, Groups, ProgressFn, ScanResult, Ticker, cancelled, popcount, read_each, walk_files
 
 STRICTNESS = {"very": 3, "similar": 6}   # max differing bits of 64
 _BANDS = 4
@@ -137,18 +137,10 @@ def _distance(a: int, b: int) -> int:
     return (a ^ b).bit_count()
 
 
-def _popcount(x):
-    import numpy as np
-
-    if hasattr(np, "bitwise_count"):     # numpy 2
-        return np.bitwise_count(x)
-    table = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
-    return table[x[..., None].view(np.uint8)].sum(axis=-1)
-
-
 def _close_pairs(hashes: list[int], ratios: list[float], limit: int, cancel) -> list[tuple[int, int]]:
     """Index pairs within ``limit`` bits and the same shape. Candidates must share one 16-bit band (any
-    two hashes within 3 bits do; within 6, most do), compared in blocks with numpy."""
+    two hashes within 3 bits do; within 6, most do). Photos sorted by a band stand next to those that share it:
+    each is compared with the next one, then (all at once, in numpy) the one after that, while the band lasts."""
     import numpy as np
 
     h = np.array(hashes, dtype=np.uint64)
@@ -157,20 +149,20 @@ def _close_pairs(hashes: list[int], ratios: list[float], limit: int, cancel) -> 
     for b in range(_BANDS):
         key = (h >> np.uint64(16 * b)) & np.uint64(0xFFFF)
         order = np.argsort(key, kind="stable")
-        bounds = np.flatnonzero(np.diff(key[order])) + 1
-        for run in np.split(order, bounds):
-            if len(run) < 2 or len(run) > _MAX_BUCKET:   # huge buckets are uniform-ish noise, skip
-                continue
+        key, hs, rs = key[order], h[order], r[order]
+        starts = np.flatnonzero(np.r_[key.size > 0, key[1:] != key[:-1]])
+        sizes = np.diff(np.r_[starts, key.size])
+        ends = np.repeat(np.where(sizes > _MAX_BUCKET, 0, starts + sizes), sizes)   # huge buckets are noise: skipped
+        after = ends - np.arange(key.size) - 1          # how many of its bucket stand after each photo
+        at, step = np.flatnonzero(after > 0), 1
+        while at.size:
             if cancelled(cancel):
                 return pairs
-            for s in range(0, len(run) - 1, 256):
-                rows = run[s:s + 256]
-                cols = run[s + 1:]
-                close = _popcount(h[rows, None] ^ h[None, cols]) <= limit
-                close &= np.abs(r[rows, None] - r[None, cols]) <= 0.03 * r[rows, None]
-                close &= (np.arange(len(rows))[:, None] + s) < (np.arange(len(cols))[None, :] + s + 1)
-                for i, j in zip(*np.nonzero(close), strict=True):
-                    pairs.append((int(rows[i]), int(cols[j])))
+            i = at[popcount(hs[at] ^ hs[at + step]) <= limit]
+            i = i[np.abs(rs[i] - rs[i + step]) <= 0.03 * rs[i]]
+            pairs += zip(order[i].tolist(), order[i + step].tolist(), strict=True)
+            step += 1
+            at = at[after[at] >= step]
     return pairs
 
 

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QL
 from .. import IS_WINDOWS, addons, convert, icons, tools
 from ..compat import jxl_note
 from ..engine import process_convert, unique_path
-from ..fileops import move_to_trash, remove_quietly, temp_name
+from ..fileops import move_to_trash, trusted_again, work_name, working_beside
 from ..formats import (
     ARCHIVE,
     AUDIO,
@@ -924,7 +924,6 @@ class ConvertTab(FileJobPage):
 
         if self.busy():
             return
-        tmp = temp_name(dest.parent, dest.suffix)
         cancel = threading.Event()
 
         class Make(QThread):
@@ -933,10 +932,14 @@ class ConvertTab(FileJobPage):
 
             def run(self) -> None:
                 try:
-                    work(tmp, lambda d, t: self.step.emit(d, t), cancel)
-                    if dest.exists():
-                        move_to_trash(dest)
-                    os.replace(tmp, dest)
+                    with working_beside(dest):                 # (made by the restricted worker, in its work folder)
+                        tmp = work_name(dest.parent, dest.suffix)
+                        work(tmp, lambda d, t: self.step.emit(d, t), cancel)
+                        trusted_again(tmp)
+                        if dest.exists():
+                            move_to_trash(dest)
+                        os.replace(tmp, dest)
+                    trusted_again(dest)
                     writer = journal.RunWriter(dest.parent, {"tool": "convert", "action": "combine"})
                     writer.add(journal.FileRecord(
                         original=str(inputs[0]), output=str(dest), original_size=sum(p.stat().st_size for p in inputs),
@@ -945,7 +948,6 @@ class ConvertTab(FileJobPage):
                     writer.close()
                     self.done.emit("")
                 except Exception as e:  # noqa: BLE001 - shown to the user
-                    remove_quietly(tmp)
                     self.done.emit(str(e) or type(e).__name__)
 
         def finished(error: str) -> None:

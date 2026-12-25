@@ -23,6 +23,7 @@ from pathlib import Path
 from . import steps, tools
 from .fileops import remove_quietly, work_name
 from .images import VerificationFailed
+from .isolated import isolated
 from .log import ignored
 from .plan import Plan
 from .probe import AudioInfo, Picture, probe_audio
@@ -111,6 +112,7 @@ def identical_channels(src: Path, info: AudioInfo, exact: bool) -> bool:
     return not exact and float(level) < -80.0  # lossy decoders may differ by rounding noise
 
 
+@isolated
 def cover_metadata(src: Path, info: AudioInfo, folder: Path | None = None) -> Path | None:
     """An ffmetadata file carrying the album art as METADATA_BLOCK_PICTURE (for Ogg/Opus), written in
     ``folder`` (default: next to ``src``)."""
@@ -164,6 +166,7 @@ def pictures_of(info: AudioInfo) -> list[Picture]:
     return sorted(pics, key=lambda p: p[0] != info.cover_index)
 
 
+@isolated
 def small_pictures(src: Path, info: AudioInfo, folder: Path | None = None) -> tuple[list[SmallPicture], int]:
     """[(stream index, the picture stored smaller or None to copy it as it is, its tags)], bytes saved."""
     out: list[SmallPicture] = []

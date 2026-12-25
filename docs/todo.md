@@ -3,11 +3,10 @@
 Ideas deferred for later releases, roughly in order of value. Not promises.
 
 ## Safety
-- **Finish isolating compressing and converting.** Their programs already run in the restricted worker, writing
-  to a low-integrity work folder beside each original (`fileops.working_beside`). Still in Wick: Pillow, pikepdf
-  and fontTools while compressing and converting (move those steps into `_decoders.py` functions that write to
-  the work folder), the compare preview's encode, hardware encoders (try a low-integrity worker on NVENC, Quick
-  Sync and AMF machines), and LibreOffice.
+- **Isolate the last encoders.** Compressing and converting run in the restricted worker (`wick/isolated.py`),
+  except hardware encoders (try a low-integrity worker on NVENC, Quick Sync and AMF machines) and LibreOffice (it
+  starts helper processes; try it on Windows). On Linux and Mac the worker can still write anywhere you can:
+  Landlock and a sandbox profile would limit it to the work folder there too.
 - **Code signing** (removes the "Windows protected your PC" warning). Keep the certificate in a GitHub
   environment that needs approval before a workflow can use it.
 

@@ -16,7 +16,9 @@ import zlib
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from . import icons
 from .formats import register_heif
+from .isolated import isolated
 
 PAGE_SIZES = {"picture": None, "a4": (595.276, 841.89), "letter": (612.0, 792.0)}   # points
 PDF_EXT = ".pdf"
@@ -118,6 +120,7 @@ def _add_picture(pdf, path: Path, page_size: str) -> None:
         page.Rotate = turn
 
 
+@isolated(raises=(WrongPassword,))
 def combine(inputs: Iterable[Path], dest: Path, page_size: str = "picture",
             progress: Callable[[int, int], None] | None = None, cancel: threading.Event | None = None,
             passwords: dict[str, str] | None = None) -> int:
@@ -160,6 +163,7 @@ def render_pages(src: Path, folder: Path, fmt: str = "png", dpi: int = 150, pass
     from PySide6.QtGui import QImage
     from PySide6.QtPdf import QPdfDocument
 
+    icons.qt_app()
     doc = QPdfDocument()
     if password:
         doc.setPassword(password)
@@ -283,6 +287,7 @@ def check(path: Path, pages: int, password: str = "") -> None:
         raise VerificationFailed(f"The PDF has {got} pages, expected {pages}")
 
 
+@isolated(reads_only=True, raises=(WrongPassword,))
 def page_count(path: Path, password: str = "") -> int:
     with _open(path, password) as pdf:
         return len(pdf.pages)

@@ -21,9 +21,10 @@ from pathlib import Path
 
 from . import metadata as md
 from . import tools
-from .fileops import link_or_copy, remove_quietly, work_name
+from .fileops import remove_quietly, staged, work_name
 from .formats import GIF, JPEG, PNG, VIDEO, WEBP, classify
 from .images import VerificationFailed
+from .isolated import isolated
 
 JXL = "jxl"
 EDITABLE = (JPEG, PNG, WEBP, GIF, VIDEO, JXL)
@@ -273,19 +274,20 @@ def _payload(data: bytes, kind: str) -> bytes:
 
 # ---------------------------------------------------------------- cleaning
 
+@isolated
 def clean(path: Path, policy: str, info=None) -> Path:
     """Write a copy of ``path`` with metadata removed per ``policy``; verify; return the temp path."""
     kind = kind_of(path)
     if kind not in EDITABLE:
         raise ValueError("This format can't be edited without re-encoding")
     out = work_name(path.parent, path.suffix.lower())
-    staged = work_name(path.parent, path.suffix.lower(), "-in")
+    source = work_name(path.parent, path.suffix.lower(), "-in")
     try:
-        link_or_copy(path, staged)
+        source = staged(path, source)
         if kind in (JPEG, PNG, WEBP):
-            md.rewrite_file_meta(staged, out, kind, policy)
+            md.rewrite_file_meta(source, out, kind, policy)
         elif kind == JXL:
-            data = staged.read_bytes()
+            data = source.read_bytes()
             exif, xmp, jbrd = _jxl_boxes(data)
             if jbrd:
                 raise ValueError("This JPEG XL can be turned back into the original JPEG; editing its metadata "
@@ -296,24 +298,24 @@ def clean(path: Path, policy: str, info=None) -> Path:
             args = [tools.require("gifsicle"), "--no-comments", "--no-names"]
             if policy != "strip_gps":
                 args.append("--no-extensions")
-            tools.run([*args, staged.name, "-o", out.name], cwd=out.parent, timeout=600)
+            tools.run([*args, source.name, "-o", out.name], cwd=out.parent, timeout=600)
         elif kind == VIDEO:
             from .probe import probe_video
             from .video import metadata_args
 
-            info = info or probe_video(staged)
-            args = [tools.require("ffmpeg"), *tools.FFMPEG_QUIET, "-y", "-i", str(staged),
+            info = info or probe_video(source)
+            args = [tools.require("ffmpeg"), *tools.FFMPEG_QUIET, "-y", "-i", str(source),
                     "-map", "0", "-c", "copy", "-map_chapters", "0", *metadata_args(policy, info)]
             if out.suffix in (".mp4", ".m4v", ".mov"):
                 args += ["-movflags", "+faststart"]
             tools.run([*args, str(out)], timeout=3600)
-        _verify(staged, out, kind)
+        _verify(source, out, kind)
         return out
     except BaseException:
         remove_quietly(out)
         raise
     finally:
-        remove_quietly(staged)
+        remove_quietly(source)
 
 
 def _verify(src: Path, out: Path, kind: str) -> None:

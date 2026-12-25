@@ -23,6 +23,7 @@ from typing import TypeVar
 from . import tools
 from .detected import detected
 from .fileops import remove_quietly, scratch_dir, work_name
+from .isolated import isolated
 from .video import BANDING_GRAIN
 
 # metric -> target -> minimum score
@@ -182,6 +183,7 @@ def _crops(img) -> list[tuple[int, int, int, int]]:
     return [best] if best == center else [best, center]
 
 
+@isolated
 def _python_score(reference: Path, candidate: Path) -> Score:
     from PIL import Image
 

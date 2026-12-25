@@ -26,8 +26,12 @@ worker process that gives up rights first (`wick/sandbox.py`, `wick/_decoders.py
 integrity, so it can read files but not change them, your settings or other programs, and it's in a job object
 (no clipboard, few processes, a memory limit). FFmpeg and djxl run inside it with the same limits. It replies
 with plain data, never pickled objects, and a worker that crashes or hangs is replaced, so it can't take Wick
-with it. Compressing and converting still decode in Wick itself: you chose those files, and the results are
-written next to them.
+with it.
+
+Compressing, converting and previewing a result happen in that worker too, both the programs (FFmpeg, cjxl, Pandoc…)
+and the libraries (Pillow, pikepdf, fontTools…; `wick/isolated.py`). It writes to a hidden work folder beside the
+original, and Wick checks what it answers before putting the result in place. Three things still run outside it:
+hardware video encoders, LibreOffice and Microsoft Office.
 
 ## Bundled components
 

@@ -35,7 +35,7 @@ from typing import Any
 from . import tools, winapi
 from .cleanup.similar import fingerprint, inspect
 from .formats import AUDIO, HEIC, VIDEO, register_heif
-from .icons import looks_same
+from .icons import looks_same, qt_app
 
 LOW_INTEGRITY_RID = 0x1000        # SECURITY_MANDATORY_LOW_RID
 
@@ -147,9 +147,9 @@ def _posix_limits(memory_limit: int) -> dict[str, Any]:
     applied: dict[str, int] = {}
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     if memory_limit and sys.platform != "darwin":
-        # (macOS doesn't enforce an address-space limit, and its system libraries reserve far more address space
-        # than they use, so a limit there only breaks decoding.)
-        resource.setrlimit(resource.RLIMIT_AS, (memory_limit, memory_limit))
+        # (Memory it can write to, not address space: Qt's PDF reader reserves many times what it uses, and stops
+        # the process when it can't. macOS enforces neither.)
+        resource.setrlimit(resource.RLIMIT_DATA, (memory_limit, memory_limit))
         applied["memory"] = memory_limit
     if sys.platform.startswith("linux"):
         import ctypes
@@ -248,19 +248,11 @@ def display_image(path: str, max_pixels: int):
     return _rgba(open_for_display(Path(path)), int(max_pixels))
 
 
-_GUI: list[Any] = []
-
-
 def svg_same(a: str, b: str):
     """Do two SVG drawings look the same (drawn at 256 and 1024 pixels)? Qt draws them here, in an off-screen
     application of the worker's own, so a hostile drawing can't harm the app (and no window is needed)."""
 
-    if not _GUI:
-        from PySide6.QtGui import QGuiApplication
-
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        _GUI.append(QGuiApplication.instance() or QGuiApplication(["wick-decoder"]))
-
+    qt_app()
     x, y = Path(a).read_bytes(), Path(b).read_bytes()
     return {"result": bool(looks_same(x, y, 256) and looks_same(x, y, 1024))}, None
 
@@ -276,11 +268,8 @@ def image_info(path: str, kind: str):
     """formats.read_image_info: a picture's size, frames and depth, for the scan."""
     from .formats import read_image_info
 
-    if not _GUI and kind == "svg":         # (an SVG's size comes from Qt's SVG renderer)
-        from PySide6.QtGui import QGuiApplication
-
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        _GUI.append(QGuiApplication.instance() or QGuiApplication(["wick-decoder"]))
+    if kind == "svg":         # (an SVG's size comes from Qt's SVG renderer)
+        qt_app()
     info = read_image_info(Path(path), str(kind))
     return {"result": dataclasses.asdict(info) if info is not None else None}, None
 
@@ -294,13 +283,6 @@ FUNCTIONS: dict[str, Callable[..., Any]] = {f.__name__: f for f in (broken_check
 TOOL_POLL = 0.05          # seconds between checks on a tool run (finished? cancelled? the app gone?)
 
 
-def _linux_end_with_worker() -> None:  # pragma: no cover - runs in the child
-    """Linux: the tool ends when its worker does (an app that ends the worker mid-run ends the tool too)."""
-    import ctypes
-
-    ctypes.CDLL(None).prctl(1, 9)                       # PR_SET_PDEATHSIG, SIGKILL
-
-
 def run_tool(conn, cmd: list[str], cwd: str | None, timeout: float, stream: bool = False) -> None:
     """Run a program (ffprobe, ffmpeg, cjxl...) on files Wick didn't make. It runs as the worker's child, so with
     the worker's restrictions (on Windows: low integrity, in its job object: it can only write to its work folder).
@@ -309,9 +291,6 @@ def run_tool(conn, cmd: list[str], cwd: str | None, timeout: float, stream: bool
     {"out": [lines]}, and which is ended if it stops making progress (as tools.run_ffmpeg_progress does)."""
 
     kw = tools._popen_kwargs()
-    if sys.platform.startswith("linux"):
-        before = kw.pop("preexec_fn", None)
-        kw["preexec_fn"] = (lambda: (before(), _linux_end_with_worker())) if before else _linux_end_with_worker
     started = time.monotonic()
     outcome = "done"
     lines: list[str] = []
@@ -413,6 +392,14 @@ def serve(conn, tmp_dir: str, memory_limit: int, low_priority: bool) -> None:
             return
         if not isinstance(request, dict) or "fn" not in request:
             continue              # (a cancel that came just after its tool finished: nothing to answer)
+        if request["fn"] == "isolated":
+            from . import isolated
+
+            try:
+                isolated.serve(conn, request)
+            except (EOFError, OSError):
+                return
+            continue
         if request.get("fn") == "run_tool":
             try:
                 run_tool(conn, *request["args"])

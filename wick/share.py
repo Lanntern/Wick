@@ -20,6 +20,7 @@ from pathlib import Path
 
 from . import tools
 from .formats import human
+from .isolated import isolated
 
 # Discord's upload limits (bytes; a little under, as Discord measures in MB). Nitro Basic and Nitro raise them.
 LIMITS = {"discord": 10_000_000, "discord_basic": 50_000_000, "discord_nitro": 500_000_000}
@@ -79,7 +80,11 @@ def fit(src: Path, out_dir: Path, limit: int, progress: Progress | None = None,
         if frames <= 1:
             if size <= limit and fmt in STILL_OK:
                 return Shared(src, "Already fits")
-            return _fit_still(src, out_dir, target, say)
+            with tools.cancelling(cancel or threading.Event()):
+                data, ext, note = _fit_still(src, target, say)
+            out = _free_name(out_dir, src.stem, ext)
+            out.write_bytes(data)
+            return Shared(out, note)
         if size <= limit and fmt in ANIMATION_OK:
             return Shared(src, "Already fits")
         say(0.0, "Making a video of the animation")       # (an MP4 is far smaller than a GIF of the same frames)
@@ -96,6 +101,7 @@ def fit(src: Path, out_dir: Path, limit: int, progress: Progress | None = None,
 
 # ---------------------------------------------------------------- pictures
 
+@isolated(reads_only=True)
 def _open_picture(src: Path) -> tuple[str, int] | None:
     """(format, frames) when Pillow reads it as a picture, else None (a video)."""
     from PIL import Image, UnidentifiedImageError
@@ -120,7 +126,9 @@ def _has_transparency(im) -> bool:
     return False
 
 
-def _fit_still(src: Path, out_dir: Path, target: int, say: Progress) -> Shared:
+@isolated(reads_only=True, raises=(ShareError,))
+def _fit_still(src: Path, target: int, say: Progress) -> tuple[bytes, str, str]:
+    """(the picture as a file that fits, its extension, what was done)."""
     from PIL import Image, ImageOps
 
     with Image.open(src) as opened:
@@ -130,7 +138,6 @@ def _fit_still(src: Path, out_dir: Path, target: int, say: Progress) -> Shared:
     alpha = _has_transparency(im)
     im = im.convert("RGBA" if alpha else "RGB")
     fmt, ext = ("WEBP", ".webp") if alpha else ("JPEG", ".jpg")
-    out = _free_name(out_dir, src.stem, ext)
     scale = 1.0
     for step in range(8):                     # each round a smaller picture, when no quality fits
         frame = im if scale == 1.0 else im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))),
@@ -139,14 +146,12 @@ def _fit_still(src: Path, out_dir: Path, target: int, say: Progress) -> Shared:
             say(0.05, "Trying lossless WebP")
             data = _encode(frame, fmt, None, icc)
             if len(data) <= target:
-                out.write_bytes(data)
-                return Shared(out, f"WebP, lossless · {human(len(data))}")
+                return data, ext, f"WebP, lossless · {human(len(data))}"
         best = _best_quality(frame, fmt, icc, target, say, step)
         if best is not None:
             q, data = best
-            out.write_bytes(data)
             size_note = "" if scale == 1.0 else f", {frame.width}×{frame.height}"
-            return Shared(out, f"{'WebP' if alpha else 'JPEG'}, quality {q}{size_note} · {human(len(data))}")
+            return data, ext, f"{'WebP' if alpha else 'JPEG'}, quality {q}{size_note} · {human(len(data))}"
         scale *= 0.8
     raise ShareError(f"{src.name} doesn't fit in {human(target)} even made much smaller")
 

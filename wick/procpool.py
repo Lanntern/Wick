@@ -48,6 +48,8 @@ def _get():
 
 def call(fn, *args):
     """Run ``fn(*args)`` in a helper process (fn must live in _workers); in this thread if that fails."""
+    if os.environ.get("WICK_IN_SANDBOX"):          # (a decoder worker is a helper process already)
+        return fn(*args)
     pool = None if os.environ.get("WICK_NO_PROCESSES") else _get()
     if pool is not None:
         try:

@@ -19,6 +19,7 @@ from pathlib import Path
 from . import video
 from .fileops import remove_quietly, scratch_dir, work_name
 from .images import NotWorthIt, VerificationFailed
+from .isolated import isolated
 from .plan import Plan
 
 _OFFSET = re.compile(rb'(GCamera:MicroVideoOffset=")(\d+)(")')
@@ -61,8 +62,6 @@ def _set_length(jpeg: bytes, new_length: int) -> bytes:
 
 def convert(src: Path, info, plan, s) -> Path:
     """A smaller Motion Photo next to ``src`` (checked), or NotWorthIt."""
-
-    from .images import Ctx, jpeg_extras
     from .probe import probe_video
 
     data = src.read_bytes()
@@ -76,12 +75,9 @@ def convert(src: Path, info, plan, s) -> Path:
         clip_in = work / "clip.mp4"
         clip_in.write_bytes(clip)
         # The photo: losslessly, keeping a gain map (the clip is cut off first, so it doesn't count as "extra").
-        import mozjpeg_lossless_optimization as mz
-
         photo_in = work / "photo.jpg"
         photo_in.write_bytes(photo)
-        ctx = Ctx(photo_in, "jpeg", info, plan, s, work / "photo-out.jpg")
-        new_photo = jpeg_extras(ctx, mz.optimize(photo, copy=mz.COPY_MARKERS.ALL))
+        new_photo = _smaller_photo(photo_in, info, plan, s).read_bytes()
         # The clip: HEVC, at the chosen video quality.
         clip_info = probe_video(clip_in)
         new_clip = clip
@@ -109,8 +105,27 @@ def convert(src: Path, info, plan, s) -> Path:
     return out
 
 
-def _verify(path: Path, original_photo: bytes, clip_len: int) -> None:
+@isolated
+def _smaller_photo(photo: Path, info, plan: Plan, s) -> Path:
+    """The photo of a Motion Photo (its clip cut off) optimized without changing a pixel, next to it."""
+    import mozjpeg_lossless_optimization as mz
+
+    from .images import Ctx, jpeg_extras
+
+    out = photo.with_name("photo-out.jpg")
+    ctx = Ctx(photo, "jpeg", info, plan, s, out)
+    out.write_bytes(jpeg_extras(ctx, mz.optimize(photo.read_bytes(), copy=mz.COPY_MARKERS.ALL)))
+    return out
+
+
+@isolated(reads_only=True)
+def _same_photo(a: bytes, b: bytes) -> bool:
     from .documents import same_pixels
+
+    return same_pixels(a, b)
+
+
+def _verify(path: Path, original_photo: bytes, clip_len: int) -> None:
     from .jpegparts import primary_end
     from .probe import probe_video
 
@@ -118,7 +133,7 @@ def _verify(path: Path, original_photo: bytes, clip_len: int) -> None:
     if clip_length(data) != clip_len:
         raise VerificationFailed("The photo doesn't point at its clip")
     photo = data[:-clip_len]
-    if not same_pixels(original_photo[:primary_end(original_photo)], photo[:primary_end(photo)]):
+    if not _same_photo(original_photo[:primary_end(original_photo)], photo[:primary_end(photo)]):
         raise VerificationFailed("The photo looks different")
     with tempfile.TemporaryDirectory(prefix="wick-motion-check-", dir=scratch_dir()) as folder:
         clip = Path(folder) / "clip.mp4"
