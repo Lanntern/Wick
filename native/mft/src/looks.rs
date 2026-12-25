@@ -11,11 +11,8 @@ fn invalid(e: impl std::fmt::Display) -> PyErr {
 }
 
 /// Display P3 to linear sRGB (both D65); colours outside sRGB go below 0 or above 1, as in the official program.
-const P3_TO_SRGB: [[f32; 3]; 3] = [
-    [1.224_940_2, -0.224_940_18, 0.0],
-    [-0.042_056_955, 1.042_057, 0.0],
-    [-0.019_637_555, -0.078_636_05, 1.098_273_6],
-];
+const P3_TO_SRGB: [[f32; 3]; 3] =
+    [[1.224_940_2, -0.224_940_18, 0.0], [-0.042_056_955, 1.042_057, 0.0], [-0.019_637_555, -0.078_636_05, 1.098_273_6]];
 
 fn linear_from_p3(rgb: &[u8]) -> Vec<f32> {
     let table: Vec<f32> = (0..=255u8)
