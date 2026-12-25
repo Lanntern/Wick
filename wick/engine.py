@@ -40,7 +40,7 @@ from .log import ignored, log
 from .plan import Plan
 from .scanner import FileEntry, preload_codecs
 from .settings import Settings
-from .video import convert_video
+from .video import convert_video, measures_quality
 
 DONE, SKIPPED, FAILED, CANCELLED = "done", "skipped", "failed", "cancelled"
 
@@ -636,6 +636,8 @@ def tried_key(s: Settings, plan: Plan) -> str:
     """Names the settings and conversion a file was tried with; any change to them means trying again."""
 
     d = {k: v for k, v in s.to_dict().items() if k not in _NOT_OUTPUT}
+    if plan.route == "video" and measures_quality(s):
+        d["video_scores"] = 2        # (1 compared frames with their neighbours: most were wrongly found not worth it)
     blob = json.dumps([d, plan.route, plan.target_ext, plan.resize], sort_keys=True, default=str)
     return hashlib.sha1(blob.encode(), usedforsecurity=False).hexdigest()[:16]
 

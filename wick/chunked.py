@@ -89,16 +89,20 @@ def plan_parts(duration: float, fps: float, cuts: list[float]) -> list[tuple[flo
 def first_frames(src: Path, info: VideoInfo, parts: list[tuple[float, float]]) -> list[float]:
     """The time of each part's first frame in the original: parts are joined at exactly these moments (so
     nothing drifts against the soundtrack, whatever the frame rate, steady or variable)."""
+    from .video import two_at_a_time
+
     ffprobe = tools.require("ffprobe")
-    out = [0.0]
-    for start, _end in parts[1:]:
+
+    def first(part: tuple[float, float]) -> float:
+        start = part[0]
         proc = tools.run([ffprobe, "-v", "error", "-select_streams", f"{_video_stream_number(info)}",
                           "-read_intervals", f"{max(0.0, start - 2):.3f}%+4", "-show_entries", "frame=pts_time",
                           "-of", "csv=p=0", str(src)], timeout=300, check=False)
         times = sorted(float(t) for t in re.findall(r"^\s*([0-9.]+)", proc.stdout, re.M))
         later = [t for t in times if t >= start]
-        out.append(later[0] if later else start + 0.5 / info.fps)
-    return out
+        return later[0] if later else start + 0.5 / info.fps
+
+    return [0.0, *two_at_a_time(first, parts[1:])]
 
 
 def _video_stream_number(info: VideoInfo) -> str:
@@ -276,7 +280,7 @@ class _SceneEncode:
     def _search(self, i: int, level: int):
         """The quality setting that meets the target for part ``i`` (encoding short probes of it)."""
         from . import quality
-        from .video import SMART_STEPS, build_args, crop_filter
+        from .video import SMART_STEPS, build_args, reference_filter
 
         s, start = self.s, self.parts[i][0]
         probe = self.folder / f"probe-{i:04d}.mkv"
@@ -289,12 +293,12 @@ class _SceneEncode:
                 tools.run(build_args(self.src, probe, self.info, s, self.encoder, q, segment=self._segment(i),
                                      progress=False, grain=level, threads=self.threads, probe=True), timeout=3600)
                 score = quality.score_video_segment(self.src, start, self.lengths[i], probe, self.size,
-                                                    crop_filter(self.info), self.metric, level, subsample=4)
+                                                    reference_filter(self.info, s), self.metric, level, subsample=4)
             finally:
                 remove_quietly(probe)
             return score.meets(target), score
 
-        return quality.search(SMART_STEPS[self.encoder], attempt)
+        return quality.search(SMART_STEPS[self.encoder], attempt, quality.guide(self.metric, target))
 
     def one(self, i: int) -> None:
         """Encode part ``i`` (checked for its length) and mark it done."""
