@@ -8,6 +8,8 @@ Anything less is listed with a warning and never pre-selected.
 from __future__ import annotations
 
 import hashlib
+import os
+import stat
 import tarfile
 import threading
 import zipfile
@@ -19,6 +21,7 @@ from ..formats import plural
 from .common import Candidate, ProgressFn, ScanResult, cancelled, walk_files
 
 ARCHIVE_EXTS = (".zip", ".7z", ".rar", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2")
+_LAST_EXTS = frozenset(os.path.splitext("a" + e)[1] for e in ARCHIVE_EXTS)      # (.tar.gz: .gz)
 
 
 @dataclass
@@ -113,7 +116,7 @@ def _candidate_bases(archive: Path, entries: list[Entry]) -> list[Path]:
     bases = [parent / s]
     for n in range(1, 4):
         bases.append(parent / f"{s} ({n})")
-    tops = {PurePosixPath(e.path).parts[0] for e in entries if len(PurePosixPath(e.path).parts) > 1}
+    tops = {parts[0] for e in entries if len(parts := PurePosixPath(e.path).parts) > 1}
     if len(tops) == 1:  # archive has one top-level folder: it may sit directly next to the archive
         bases.append(parent)
     bases.append(parent)  # extracted in place
@@ -129,19 +132,19 @@ def _match(base: Path, entries: list[Entry]) -> tuple[int, int]:
     """(entries present with the right size, entries checked)."""
     ok = 0
     for e in entries:
-        p = base / Path(*PurePosixPath(e.path).parts)
         try:
-            if p.is_file() and p.stat().st_size == e.size:
-                ok += 1
-        except OSError:
-            pass
+            st = os.stat(f"{base}{os.sep}{e.path}")
+        except (OSError, ValueError):            # (ValueError: a name with a null character)
+            continue
+        if stat.S_ISREG(st.st_mode) and st.st_size == e.size:
+            ok += 1
     return ok, len(entries)
 
 
 def find_extracted_archives(roots: list[Path], *, progress: ProgressFn | None = None,
                             cancel: threading.Event | None = None) -> ScanResult:
     result = ScanResult("archives")
-    archives = [(p, st) for p, st in walk_files(roots, cancel=cancel) if archive_ext(p)]
+    archives = [(p, st) for p, st in walk_files(roots, cancel=cancel, exts=_LAST_EXTS) if archive_ext(p)]
     for i, (path, st) in enumerate(archives):
         if cancelled(cancel):
             result.cancelled = True

@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, cast
 
-from ..formats import HEIC, IMAGE_KINDS, classify, plural, register_heif
+from ..formats import EXT_KIND, HEIC, IMAGE_KINDS, classify, plural, register_heif
 from ..log import ignored
 from . import common
 from .common import Candidate, Groups, ProgressFn, ScanResult, Ticker, cancelled, popcount, read_each, walk_files
@@ -199,12 +199,15 @@ def _star_groups(members: list[int], prints, sharp: dict[int, float], files, lim
 _WORKERS = min(8, os.cpu_count() or 2)
 
 
+_PHOTO_EXTS = frozenset(e for e, kind in EXT_KIND.items() if kind in IMAGE_KINDS)
+
+
 def find_similar(roots: list[Path], *, strictness: str = "very", min_size: int = 50 * 1024,
                  progress: ProgressFn | None = None, cancel: threading.Event | None = None) -> ScanResult:
     result = ScanResult("similar")
     limit = STRICTNESS.get(strictness, 3)
     files = []
-    for path, st in walk_files(roots, cancel=cancel):
+    for path, st in walk_files(roots, cancel=cancel, exts=_PHOTO_EXTS):
         if st.st_size >= min_size and classify(path) in IMAGE_KINDS:
             files.append((path, st))
             if progress and len(files) % 500 == 0:

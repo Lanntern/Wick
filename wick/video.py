@@ -11,10 +11,11 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from . import audio as audio_mod
 from . import steps, tools
@@ -392,6 +393,23 @@ def fit_bitrates(info: VideoInfo, s: VideoSettings, audio_tracks: int) -> tuple[
     return video_kbps, audio_kbps, (w, h)
 
 
+_T = TypeVar("_T")
+_R = TypeVar("_R")
+
+
+def _two_at_a_time(step: Callable[[_T], _R], items: Iterable[_T]) -> list[_R]:
+    """Each item's result, in order, two FFmpegs at once (one waits on the disk and its own start much of the time;
+    more than two gained nothing measurable). They stop with this thread's job."""
+    cancel = tools.cancel_switch() or threading.Event()
+
+    def run(item: _T) -> _R:
+        with tools.cancelling(cancel):
+            return step(item)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return list(pool.map(run, items))
+
+
 def noise_sigma(src: Path, info: VideoInfo, cancel: threading.Event | None = None) -> float:
     """How grainy the picture is: the noise's standard deviation (8-bit scale) in flat areas of a few frames, at
     full resolution (scaling down would hide grain). Uses Immerkær's estimator on the flattest blocks, so edges and
@@ -403,29 +421,33 @@ def noise_sigma(src: Path, info: VideoInfo, cancel: threading.Event | None = Non
     h = min(info.height, 720) // 16 * 16
     if w < 64 or h < 64:
         return 0.0
-    kernel = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], dtype=np.float32)
-    sigmas = []
-    for i in range(GRAIN_SAMPLES):
+
+    def frame(i: int) -> bytes:
         if cancel is not None and cancel.is_set():
             raise tools.Cancelled()
         at = info.duration * (0.15 + 0.7 * i / max(1, GRAIN_SAMPLES - 1))
-        proc = tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{at:.3f}", "-i", str(src),
+        return tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-ss", f"{at:.3f}", "-i", str(src),
                           "-map", f"0:{info.main_video_index}", "-frames:v", "1",
                           "-vf", f"crop={w}:{h},format=gray", "-f", "rawvideo", "-"], timeout=300, check=False,
-                         text=False, untrusted=True)
-        data = proc.stdout or b""
+                         text=False, untrusted=True).stdout or b""
+
+    def blocks(a: np.ndarray) -> np.ndarray:
+        """The mean of each 16x16 block."""
+        rows = np.add.reduceat(a, np.arange(0, h, 16), axis=0, dtype=np.int32)
+        return (np.add.reduceat(rows, np.arange(0, w, 16), axis=1) / 256).astype(np.float32)
+
+    sigmas = []
+    for data in _two_at_a_time(frame, range(GRAIN_SAMPLES)):
         if len(data) < w * h:
             continue
-        y = np.frombuffer(data[: w * h], dtype=np.uint8).reshape(h, w).astype(np.float32)
-        # |I * M| (the Laplacian-difference kernel) and the local detail, per 16x16 block
+        y = np.frombuffer(data[: w * h], dtype=np.uint8).reshape(h, w).astype(np.int16)
+        # |I * M| (M: the Laplacian-difference kernel, [1 -2 1] both ways) and the local detail, per 16x16 block
         conv = np.zeros_like(y)
-        for dy in range(3):
-            for dx in range(3):
-                conv[1:-1, 1:-1] += kernel[dy, dx] * y[dy:h - 2 + dy, dx:w - 2 + dx]
-        gx = np.abs(np.diff(y, axis=1, prepend=y[:, :1]))
-        gy = np.abs(np.diff(y, axis=0, prepend=y[:1, :]))
-        blocks = lambda a: a.reshape(h // 16, 16, w // 16, 16).mean(axis=(1, 3))  # noqa: E731
-        noise, detail, level = blocks(np.abs(conv)), blocks(gx + gy), blocks(y)
+        conv[1:-1, 1:-1] = np.abs(np.diff(np.diff(y, 2, axis=0), 2, axis=1))
+        steepness = np.zeros_like(y)
+        steepness[:, 1:] = np.abs(np.diff(y, axis=1))
+        steepness[1:] += np.abs(np.diff(y, axis=0))
+        noise, detail, level = blocks(conv), blocks(steepness), blocks(y)
         usable = (level > 20) & (level < 235)
         if usable.sum() < 8:
             continue
@@ -711,7 +733,6 @@ def screen_recording(src: Path, info: VideoInfo, cancel: threading.Event | None 
     if info.duration <= 0:
         return False
     ffmpeg = tools.require("ffmpeg")
-    flat = []
     for at in (0.2, 0.5, 0.8):
         if cancel is not None and cancel.is_set():
             raise tools.Cancelled()
@@ -722,10 +743,11 @@ def screen_recording(src: Path, info: VideoInfo, cancel: threading.Event | None 
         frame = np.frombuffer(p.stdout or b"", dtype=np.uint8)
         if p.returncode != 0 or frame.size != w * h:
             return False
-        img = frame.reshape(h, w).astype(np.int16)
-        same = (np.abs(np.diff(img, axis=1)) == 0).mean()          # a pixel exactly like its neighbour
-        flat.append(float(same))
-    return min(flat) > 0.6
+        img = frame.reshape(h, w)
+        same = np.count_nonzero(img[:, 1:] == img[:, :-1])         # pixels exactly like their neighbour
+        if same <= 0.6 * h * (w - 1):
+            return False                                           # (one such frame settles it: most videos stop here)
+    return True
 
 
 def _container_args(dst: Path, s: VideoSettings, mapped: list[StreamInfo], fonts, video: str, grain: int,
@@ -1399,8 +1421,8 @@ def verify_video(src: VideoInfo, out: Path, codec: str,
         raise VerificationFailed(f"Output is {got.width}×{got.height}, expected {expected_size[0]}×{expected_size[1]}")
     # Decode the start and the end to catch truncated or corrupt output.
 
-    for seek in (["-t", "3"], ["-sseof", "-3"]):
-        code, messages = _decode_check(out, seek)
+    seeks = (["-t", "3"], ["-sseof", "-3"])
+    for seek, (code, messages) in zip(seeks, _two_at_a_time(lambda seek: _decode_check(out, seek), seeks), strict=True):
         if code == 0 and not messages:
             continue
         where = "start" if seek[0] == "-t" else "end"

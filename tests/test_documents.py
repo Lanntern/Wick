@@ -52,6 +52,30 @@ def test_office_pictures_shrink_losslessly(tmp_path):
     os.remove(out)
 
 
+def test_document_pictures_keep_their_rotation_and_colour_profile(tmp_path):
+    """They change how a picture is shown, though not its pixels: a sideways photo in a Word file or e-book (or an
+    album's art) came out unrotated, and one in Display P3 with duller colours."""
+    from PIL import ImageCms
+
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    buf = io.BytesIO()
+    _photo().save(buf, "JPEG", quality=95, exif=exif.tobytes(), icc_profile=profile)
+    doc = tmp_path / "report.docx"
+    with zipfile.ZipFile(doc, "w") as z:
+        z.writestr("word/document.xml", b"<w:document/>")
+        z.writestr("word/media/image1.jpeg", buf.getvalue())
+    for reduce in (False, True):
+        out = documents.optimize_office(doc, reduce=reduce, long_edge=800)
+        with zipfile.ZipFile(out) as z:
+            new = z.read("word/media/image1.jpeg")
+        assert len(new) < len(buf.getvalue())
+        with Image.open(io.BytesIO(new)) as im:
+            assert (max(im.size) == 800) is reduce
+            assert im.getexif().get(0x0112) == 6 and im.info.get("icc_profile") == profile
+
+
 def test_opendocument_keeps_its_stored_mimetype_first(tmp_path):
     doc = tmp_path / "letter.odt"
     _docx(doc, odf=True)

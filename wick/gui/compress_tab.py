@@ -65,6 +65,7 @@ from .widgets import (
     ShownPageStack,
     StatTile,
     available_width,
+    body_of,
     button,
     clear_layout,
     hbox,
@@ -316,7 +317,7 @@ class CompressTab(QWidget):
     def _options_toggled(self, on: bool) -> None:
         self._inspector_user_choice = on
         self.inspector.setVisible(on)
-        QTimer.singleShot(0, self._fit_columns)
+        QTimer.singleShot(0, self._fit_page)
 
     def adapt_to_width(self, width: int) -> None:
         """Called on window resize: options panel, table columns and header buttons adapt."""
@@ -326,7 +327,13 @@ class CompressTab(QWidget):
             self.options_btn.blockSignals(True)
             self.options_btn.setChecked(show)
             self.options_btn.blockSignals(False)
-        QTimer.singleShot(0, self._fit_columns)
+        QTimer.singleShot(0, self._fit_page)
+
+    def _fit_page(self) -> None:
+        self._fit_columns()
+        body = body_of(self.table)
+        if body is not None:
+            body.measure_again(self.preview_btn)      # (in the list's toolbar)
 
     def _fit_columns(self) -> None:
         available = self.table.viewport().width()
@@ -405,7 +412,7 @@ class CompressTab(QWidget):
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
-        QTimer.singleShot(0, self._fit_columns)
+        QTimer.singleShot(0, self._fit_page)
 
     def toggle_options(self) -> None:
         self.options_btn.setChecked(not self.inspector.isVisible())
@@ -779,11 +786,7 @@ class CompressTab(QWidget):
     def exclude_selected(self, include: bool = False) -> None:
         if self.busy():
             return
-        for idx in self.table.selectionModel().selectedRows(C_CHECK):
-            src = self.model.index(self.proxy.mapToSource(idx).row(), C_CHECK)
-            self.model.setData(
-                src, Qt.CheckState.Checked if include else Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole
-            )
+        self.model.set_checked([self._row_at(i) for i in self.table.selectionModel().selectedRows(C_CHECK)], include)
         self.update_summary()
 
     def include_selected(self) -> None:
@@ -1059,11 +1062,7 @@ class CompressTab(QWidget):
         pickable = [x for x in rows if x.plan.convert and not (x.result and x.result.status == DONE)]
         if pickable and not self.busy():
             def check(on: bool):
-                for x in pickable:
-                    src = self.model.index(self.model.rows.index(x), C_CHECK)
-                    self.model.setData(
-                        src, Qt.CheckState.Checked if on else Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole
-                    )
+                self.model.set_checked(pickable, on)
                 self.update_summary()
 
             n = "" if len(pickable) == 1 else f" {len(pickable)}"
@@ -1079,12 +1078,7 @@ class CompressTab(QWidget):
             ]
             if len(same) > 1:
                 def by_type(on: bool):
-                    for x in same:
-                        self.model.setData(
-                            self.model.index(self.model.rows.index(x), C_CHECK),
-                            Qt.CheckState.Checked if on else Qt.CheckState.Unchecked,
-                            Qt.ItemDataRole.CheckStateRole,
-                        )
+                    self.model.set_checked(same, on)
                     self.update_summary()
 
                 extra += [

@@ -16,7 +16,7 @@ import struct
 import tempfile
 from pathlib import Path
 
-from . import video
+from . import jpegopt, video
 from .fileops import remove_quietly, scratch_dir, work_name
 from .images import NotWorthIt, VerificationFailed
 from .isolated import isolated
@@ -108,13 +108,11 @@ def convert(src: Path, info, plan, s) -> Path:
 @isolated
 def _smaller_photo(photo: Path, info, plan: Plan, s) -> Path:
     """The photo of a Motion Photo (its clip cut off) optimized without changing a pixel, next to it."""
-    import mozjpeg_lossless_optimization as mz
-
     from .images import Ctx, jpeg_extras
 
     out = photo.with_name("photo-out.jpg")
     ctx = Ctx(photo, "jpeg", info, plan, s, out)
-    out.write_bytes(jpeg_extras(ctx, mz.optimize(photo.read_bytes(), copy=mz.COPY_MARKERS.ALL)))
+    out.write_bytes(jpeg_extras(ctx, jpegopt.optimize(photo.read_bytes())))
     return out
 
 

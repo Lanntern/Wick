@@ -10,7 +10,7 @@ from PIL import Image
 from wick import detected, index, journal, presets, video_encoders
 from wick.settings import Settings
 
-from .conftest import ffmpeg, needs_ffmpeg
+from .conftest import ffmpeg, have, needs_ffmpeg
 
 
 def test_index_round_trip_and_invalidation(tmp_path):
@@ -131,6 +131,129 @@ def test_smart_quality_search_and_thresholds():
     assert str(quality.Score("SSIM", 0.98123)) == "SSIM 0.981"
 
 
+def test_a_guided_search_chooses_as_the_plain_one_in_fewer_tries():
+    import random
+
+    from wick import quality
+
+    rnd = random.Random(7)
+    plain_tries = guided_tries = 0
+    for _ in range(400):
+        slope, start, target = rnd.uniform(0.3, 6), rnd.uniform(70, 97), rnd.choice([85.0, 80.0, 70.0])
+        scores = [start]
+        for _step in range(13):
+            scores.append(scores[-1] - slope * rnd.uniform(0, 2))
+        plain, guided = [], []
+
+        def attempt(tried, scores=scores, target=target):
+            return lambda v: tried.append(v) or (scores[v] >= target, scores[v])
+
+        want = quality.search(list(range(14)), attempt(plain))
+        assert quality.search(list(range(14)), attempt(guided), lambda x, t=target: (x - t) / 1.5) == want
+        assert len(guided) == len(set(guided)) <= 3 + 4
+        plain_tries, guided_tries = plain_tries + len(plain), guided_tries + len(guided)
+    assert guided_tries < plain_tries
+
+
+def _display_p3() -> bytes:
+    """A Display P3 colour profile (what iPhones put in their photos)."""
+    import struct
+
+    def fixed(*values):
+        return b"".join(struct.pack(">i", round(v * 65536)) for v in values)
+
+    curve = b"para" + bytes(4) + b"\0\3\0\0" + fixed(2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045)
+    name = b"desc" + bytes(4) + struct.pack(">I", 11) + b"Display P3\0" + bytes(79)
+    white = (0.9642, 1.0, 0.8249)
+    tags = {b"desc": name, b"cprt": b"text" + bytes(4) + b"none" + bytes(4), b"rTRC": curve, b"gTRC": curve,
+            b"bTRC": curve}
+    for tag, xyz in ((b"wtpt", white), (b"rXYZ", (0.51512, 0.24120, -0.00105)), (b"gXYZ", (0.29198, 0.69225, 0.04189)),
+                     (b"bXYZ", (0.15710, 0.06657, 0.78407))):
+        tags[tag] = b"XYZ " + bytes(4) + fixed(*xyz)
+    table, body = struct.pack(">I", len(tags)), b""
+    for tag, data in tags.items():
+        table += tag + struct.pack(">II", 132 + 12 * len(tags) + len(body), len(data))
+        body += data + bytes(-len(data) % 4)
+    rest = table + body
+    return (struct.pack(">I4sI4s4s4s", 128 + len(rest), b"none", 0x02400000, b"mntr", b"RGB ", b"XYZ ") + bytes(12)
+            + b"acsp" + bytes(28) + fixed(*white) + bytes(48) + rest)
+
+
+def _colourful():
+    import random
+
+    from PIL import ImageDraw, ImageFilter
+
+    rnd, img = random.Random(1), Image.new("RGB", (480, 360))
+    draw = ImageDraw.Draw(img)
+    for _ in range(150):
+        x, y = rnd.randrange(470), rnd.randrange(350)
+        draw.rectangle((x, y, x + rnd.randrange(10, 90), y + rnd.randrange(10, 90)),
+                       fill=rnd.choice(["#f0141e", "#14e628", "#fac80a", "#1e28f0", "#f028dc", "#808080"]))
+    return img.filter(ImageFilter.GaussianBlur(1.2))
+
+
+@pytest.mark.skipif(not have("ssimulacra2"), reason="ssimulacra2 not installed")
+def test_smart_quality_measures_like_the_official_program(tmp_path, monkeypatch):
+    """The native measure gives the program's own scores: sRGB, Display P3, grey, tiny pictures. And a result isn't
+    taken for a different-looking one because only the original's colour profile was counted (the very same
+    pixels scored 52 of 100, so colourful iPhone photos always ended at the highest quality)."""
+    import io
+
+    from wick import quality
+
+    base, p3 = _colourful(), _display_p3()
+    assert quality._colour_space(p3) == "p3" and quality._colour_space(None) == "srgb"
+    assert quality._colour_space(b"not a profile") is None
+    cases = [(base, None), (base, p3), (base.convert("L"), None), (base.resize((63, 41)), None)]
+    if quality.native is not None:
+        assert all(quality.Original(_png(tmp_path, img, icc))._native is not None for img, icc in cases)
+    for img, icc in cases:
+        for q in (90, 50):
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, "JPEG", quality=q)
+            shown = Image.open(io.BytesIO(buf.getvalue())).convert("RGBA")
+            path = _png(tmp_path, img, icc)
+            got = quality.Original(path).score(shown).value
+            with monkeypatch.context() as m:
+                m.setattr(quality, "native", None)
+                # (the program's Windows build is up to 0.016 off its own Linux builds, which the native code matches)
+                near = 0.1 if icc else 0.05 if os.name == "nt" else 1e-3
+                assert got == pytest.approx(quality.Original(path).score(shown).value, abs=near)
+        assert quality.Original(_png(tmp_path, img, icc)).score(img.convert("RGBA")).value > 99.9
+    see_through = base.convert("RGBA")
+    see_through.putalpha(120)
+    assert quality.Original(_png(tmp_path, see_through, None))._native is None
+    if quality.native is not None:
+        path, shown = _png(tmp_path, base, None), base.resize((200, 150)).resize(base.size).convert("RGBA")
+        assert len({quality.Original(path, threads).score(shown).value for threads in (1, 2, 5)}) == 1
+
+
+def _png(folder, img, icc):
+    path = folder / "original.png"
+    img.save(path, icc_profile=icc)
+    return path
+
+
+def test_smart_quality_stops_once_a_result_that_misses_is_already_larger(tmp_path, monkeypatch):
+    from wick import images, quality
+    from wick.plan import plan_entry
+    from wick.scanner import scan
+
+    Image.effect_noise((640, 480), 60).convert("RGB").save(tmp_path / "n.jpg", quality=12)
+    s = Settings(image_format="webp", jpeg_mode="lossy", smart_quality=True, min_image_kb=0)
+    entry = scan([tmp_path], s).entries[0]
+    tried = []
+    once = images._convert_once
+    monkeypatch.setattr(images, "_convert_once", lambda *a, **k: tried.append(1) or once(*a, **k))
+    monkeypatch.setattr(quality.Original, "score", lambda *a, **k: quality.Score("SSIMULACRA2", 40.0))
+    before = entry.path.read_bytes()
+    with pytest.raises(images.NotWorthIt, match="larger"):
+        images._convert_smart(entry.path, entry.kind, entry.image, plan_entry(entry, s), s)
+    assert len(tried) == 1
+    assert entry.path.read_bytes() == before and [p.name for p in tmp_path.iterdir()] == ["n.jpg"]   # (nothing left)
+
+
 def test_smart_quality_image_reports_choice(tmp_path):
     from wick.engine import preview_file
     from wick.fileops import remove_quietly
@@ -161,7 +284,7 @@ def test_smart_quality_unreached_target_keeps_the_best_quality_attempt(tmp_path,
     from wick.scanner import scan
 
     Image.effect_noise((240, 180), 50).convert("RGB").save(tmp_path / "n.png")
-    monkeypatch.setattr(quality, "score_images", lambda *a, **k: quality.Score("SSIMULACRA2", 1.0))
+    monkeypatch.setattr(quality.Original, "score", lambda *a, **k: quality.Score("SSIMULACRA2", 1.0))
     s = Settings(image_format="webp", png_mode="lossy", smart_quality=True, min_image_kb=0)
     entry = scan([tmp_path], s).entries[0]
     plan = plan_entry(entry, s)

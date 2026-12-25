@@ -274,3 +274,21 @@ class CommunityAndActivityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_a_walk_for_some_types_gives_what_filtering_all_files_gives(tmp_path):
+    """Also from the listing several tools share, which holds every file whichever tool made it first."""
+    for name in ("a.JPG", "b.jpg", "c.tar.gz", "d", ".jpg", "sub/e.jpg", "sub/f.png", "sub.jpg/g.txt"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes(b"x")
+    exts = {".jpg", ".gz"}
+
+    def names(**k):
+        return sorted(str(p.relative_to(tmp_path)) for p, _st in common.walk_files([tmp_path], **k))
+
+    everything = names()
+    want = [n for n in everything if Path(n).suffix.lower() in exts]
+    assert len(everything) >= 7 and len(want) == 4
+    assert names(exts=exts) == want
+    with common.shared_inventory():
+        assert names(exts=exts) == want and names() == everything and names(exts=exts) == want

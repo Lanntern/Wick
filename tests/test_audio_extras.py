@@ -85,7 +85,7 @@ def test_big_album_art_is_stored_smaller_and_the_sound_is_untouched(tmp_path):
     out = audio.convert_audio(src, info, plan, s)
     try:
         assert out.suffix == ".mp3" and out.stat().st_size < src.stat().st_size - 200_000
-        assert audio.pcm_md5(src, "0:a:0") == audio.pcm_md5(out, "0:a:0")
+        assert audio.same_sound(src, info.audio_index, out, probe_audio(out).audio_index)
         got = probe_audio(out)
         assert got.cover_index >= 0 and audio.made_by_wick(got)
         from PIL import Image

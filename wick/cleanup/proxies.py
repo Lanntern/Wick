@@ -19,6 +19,7 @@ from pathlib import Path
 from .common import Candidate, ProgressFn, ScanResult, cancelled, walk_files
 
 _VIDEO_EXTS = (".mp4", ".MP4", ".mov", ".MOV")
+_NEEDED = frozenset({".lrv", ".thm", ".lrf", ".insv", ".mp4", ".mov"})       # proxies, and the videos they belong to
 _INSTA = re.compile(r"^LRV_(\d{8}_\d{6})_1[01]_(\d+)$", re.I)
 _DETAIL = {
     "lrv": "A low-resolution copy the camera made for its phone app. The full video is next to it.",
@@ -49,7 +50,7 @@ def find_proxies(roots: list[Path], progress: ProgressFn | None = None,
                  cancel: threading.Event | None = None) -> ScanResult:
     result = ScanResult("proxies")
     folders: dict[Path, list[tuple[Path, int]]] = {}
-    for path, st in walk_files(roots, cancel=cancel):
+    for path, st in walk_files(roots, cancel=cancel, exts=_NEEDED):
         folders.setdefault(path.parent, []).append((path, st.st_size))
     done = 0
     for folder, files in folders.items():

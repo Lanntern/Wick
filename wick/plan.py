@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import tools
+from . import calibration, tools
 from .fileops import BIN_NAME, trash_available
 from .formats import AUDIO, AVIF, BMP, DOCUMENT, GIF, HEIC, JPEG, PNG, SVG, TIFF, VIDEO, WEBP, video_output_ext
 from .scanner import FileEntry
@@ -75,8 +75,6 @@ def plan_entry(entry: FileEntry, s: Settings) -> Plan:
     else:
         p = _plan_image(entry, s)
     if p.convert and p.est_size:
-        from . import calibration
-
         p.raw_est = p.est_size
         p.est_size = int(min(entry.size, p.est_size * calibration.factor(entry, p)))
     if p.convert and s.output_mode == "replace" and not s.allow_permanent_delete \

@@ -5,11 +5,13 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QTimer
 
 from ..engine import CANCELLED, DONE, FAILED, SKIPPED, FileResult
 from ..formats import KIND_LABEL, human
@@ -21,7 +23,6 @@ from .controls import PROGRESS_ROLE, STATUS_ROLE
 from .filelist import format_date
 from .theme import muted_color
 
-SORT_ROLE = Qt.ItemDataRole.UserRole + 1
 COLUMNS = ("", "Name", "Folder", "Type", "Details", "Size", "After", "Created", "Modified", "Status")
 _TARGET_NAME = {".jxl": "JPEG XL", ".webp": "WebP", ".avif": "AVIF", ".heic": "HEIC", ".png": "PNG",
                 ".gif": "GIF", ".jpg": "JPEG", ".jpeg": "JPEG", ".tif": "TIFF", ".tiff": "TIFF",
@@ -30,14 +31,21 @@ _TARGET_NAME = {".jxl": "JPEG XL", ".webp": "WebP", ".avif": "AVIF", ".heic": "H
 
 def _short_folder(e) -> str:
     """Folder relative to what the user added (full path is in the tooltip)."""
-    root = e.root
+    return _folder_text(os.path.dirname(e.path), e.root)
+
+
+@lru_cache(maxsize=4096)
+def _folder_text(folder: str, root: Path | None) -> str:
+    parent = Path(folder)
     if root is not None:
         try:
-            rel = e.path.parent.relative_to(root)
+            rel = parent.relative_to(root)
             return str(Path(root.name) / rel) if str(rel) != "." else root.name
         except ValueError:
             pass
-    return e.path.parent.name or str(e.path.parent)
+    return parent.name or str(parent)
+
+
 C_CHECK, C_NAME, C_FOLDER, C_TYPE, C_INFO, C_SIZE, C_EST, C_CREATED, C_MODIFIED, C_STATUS = range(10)
 
 
@@ -53,6 +61,7 @@ class Row:
     step: str = ""                # what it's doing while running ("Encoding JPEG XL")
     created: float | None = -1.0  # read when first shown (-1: not yet)
     pending: bool = False         # listed, details still being read (shown, not yet planned)
+    place: int = 0                # where the scan put it: the order when nothing is sorted
 
     def created_at(self) -> float | None:
         if self.created == -1.0:
@@ -84,6 +93,9 @@ class FileTableModel(QAbstractTableModel):
         self.folder_in_name = False
         self._shared_names: set[str] = set()
         self.modelReset.connect(self._find_shared_names)
+        self._sorted: tuple[int, bool] = (-1, False)          # (column, descending)
+        self._resort_soon = QTimer(self, singleShot=True, interval=200)
+        self._resort_soon.timeout.connect(self._sort)
 
     def _find_shared_names(self) -> None:
         seen: set[str] = set()
@@ -97,23 +109,56 @@ class FileTableModel(QAbstractTableModel):
             self.folder_in_name = on
             if self.rows:
                 self.dataChanged.emit(self.index(0, C_NAME), self.index(len(self.rows) - 1, C_NAME))
+                self._values_changed(C_NAME)
+
+    # ---- order
+    def sort_by(self, column: int, descending: bool) -> None:
+        """Put the rows themselves in order. (Qt's own sorting asks for two values per comparison: over a million
+        calls into Python for 50,000 files, many seconds. This works out each row's value once.)"""
+        self._sorted = (column, descending)
+        self._sort()
+
+    def _in_order(self, rows: list[Row]) -> list[Row]:
+        column, descending = self._sorted
+        if column < 0:
+            return sorted(rows, key=lambda r: r.place)
+        return sorted(rows, key=lambda r: self._sort_key(r, column), reverse=descending)     # (equals stay as they were)
+
+    def _sort(self) -> None:
+        self._resort_soon.stop()
+        start = time.perf_counter()
+        rows = self._in_order(self.rows)
+        # (a job changes rows all the time: sorting a very long list again takes at most a tenth of it)
+        self._resort_soon.setInterval(max(200, int((time.perf_counter() - start) * 10_000)))
+        if all(a is b for a, b in zip(rows, self.rows, strict=True)):
+            return
+        self.layoutAboutToBeChanged.emit()
+        before, was = self.persistentIndexList(), self.rows
+        self.rows = rows
+        self._index = {id(r.entry): i for i, r in enumerate(rows)}
+        self.changePersistentIndexList(before, [self.index(self._index[id(was[i.row()].entry)], i.column())
+                                                for i in before])
+        self.layoutChanged.emit()
+
+    def _set_rows(self, rows: list[Row]) -> None:
+        """(between beginResetModel and endResetModel) ``rows`` in the scan's order."""
+        for place, r in enumerate(rows):
+            r.place = place
+        self.rows = self._in_order(rows)
+        self._index = {id(r.entry): i for i, r in enumerate(self.rows)}
 
     # ---- data loading
     def set_entries(self, entries: list[FileEntry], settings: Settings) -> None:
         self.beginResetModel()
-        self.rows = []
-        for e in entries:
-            p = plan_entry(e, settings)
-            self.rows.append(Row(e, p, p.convert))
-        self._index = {id(r.entry): i for i, r in enumerate(self.rows)}
+        plans = [(e, plan_entry(e, settings)) for e in entries]
+        self._set_rows([Row(e, p, p.convert) for e, p in plans])
         self.endResetModel()
 
     def show_listed(self, entries: list[FileEntry]) -> None:
         """Everything a scan found, straight away: files whose details still have to be read wait as
         "Reading file details…" and are planned as their details arrive (see ``details_read``)."""
         self.beginResetModel()
-        self.rows = [Row(e, READING, False, pending=True) for e in entries]
-        self._index = {id(r.entry): i for i, r in enumerate(self.rows)}
+        self._set_rows([Row(e, READING, False, pending=True) for e in entries])
         self.endResetModel()
 
     def details_read(self, entries: list[FileEntry], settings: Settings) -> None:
@@ -129,6 +174,7 @@ class FileTableModel(QAbstractTableModel):
             lo, hi = min(lo, i), max(hi, i)
         if hi >= 0:
             self.dataChanged.emit(self.index(lo, 0), self.index(hi, len(COLUMNS) - 1))
+            self._values_changed()
 
     def finish_listed(self, entries: list[FileEntry], settings: Settings) -> None:
         """The scan ended: keep the rows shown (and any ticks changed meanwhile), drop ones no longer in the
@@ -139,14 +185,14 @@ class FileTableModel(QAbstractTableModel):
         keep = {id(e) for e in entries}
         by_id = {id(r.entry): r for r in self.rows if id(r.entry) in keep}
         self.beginResetModel()
-        self.rows = []
+        rows = []
         for e in entries:
             r = by_id.get(id(e))
             if r is None or r.pending:
                 p = plan_entry(e, settings)
                 r = Row(e, p, p.convert)
-            self.rows.append(r)
-        self._index = {id(r.entry): i for i, r in enumerate(self.rows)}
+            rows.append(r)
+        self._set_rows(rows)
         self.endResetModel()
 
     def pending_count(self) -> int:
@@ -177,7 +223,8 @@ class FileTableModel(QAbstractTableModel):
         return self._index.get(id(entry))
 
     def selected_items(self) -> list[tuple[FileEntry, Plan]]:
-        return [(r.entry, r.plan) for r in self.rows
+        """What a job works through: in the scan's order, however the list is sorted."""
+        return [(r.entry, r.plan) for r in sorted(self.rows, key=lambda r: r.place)
                 if r.checked and r.plan.convert and not (r.result and r.result.status == DONE)]
 
     def failed_count(self) -> int:
@@ -196,8 +243,15 @@ class FileTableModel(QAbstractTableModel):
         return n
 
     def set_all_checked(self, checked: bool) -> None:
-        for r in self._selectable_rows():
-            r.checked = checked
+        self.set_checked(self._selectable_rows(), checked)
+
+    def set_checked(self, rows: list[Row], checked: bool) -> None:
+        """Tick or untick these rows, all at once."""
+        if self.locked:
+            return
+        for r in rows:
+            if r.plan.convert:
+                r.checked = checked
         self._changed_all()
 
     def _selectable_rows(self) -> list[Any]:
@@ -292,8 +346,6 @@ class FileTableModel(QAbstractTableModel):
         c = index.column()
         if role == Qt.ItemDataRole.DisplayRole:
             return self._display(r, c)
-        if role == SORT_ROLE:
-            return self._sort_key(r, c)
         if c == C_CHECK and role == Qt.ItemDataRole.CheckStateRole:
             if r.result and r.result.status == DONE:
                 return None  # done: nothing left to choose (its status says what happened)
@@ -403,9 +455,16 @@ class FileTableModel(QAbstractTableModel):
         a = self.index(i, col if col is not None else 0)
         b = self.index(i, col if col is not None else len(COLUMNS) - 1)
         self.dataChanged.emit(a, b)
+        self._values_changed(col)
+
+    def _values_changed(self, col: int | None = None) -> None:
+        """Rows move to their new place in a moment, together (a job reports many changes a second)."""
+        if self._sorted[0] >= 0 and col in (None, self._sorted[0]) and not self._resort_soon.isActive():
+            self._resort_soon.start()
 
     def _changed_all(self) -> None:
         if self.rows:
+            self._values_changed()
             self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, len(COLUMNS) - 1))
 
 
@@ -413,7 +472,9 @@ class FileFilterProxy(QSortFilterProxyModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.show_skipped = False
-        self.setSortRole(SORT_ROLE)
+
+    def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
+        cast(FileTableModel, self.sourceModel()).sort_by(column, order == Qt.SortOrder.DescendingOrder)
 
     def _refilter(self, change) -> None:
         # Qt 6.10+: beginFilterChange/endFilterChange (invalidateFilter is deprecated there); older: invalidateFilter.

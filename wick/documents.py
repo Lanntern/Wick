@@ -20,6 +20,7 @@ import zipfile
 from pathlib import Path
 from typing import cast
 
+from . import jpegopt
 from .fileops import remove_quietly, work_name
 from .images import NotWorthIt, VerificationFailed
 from .isolated import isolated
@@ -57,13 +58,12 @@ def same_pixels(a: bytes, b: bytes) -> bool:
         return ImageChops.difference(ia.convert(mode), ib.convert(mode)).getbbox() is None
 
 
-def shrink_jpeg(data: bytes) -> bytes:
-    """Same pixels, fewer bytes (Huffman tables optimized, progressive): or the original."""
+def shrink_jpeg(data: bytes, markers: bool = True) -> bytes:
+    """Same pixels, fewer bytes (Huffman tables optimized, progressive): or the original. ``markers``: keep what's
+    beside the picture. Its rotation and colour profile change how it's shown, except in a PDF, which has its own."""
     try:
-        import mozjpeg_lossless_optimization as mlo
-
-        out = mlo.optimize(data)
-    except Exception:  # noqa: BLE001 - odd JPEGs (CMYK, arithmetic...) stay as they are
+        out = jpegopt.optimize(data, markers)
+    except ValueError:                      # (a JPEG mozjpeg can't read either stays as it is)
         ignored("documents: mozjpeg")
         return data
     return out if len(out) < len(data) and same_pixels(data, out) else data
@@ -97,7 +97,7 @@ def reduce_picture(data: bytes, ext: str, long_edge: int) -> bytes:
                 if small.mode not in ("RGB", "L", "CMYK"):
                     small = small.convert("RGB")
                 small.save(buf, "JPEG", quality=88, optimize=True, progressive=True,
-                           icc_profile=im.info.get("icc_profile"))
+                           icc_profile=im.info.get("icc_profile"), exif=im.info.get("exif", b""))
             else:
                 small.save(buf, "PNG", optimize=True)
                 return min(shrink_png(buf.getvalue()), data, key=len)
@@ -364,7 +364,7 @@ def optimize_pdf(src: Path, reduce: bool = False, long_edge: int = REDUCE_LONG_E
                 new = raw
                 if reduce and "/SMask" not in obj and "/Mask" not in obj:
                     new = reduce_picture(new, ".jpg", long_edge)
-                new = shrink_jpeg(new)
+                new = shrink_jpeg(new, markers=False)
                 if new == raw:
                     continue
                 if new is not raw and reduce:

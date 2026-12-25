@@ -48,9 +48,27 @@ def test_wav_to_flac_is_lossless_and_identical_stereo_becomes_mono(media_dir):
     assert _probe(stereo.output).channels == 2
     assert _probe(voice.output).channels == 1 and "mono" in voice.message
 
-    from wick.audio import pcm_md5
+    from wick.audio import same_sound
 
-    assert pcm_md5(media_dir / "Låt.wav", "0:a:0") == pcm_md5(stereo.output, "0:a:0")
+    assert same_sound(media_dir / "Låt.wav", 0, stereo.output, 0)
+    assert same_sound(media_dir / "voice.wav", 0, voice.output, 0, mono=True)
+    assert not same_sound(media_dir / "Låt.wav", 0, voice.output, 0, mono=True)
+    ffmpeg("-i", str(stereo.output), "-af", "volume=0.999", "quieter.flac", cwd=media_dir)
+    assert not same_sound(media_dir / "Låt.wav", 0, media_dir / "quieter.flac", 0)
+
+
+def test_stereo_that_starts_late_is_still_stereo(tmp_path):
+    """The first seconds are looked at alone, but only to say that a file is stereo."""
+    from wick import audio
+
+    ffmpeg("-f", "lavfi", "-i", "aevalsrc=sin(2*PI*440*t)|sin(2*PI*440*t)*(1-0.01*gte(t\\,18)):d=20", "-c:a",
+           "pcm_s16le", "late.wav", cwd=tmp_path)
+    ffmpeg("-f", "lavfi", "-i", "aevalsrc=sin(2*PI*440*t)|sin(2*PI*440*t):d=20", "-c:a", "pcm_s16le", "same.wav",
+           cwd=tmp_path)
+    late, same = tmp_path / "late.wav", tmp_path / "same.wav"
+    for exact in (True, False):
+        assert not audio.identical_channels(late, _probe(late), exact)
+        assert audio.identical_channels(same, _probe(same), exact)
 
 
 def test_float_wav_is_not_called_lossless_flac(media_dir):
