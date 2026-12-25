@@ -297,11 +297,9 @@ class GpuTuningTests(unittest.TestCase):
         self.assertEqual(video_encoders.svt_preset(Settings(video_effort="slow")), 5)
 
 
-def test_smart_quality_needs_every_sample_to_meet_the_target_and_stops_at_the_first_that_doesnt(tmp_path,
-                                                                                                 monkeypatch):
+def test_smart_quality_needs_every_sample_to_meet_the_target(tmp_path, monkeypatch):
     """The finished video is judged by its worst stretch, so the choice is too (a setting whose average met the
-    target could leave one stretch below it). A setting is ruled out by its first sample that misses, and the
-    stretch that missed is tried first next time: fewer sample encodes."""
+    target could leave one stretch below it). One stretch settles a setting, the others confirm it or go below it."""
     info = clip()
     info.duration = 60.0
     hard_at = 0.5 * 60 - video.SAMPLE_SECONDS / 2          # (the middle stretch is the hard one)
@@ -324,11 +322,8 @@ def test_smart_quality_needs_every_sample_to_meet_the_target_and_stops_at_the_fi
     s = Settings(smart_quality=True, smart_target="high", require_savings=False)
     q, note = video.smart_quality(tmp_path / "in.mp4", info, s, "libx265")
     assert q == 22                                  # (the mean of the three would have allowed 26 or more)
-    fails = {}
-    for qq, start in encoded:
-        fails.setdefault(qq, []).append(start)
-    tried = list(dict.fromkeys(qq for qq, _ in encoded))
-    first_miss = next(qq for qq in tried if qq > 22)
-    assert fails[first_miss][-1] == hard_at                            # (found the hard stretch...)
-    assert all(fails[qq] == [hard_at] for qq in tried if qq > 22 and qq != first_miss)   # ...then tried it first
-    assert len(encoded) < 3 * len(tried)                               # (was 3 per setting tried)
+    for start in {start for _, start in encoded}:
+        tried = [qq for qq, at in encoded if at == start]
+        assert len(tried) == len(set(tried)), "a stretch was encoded twice at one setting"
+    assert len({start for _, start in encoded}) == 3 and encoded[-1][0] == 22   # the last one only confirms it
+    assert len(encoded) < 2 * len({qq for qq, _ in encoded})        # (was 3 per setting tried)

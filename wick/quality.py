@@ -458,7 +458,7 @@ def score_video_output(source: Path, output: Path, start: float, length: float, 
 
 
 def search(values: list[int], try_value: Callable[[int], tuple[bool, T]],
-           margin: Callable[[T], float] | None = None) -> tuple[int, T] | None:
+           margin: Callable[[T], float] | None = None, last_first: bool = False) -> tuple[int, T] | None:
     """Binary search for the most compressed setting that still meets the target.
 
     ``values`` are ordered from best quality to most compression. ``try_value(v)`` returns
@@ -468,12 +468,13 @@ def search(values: list[int], try_value: Callable[[int], tuple[bool, T]],
     ``margin``: how far a payload is above the target (below: negative), counted in steps of ``values``, roughly.
     The first tries then go where the last ones point instead of halfway (measured on pictures: 3.4 tries instead
     of 3.9, and the same choice).
+    ``last_first``: the last of ``values`` probably passes, and is tried first.
     """
     lo, hi = 0, len(values) - 1
     best: tuple[int, T] | None = None
     met: tuple[int, float] | None = None
     missed: tuple[int, float] | None = None
-    guess: int | None = None
+    guess = hi if last_first else None
     tries = 0
     while lo <= hi:
         at = (lo + hi) // 2 if guess is None or tries >= GUIDED_TRIES else min(max(guess, lo), hi)

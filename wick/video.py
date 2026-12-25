@@ -14,6 +14,7 @@ import threading
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -938,50 +939,52 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
         whole = None
     asked_grain = grain
 
-    # Every sample has to meet the target, as the finished video is judged by its worst stretch (measure). So a
-    # setting is ruled out by its first sample that misses, and the sample that missed last is tried first.
-    order = list(range(len(segments)))
     ladder = SMART_STEPS[encoder]
-
-    def attempt(q: int):
-        scores = []
-        for number, i in enumerate(list(order), 1):
-            start, length = segments[i]
-            steps.report(f"Testing {encoders.quality_label(encoder)} {q}: sample {number} of {len(segments)}")
-            if cancel is not None and cancel.is_set():
-                raise tools.Cancelled()
-            sample = work_name(src.parent, whole.out.suffix if whole else ".mkv", "-sample")
-            samples.append(sample)
-            if whole is not None:
-                whole.encode(q, grain, sample)
-                scores.append(quality.score_video_output(src, sample, start, length, size, reference_filter(info, s),
-                                                         metric, grain))
-                # (or the best there is, as asked for: it's used if none does)
-                if scores[-1].meets(target) or (q == ladder[0] and grain == asked_grain):
-                    os.replace(sample, whole.out)
-                    whole.score = scores[-1]
-            else:
-                tools.run(build_args(src, sample, info, s, encoder, q, segment=(start, length), progress=False,
-                                     grain=grain), timeout=1800)
-                scores.append(quality.score_video_segment(src, start, length, sample, size, reference_filter(info, s),
-                                                          metric, grain))
-            remove_quietly(sample)
-            if not scores[-1].meets(target):
-                order.remove(i)
-                order.insert(0, i)                # (the hardest stretch first next time)
-                return False, quality.worst(scores)
-        return True, quality.worst(scores)
-
     guide = quality.guide(metric, target)
+
+    def attempt(number: int, q: int) -> tuple[bool, quality.Score]:
+        start, length = segments[number]
+        steps.report(f"Testing {encoders.quality_label(encoder)} {q}: sample {number + 1} of {len(segments)}")
+        if cancel is not None and cancel.is_set():
+            raise tools.Cancelled()
+        sample = work_name(src.parent, whole.out.suffix if whole else ".mkv", "-sample")
+        samples.append(sample)
+        if whole is not None:
+            whole.encode(q, grain, sample)
+            score = quality.score_video_output(src, sample, start, length, size, reference_filter(info, s), metric, grain)
+            # (or the best there is, as asked for: it's used if none does)
+            if score.meets(target) or (q == ladder[0] and grain == asked_grain):
+                os.replace(sample, whole.out)
+                whole.score = score
+        else:
+            tools.run(build_args(src, sample, info, s, encoder, q, segment=(start, length), progress=False,
+                                 grain=grain), timeout=1800)
+            score = quality.score_video_segment(src, start, length, sample, size, reference_filter(info, s), metric,
+                                                grain)
+        remove_quietly(sample)
+        return score.meets(target), score
+
+    def choose() -> int | None:
+        """Every sample has to meet the target, as the finished video is judged by its worst stretch (measure). The
+        first one settles a setting; the others usually only confirm it, and search below it when they miss."""
+        q = None
+        for number in range(len(segments)):
+            left = ladder if q is None else ladder[:ladder.index(q) + 1]
+            found = quality.search(left, partial(attempt, number), guide, last_first=q is not None)
+            if found is None:
+                return None
+            q = found[0]
+        return q
+
     try:
-        chosen = quality.search(ladder, attempt, guide)
+        chosen = choose()
         if chosen is None and grain:
             # Some textures don't survive the denoising: if the target can't be reached with grain re-created,
             # keep the grain instead (the caller sees grain 0 in the choice).
             grain = 0
-            chosen = quality.search(ladder, attempt, guide)
+            chosen = choose()
             if chosen is not None:
-                return chosen[0], f"{encoders.quality_label(encoder)} {chosen[0]} (grain kept)"
+                return chosen, f"{encoders.quality_label(encoder)} {chosen} (grain kept)"
     finally:
         remove_quietly(*samples)
     name = encoders.quality_label(encoder)
@@ -989,8 +992,7 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
         if source_rate_limit(info, s, encoder):
             raise NotWorthIt("Requested video quality cannot be reached within the source bitrate budget; original kept")
         return ladder[0], f"{name} {ladder[0]} (target not reached)"
-    q, score = chosen
-    return q, f"{name} {q}"
+    return chosen, f"{name} {chosen}"
 
 
 def measure(src: Path, info: VideoInfo, out: Path, s: VideoSettings, cancel: threading.Event | None = None,
