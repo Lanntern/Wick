@@ -79,7 +79,7 @@ class Score:
         return self.value <= limit if self.metric in LOWER_IS_BETTER else self.value >= limit
 
     def above(self, target: str) -> float:
-        """How far above the target, in steps of a picture's Smart quality list (roughly)."""
+        """How far above the target, in steps of the Smart quality list (roughly)."""
         return (self.value - THRESHOLDS[self.metric][target]) / SCORE_PER_STEP[self.metric]
 
     def verdict(self) -> str:
@@ -496,7 +496,13 @@ def search(values: list[int], try_value: Callable[[int], tuple[bool, T]],
 
 
 GUIDED_TRIES = 3     # then by halves: a picture whose scores jump about can't take more tries than that adds
-SCORE_PER_STEP = {"SSIMULACRA2": 1.5, "SSIM": 0.004}     # about how much one step of SMART_QUALITIES changes a score
+# About how much one step of SMART_QUALITIES (pictures) or SMART_STEPS (videos) changes a score.
+SCORE_PER_STEP = {"SSIMULACRA2": 1.5, "SSIM": 0.004, "VMAF": 0.3}
+
+
+def guide(metric: str, target: str) -> Callable[[Score], float] | None:
+    """``search``'s ``margin`` for scores of ``metric``; None (by halves) for one whose steps weren't measured."""
+    return (lambda score: score.above(target)) if metric in SCORE_PER_STEP else None
 
 
 __all__ = ["Score", "Original", "THRESHOLDS", "TARGET_LABELS", "VIDEO_METRICS", "VIDEO_METRIC_LABELS",

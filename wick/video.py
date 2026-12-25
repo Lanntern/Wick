@@ -397,7 +397,7 @@ _T = TypeVar("_T")
 _R = TypeVar("_R")
 
 
-def _two_at_a_time(step: Callable[[_T], _R], items: Iterable[_T]) -> list[_R]:
+def two_at_a_time(step: Callable[[_T], _R], items: Iterable[_T]) -> list[_R]:
     """Each item's result, in order, two FFmpegs at once (one waits on the disk and its own start much of the time;
     more than two gained nothing measurable). They stop with this thread's job."""
     cancel = tools.cancel_switch() or threading.Event()
@@ -437,7 +437,7 @@ def noise_sigma(src: Path, info: VideoInfo, cancel: threading.Event | None = Non
         return (np.add.reduceat(rows, np.arange(0, w, 16), axis=1) / 256).astype(np.float32)
 
     sigmas = []
-    for data in _two_at_a_time(frame, range(GRAIN_SAMPLES)):
+    for data in two_at_a_time(frame, range(GRAIN_SAMPLES)):
         if len(data) < w * h:
             continue
         y = np.frombuffer(data[: w * h], dtype=np.uint8).reshape(h, w).astype(np.int16)
@@ -912,8 +912,18 @@ def sample_segments(duration: float) -> list[tuple[float, float]]:
     return [(max(0.0, duration * f - SAMPLE_SECONDS / 2), SAMPLE_SECONDS) for f in (0.2, 0.5, 0.8)]
 
 
+@dataclass
+class WholeTries:
+    """For a clip so short that the sample is all of it: each try is the finished video itself, and the chosen one
+    is left at ``out``, scored, so it needn't be encoded and measured again."""
+    out: Path
+    encode: Callable[[int, int, Path], None]       # (setting, grain, file)
+    score: Any = None                              # the kept try's; None: nothing kept
+
+
 def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
-                  cancel: threading.Event | None = None, grain: int = 0) -> tuple[int, str]:
+                  cancel: threading.Event | None = None, grain: int = 0,
+                  whole: WholeTries | None = None) -> tuple[int, str]:
     """Pick the most compressed quality setting whose samples meet the perceptual target."""
     from . import quality
 
@@ -924,9 +934,14 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
     segments = sample_segments(info.duration)
     samples: list[Path] = []
 
+    if len(segments) > 1:
+        whole = None
+    asked_grain = grain
+
     # Every sample has to meet the target, as the finished video is judged by its worst stretch (measure). So a
     # setting is ruled out by its first sample that misses, and the sample that missed last is tried first.
     order = list(range(len(segments)))
+    ladder = SMART_STEPS[encoder]
 
     def attempt(q: int):
         scores = []
@@ -935,12 +950,21 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
             steps.report(f"Testing {encoders.quality_label(encoder)} {q}: sample {number} of {len(segments)}")
             if cancel is not None and cancel.is_set():
                 raise tools.Cancelled()
-            sample = work_name(src.parent, ".mkv", "-sample")
+            sample = work_name(src.parent, whole.out.suffix if whole else ".mkv", "-sample")
             samples.append(sample)
-            tools.run(build_args(src, sample, info, s, encoder, q, segment=(start, length), progress=False,
-                                 grain=grain), timeout=1800)
-            scores.append(quality.score_video_segment(src, start, length, sample, size, reference_filter(info, s), metric,
-                                                      grain))
+            if whole is not None:
+                whole.encode(q, grain, sample)
+                scores.append(quality.score_video_output(src, sample, start, length, size, reference_filter(info, s),
+                                                         metric, grain))
+                # (or the best there is, as asked for: it's used if none does)
+                if scores[-1].meets(target) or (q == ladder[0] and grain == asked_grain):
+                    os.replace(sample, whole.out)
+                    whole.score = scores[-1]
+            else:
+                tools.run(build_args(src, sample, info, s, encoder, q, segment=(start, length), progress=False,
+                                     grain=grain), timeout=1800)
+                scores.append(quality.score_video_segment(src, start, length, sample, size, reference_filter(info, s),
+                                                          metric, grain))
             remove_quietly(sample)
             if not scores[-1].meets(target):
                 order.remove(i)
@@ -948,14 +972,14 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
                 return False, quality.worst(scores)
         return True, quality.worst(scores)
 
+    guide = quality.guide(metric, target)
     try:
-        ladder = SMART_STEPS[encoder]
-        chosen = quality.search(ladder, attempt)
+        chosen = quality.search(ladder, attempt, guide)
         if chosen is None and grain:
             # Some textures don't survive the denoising: if the target can't be reached with grain re-created,
             # keep the grain instead (the caller sees grain 0 in the choice).
             grain = 0
-            chosen = quality.search(ladder, attempt)
+            chosen = quality.search(ladder, attempt, guide)
             if chosen is not None:
                 return chosen[0], f"{encoders.quality_label(encoder)} {chosen[0]} (grain kept)"
     finally:
@@ -977,13 +1001,14 @@ def measure(src: Path, info: VideoInfo, out: Path, s: VideoSettings, cancel: thr
 
     size = frame_size(info, s)
     metric = quality.video_metric(s.video_metric)
-    scores = []
+
+    def score(stretch: tuple[float, float]):
+        return quality.score_video_output(src, out, *stretch, size, reference_filter(info, s), metric, grain)
+
+    if cancel is not None and cancel.is_set():
+        return None
     try:
-        for start, length in sample_segments(info.duration):
-            if cancel is not None and cancel.is_set():
-                return None
-            scores.append(quality.score_video_output(src, out, start, length, size, reference_filter(info, s), metric,
-                                                     grain))
+        scores = two_at_a_time(score, sample_segments(info.duration))
     except tools.Cancelled:
         raise
     except Exception:  # noqa: BLE001 - a score is information, never a reason to fail
@@ -1241,6 +1266,7 @@ class _VideoEncode:
     q: int | None = None
     grain: int = 0
     notes: list[str] = field(default_factory=list)
+    kept: Any = None                 # the score of a try that is the finished video already (WholeTries)
 
     def look_at_source(self) -> None:
         base = dolby_vision_base(self.info)
@@ -1248,23 +1274,28 @@ class _VideoEncode:
             self.notes.append(f"Dolby Vision layer left out, {base} picture kept")
         if self.encoder != "libsvtav1":
             return
-        steps.report("Checking whether it's a screen recording")
+        steps.report("Checking for film grain, and whether it's a screen recording")
+        screen, grain = two_at_a_time(lambda look: look(), (
+            self._is_screen, lambda: grain_level(self.src, self.info, self.s, self.encoder, self.cancel)))
+        if screen:
+            self.info = dataclasses.replace(self.info, screen=True)
+            self.notes.append("screen recording: tuned for text and flat areas")
+        else:
+            self.grain = grain
+            if self.grain == BANDING_GRAIN:
+                self.notes.append("a light grain added to hide banding")
+            elif self.grain:
+                self.notes.append(f"film grain re-created on playback (level {self.grain})")
+
+    def _is_screen(self) -> bool:
         try:
-            if screen_recording(self.src, self.info, self.cancel):
-                self.info = dataclasses.replace(self.info, screen=True)
-                self.notes.append("screen recording: tuned for text and flat areas")
+            return screen_recording(self.src, self.info, self.cancel)
         except tools.Cancelled:
             raise
         except Exception:  # noqa: BLE001 - logged; then it's encoded as ordinary video
             from .log import ignored
             ignored("video.screen_recording")
-        if self.s.video_grain in ("auto", "banding") and not self.info.screen:
-            steps.report("Checking for film grain")
-            self.grain = grain_level(self.src, self.info, self.s, self.encoder, self.cancel)
-            if self.grain == BANDING_GRAIN:
-                self.notes.append("a light grain added to hide banding")
-            elif self.grain:
-                self.notes.append(f"film grain re-created on playback (level {self.grain})")
+            return False
 
     def encode_in_scenes(self) -> tuple[Path, str] | None:
         """Scene by scene (chunked); None if that failed and it should be encoded as a whole."""
@@ -1293,14 +1324,27 @@ class _VideoEncode:
         if not measures_quality(self.s):
             return
         steps.report("Encoding short samples to choose the quality")
-        self.q, choice = smart_quality(self.src, self.info, self.s, self.encoder, self.cancel, self.grain)
+        # (the processor's encoders only: the graphics card's have fallbacks of their own, in encode_whole)
+        whole = WholeTries(self.out, self._try) if self.encoder == encoders.CPU_ENCODERS[self.codec] else None
+        try:
+            self.q, choice = smart_quality(self.src, self.info, self.s, self.encoder, self.cancel, self.grain, whole)
+        except BaseException:
+            remove_quietly(self.out)
+            raise
+        self.kept = whole.score if whole else None
         if choice.endswith("(grain kept)"):
             self.grain = 0
             self.notes = [n for n in self.notes if not n.startswith(_GRAIN_NOTES)]
         self.notes.append(choice)
 
+    def _try(self, q: int, grain: int, out: Path) -> None:
+        tools.run_ffmpeg_progress(build_args(self.src, out, self.info, self.s, self.encoder, q, grain=grain,
+                                             fonts=self.fonts), self.info.duration, None, self.cancel)
+
     def encode_whole(self) -> tuple[Path, str]:
         try:
+            if self.kept is not None:
+                return self.finish(self.encoder)
             try:
                 self._encode(hw=self.s.video_encoder != "cpu" and HW_DECODE)   # ("CPU only": no graphics card)
             except tools.ToolError:
@@ -1348,7 +1392,8 @@ class _VideoEncode:
         verify_video(info, self.out, self.codec, expected_size=frame_size(info, s), audio_tracks=len(self.keep_audio),
                      src_path=self.src)
         steps.report("Measuring how close it looks to the original")
-        score = measure(self.src, info, self.out, s, self.cancel, self.grain if used == "libsvtav1" else 0)
+        score = self.kept or measure(self.src, info, self.out, s, self.cancel,
+                                     self.grain if used == "libsvtav1" else 0)
         if score is not None:
             check_quality_budget(score, info, s, used)
             self.notes.append(f"{score} ({score.verdict()})")
@@ -1429,7 +1474,7 @@ def verify_video(src: VideoInfo, out: Path, codec: str,
     # Decode the start and the end to catch truncated or corrupt output.
 
     seeks = (["-t", "3"], ["-sseof", "-3"])
-    for seek, (code, messages) in zip(seeks, _two_at_a_time(lambda seek: _decode_check(out, seek), seeks), strict=True):
+    for seek, (code, messages) in zip(seeks, two_at_a_time(lambda seek: _decode_check(out, seek), seeks), strict=True):
         if code == 0 and not messages:
             continue
         where = "start" if seek[0] == "-t" else "end"

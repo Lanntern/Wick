@@ -1,5 +1,8 @@
 """Scene-by-scene encoding, carrying on after a stop, film-grain detection and the extra quality measures."""
 
+import hashlib
+import json
+import re
 import subprocess
 import threading
 from pathlib import Path
@@ -7,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import have
-from wick import chunked, detected, quality, tools, video, video_encoders
+from wick import chunked, detected, engine, quality, tools, video, video_encoders
 from wick.plan import Plan
 from wick.probe import probe_video
 from wick.settings import Settings
@@ -329,3 +332,59 @@ def test_each_frame_is_compared_with_its_own_original(tmp_path, monkeypatch, kin
             scores = {"sample": quality.score_video_segment(src, start, 2.0, sample, size, prepare, metric),
                       "whole": quality.score_video_output(src, whole, start, 2.0, size, prepare, metric)}
             assert all(x.value > least for x in scores.values()), (start, metric, scores)
+
+
+@pytest.mark.parametrize("target", ["good", "identical", "out of reach"])
+def test_a_short_clips_chosen_try_is_the_result(tmp_path, monkeypatch, target):
+    """The sample of a short clip is all of it, so the try that's chosen (or the best there is) is used as it is:
+    the same file as encoding it once more, with its sound, checked and scored."""
+    if not (quality.has_vmaf() and video_encoders.encoder_works("libsvtav1")):
+        pytest.skip("needs VMAF and SVT-AV1")
+    src = tmp_path / "clip.mp4"
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:d=3:r=30", "-f", "lavfi", "-i",
+                    "sine=d=3", "-c:v", "libx264", "-crf", "8", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a",
+                    "aac", str(src)], check=True)
+    s = Settings(video_codec="av1", video_encoder="cpu", smart_quality=True, require_savings=False, video_grain="off",
+                 smart_target="good" if target == "good" else "identical")
+    if target == "out of reach":
+        monkeypatch.setitem(quality.THRESHOLDS["VMAF"], "identical", 101.0)
+    ran: list[list[str]] = []
+    real = tools.run_ffmpeg_progress
+    monkeypatch.setattr(tools, "run_ffmpeg_progress", lambda args, *a, **k: (ran.append(list(args)), real(args, *a, **k)))
+    info = probe_video(src)
+    plan = Plan(True, "", ".mp4", 0, route="video")
+    out, _used = video.convert_video(src, info, plan, s)
+    tried = [int(a[a.index("-crf") + 1]) for a in ran]
+    assert len(tried) == len(set(tried)), "a setting was encoded twice"
+    chosen = int(re.search(r"CRF (\d+)", plan.outcome).group(1))
+    assert chosen in tried and ("target not reached" in plan.outcome) is (target == "out of reach")
+    assert "VMAF" in plan.outcome and len(probe_video(out).audio_streams()) == 1
+    again = tmp_path / "again.mp4"
+    subprocess.run(video.build_args(src, again, info, s, "libsvtav1", chosen, progress=False), check=True)
+    assert abs(again.stat().st_size - out.stat().st_size) <= 0.02 * again.stat().st_size
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted({"clip.mp4", "again.mp4", out.name})
+
+
+def test_the_guided_search_makes_the_same_choice():
+    """Where the first tries go depends on the scores; what is chosen doesn't."""
+    steps = video.SMART_STEPS["libsvtav1"]
+    for top, slope in ((99.9, 0.02), (99.0, 0.15), (97.0, 0.06), (96.0, 0.4), (95.0, 0.1), (94.0, 0.2)):
+        for target in ("identical", "high", "good"):
+            def attempt(q, top=top, slope=slope, target=target):
+                score = quality.Score("VMAF", top - slope * (q - steps[0]))
+                return score.meets(target), score
+            by_halves = quality.search(steps, attempt)
+            assert quality.search(steps, attempt, quality.guide("VMAF", target)) == by_halves
+    assert quality.guide("Butteraugli", "good") is None
+
+
+def test_videos_found_not_worth_it_by_the_old_scores_are_tried_again():
+    """Scores used to compare frames with their neighbours: what was learned from those doesn't count. What
+    didn't come from a score does."""
+    plan = Plan(True, "", ".mp4", 0, route="video")
+    old = {}
+    for name, s in (("scored", Settings(smart_quality=True)), ("custom", Settings(video_quality="custom"))):
+        d = {k: v for k, v in s.to_dict().items() if k not in engine._NOT_OUTPUT}
+        blob = json.dumps([d, plan.route, plan.target_ext, plan.resize], sort_keys=True, default=str)
+        old[name] = hashlib.sha1(blob.encode(), usedforsecurity=False).hexdigest()[:16] == engine.tried_key(s, plan)
+    assert old == {"scored": False, "custom": True}
