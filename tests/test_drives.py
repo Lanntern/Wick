@@ -1,11 +1,14 @@
 """Spinning drives are read one file at a time; duplicates are hashed in parallel elsewhere (wick/drives.py)."""
 
+import os
 import random
 import threading
 from pathlib import Path
 
+import pytest
+
 from wick import drives
-from wick.cleanup import duplicates, similar
+from wick.cleanup import common, duplicates, music, similar
 
 
 def test_one_reader_when_any_file_is_on_a_spinning_drive(tmp_path, monkeypatch):
@@ -32,7 +35,7 @@ def test_duplicates_found_the_same_way_in_parallel(tmp_path, monkeypatch):
 
 
 def test_blake3_is_used_when_installed():
-    h = duplicates._hasher()
+    h = duplicates.hasher()
     h.update(b"wick")
     assert len(h.digest()) == 32
 
@@ -58,7 +61,14 @@ def test_duplicates_of_every_size_are_told_apart(tmp_path):
     assert len(found) == 5 and all(str(c.path)[:-1] == str(c.keeper)[:-1] for c in found)
 
 
-def test_look_alike_pairs_are_the_ones_comparing_every_photo_finds():
+native = pytest.mark.skipif(common.native is None and not os.environ.get("WICK_REQUIRE_NATIVE"),
+                            reason="the native code isn't built (native/mft)")
+
+
+@pytest.mark.parametrize("built", [pytest.param(True, marks=native), False])
+def test_look_alike_pairs_are_the_ones_comparing_every_photo_finds(built, monkeypatch):
+    if not built:
+        monkeypatch.setattr(common, "native", None)
     rnd = random.Random(3)
     hashes = [rnd.getrandbits(64) for _ in range(40)]
     for h in hashes[:]:
@@ -69,3 +79,26 @@ def test_look_alike_pairs_are_the_ones_comparing_every_photo_finds():
             if (hashes[i] ^ hashes[j]).bit_count() <= 3 and ratios[i] == ratios[j]}
     assert set(similar._close_pairs(hashes, ratios, 3, None)) == want and want
     assert similar._close_pairs([], [], 3, None) == similar._close_pairs([1], [1.0], 3, None) == []
+
+
+@native
+def test_native_matching_agrees_with_python(monkeypatch):
+    """Look-alike photos and same songs: the native loops and the Python ones, on many kinds of input."""
+    import numpy as np
+
+    rng = np.random.default_rng(5)
+    pairs, errors = [], []
+    for few in (4, 64, 4000):                                 # (few different bands: big buckets, some skipped as noise)
+        bands = rng.integers(0, few, (3000, 4), dtype=np.uint64)
+        hashes = [int(a | b << 16 | c << 32 | d << 48) for a, b, c, d in bands.tolist()]
+        ratios = (1.5 + rng.integers(0, 4, 3000) * 0.0225).tolist()          # (some right at the 3% limit)
+        pairs += [(hashes, ratios, limit) for limit in (0, 3, 6)]
+    long = rng.integers(0, 2 ** 32, 2600, dtype=np.uint32)
+    near = long ^ (np.uint32(1) << rng.integers(0, 32, 2600, dtype=np.uint32))
+    for a, b in ((long, near), (long[7:], near), (long, near[11:2000]), (long[:99], near), (long[:105], near[3:]),
+                 (long[:0], near), (long[::2].copy(), near[::2])):
+        errors += [(a, b), (b, a)]
+    fast = [sorted(similar._close_pairs(*p, None)) for p in pairs], [music.bit_error(*e) for e in errors]
+    monkeypatch.setattr(common, "native", None)
+    assert fast == ([sorted(similar._close_pairs(*p, None)) for p in pairs], [music.bit_error(*e) for e in errors])
+    assert any(fast[0]) and min(fast[1]) < 0.05 and max(fast[1]) == 1.0

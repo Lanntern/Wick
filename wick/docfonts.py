@@ -45,7 +45,7 @@ def office_text(parts: dict[str, bytes]) -> set[int]:
         if not name.lower().endswith(".xml"):
             continue
         text = data.decode("utf-8", "replace")
-        chars.update(ord(c) for c in html.unescape(_TAG.sub(" ", text)))
+        chars.update(map(ord, set(html.unescape(_TAG.sub(" ", text)))))
         for m in _SYM.finditer(data):
             code = int(m.group(1), 16)
             chars.update((code, code & 0xFF, 0xF000 | (code & 0xFF)))

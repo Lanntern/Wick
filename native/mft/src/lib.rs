@@ -3,6 +3,8 @@
 //! parent folder, size, date, attributes). It does exactly what `ntfs._parse` does, which stays as the fallback
 //! and as the reference the tests compare this with, record for record, error for error.
 
+mod matching;
+
 use std::collections::HashMap;
 
 use pyo3::exceptions::PyValueError;
@@ -268,6 +270,8 @@ fn _utf16_for_tests(data: &[u8]) -> String {
 #[pymodule]
 fn wick_mft(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Parser>()?;
+    m.add_function(wrap_pyfunction!(matching::close_pairs, m)?)?;
+    m.add_function(wrap_pyfunction!(matching::bit_error, m)?)?;
     m.add_function(wrap_pyfunction!(_utf16_for_tests, m)?)?;
     Ok(())
 }

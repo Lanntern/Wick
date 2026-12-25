@@ -17,6 +17,7 @@ from typing import Any, cast
 
 from ..formats import HEIC, IMAGE_KINDS, classify, plural, register_heif
 from ..log import ignored
+from . import common
 from .common import Candidate, Groups, ProgressFn, ScanResult, Ticker, cancelled, popcount, read_each, walk_files
 
 STRICTNESS = {"very": 3, "similar": 6}   # max differing bits of 64
@@ -140,7 +141,10 @@ def _distance(a: int, b: int) -> int:
 def _close_pairs(hashes: list[int], ratios: list[float], limit: int, cancel) -> list[tuple[int, int]]:
     """Index pairs within ``limit`` bits and the same shape. Candidates must share one 16-bit band (any
     two hashes within 3 bits do; within 6, most do). Photos sorted by a band stand next to those that share it:
-    each is compared with the next one, then (all at once, in numpy) the one after that, while the band lasts."""
+    each is compared with the next one, then (all at once, in numpy) the one after that, while the band lasts.
+    Native code does the same where it's built, in about a third of the time."""
+    if common.native is not None:
+        return cast("list[tuple[int, int]]", common.native.close_pairs(hashes, ratios, limit, _BANDS, _MAX_BUCKET))
     import numpy as np
 
     h = np.array(hashes, dtype=np.uint64)

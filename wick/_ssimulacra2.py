@@ -304,12 +304,16 @@ def _gaussian_reflect(image, sigma, truncate):
         pad[axis] = (r, r)
         p = np.pad(out, pad, mode="symmetric")
         n = out.shape[axis]
-        acc = None
+        acc = term = None
         for i, w in enumerate(k):
             sl = [slice(None)] * out.ndim
             sl[axis] = slice(i, i + n)
-            term = p[tuple(sl)] * w
-            acc = term if acc is None else acc + term
+            if acc is None:
+                acc = p[tuple(sl)] * w
+                term = np.empty_like(acc)
+            else:                          # (into the same memory each time: new arrays took most of the time)
+                np.multiply(p[tuple(sl)], w, out=term)
+                acc += term
         out = acc
     return out
 

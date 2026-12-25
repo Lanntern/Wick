@@ -79,6 +79,22 @@ def test_a_drive_scan_from_the_table_follows_the_usual_rules(image, tmp_path):
     assert sizes["clip.mp4"] == 300000
 
 
+def test_a_whole_drive_is_not_a_folder_inside_itself(tmp_path):
+    """NTFS stores the root folder as its own parent: with hidden items included, the scan went round for ever."""
+    tree = ntfs.Tree({ntfs.ROOT: ntfs.Node(".", ntfs.ROOT, True, 0, 0.0, ntfs.HIDDEN | ntfs.SYSTEM),
+                      40: ntfs.Node("Photos", ntfs.ROOT, True, 0, 0.0, 0),
+                      41: ntfs.Node("a.jpg", 40, False, 50_000, 1.0, 0)})
+    out = tmp_path / "list.gz"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(ntfs, "read_tree", lambda f, progress=None: tree)
+        ntfs.dump(None, [[]], lambda name: True, out)
+    listing = ntfs.load(out)
+    assert listing.subdirs == {ntfs.ROOT: [40]}
+    result = ScanResult(roots=[Path("X:/")])
+    walk_listing(result, Path("X:/"), listing, 0, Settings(include_hidden=True), set())
+    assert [e.path.as_posix() for e in result.entries] == ["X:/Photos/a.jpg"]
+
+
 def test_not_ntfs_is_refused(tmp_path):
     f = tmp_path / "zeros"
     f.write_bytes(b"\0" * 4096)

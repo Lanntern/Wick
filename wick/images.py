@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import dataclasses
 import filecmp
-import hashlib
 import io
 import math
 import tempfile
@@ -19,9 +18,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from . import metadata as md
-from . import steps, tools
+from . import quickpng, steps, tools
 from .fileops import remove_quietly, staged, work_dir, work_name
 from .formats import BMP, GIF, HEIC, JPEG, PNG, TIFF, WEBP, ImageInfo, human, register_heif
+from .hashing import hasher
 from .isolated import isolated
 from .plan import Plan
 from .settings import ImageSettings
@@ -431,11 +431,27 @@ def _intermediate_png(ctx: Ctx) -> Path:
     if img.mode == "CMYK":
         img = img.convert("RGB")
     path = ctx.tmp(".png", "-mid")
-    kw = {"icc_profile": meta.icc} if meta.icc else {}
-    img.save(path, "PNG", compress_level=0, **kw)   # temporary: uncompressed is faster to write and read
+    data = quickpng.png(img, meta.icc)
     if meta.exif or meta.xmp:
-        path.write_bytes(md.png_write_meta(path.read_bytes(), md.Meta(meta.exif, meta.xmp, None), False))
+        data = md.png_write_meta(data, md.Meta(meta.exif, meta.xmp, None), False)
+    path.write_bytes(data)
     return path
+
+
+def _for_encoder(ctx: Ctx, img, icc: bytes | None) -> Path:
+    path = quickpng.save_for_encoder(img, ctx.tmp(".png", "-mid"), icc)
+    ctx.temps.append(path)
+    return path
+
+
+def _jxl_source(ctx: Ctx) -> tuple[Path, md.Meta]:
+    """What cjxl reads for a picture it can't open itself (or that's resized), and the metadata to give the result."""
+    if ctx.deep:
+        path = _ffmpeg_png(ctx, ctx.staged, ctx.plan.resize)
+        with open_image(path) as im:
+            return path, md.read_meta(im)
+    img, meta = load_static(ctx)
+    return _for_encoder(ctx, img.convert("RGB") if img.mode == "CMYK" else img, meta.icc), meta
 
 
 def load_frames(path: Path):
@@ -455,14 +471,25 @@ def load_frames(path: Path):
 
 # ---------------------------------------------------------------- digests
 
+def _comparable(im):
+    """The pixels as RGB, or premultiplied RGBA (invisible color under alpha=0 ignored) when something shows
+    through: the same picture gives the same bytes whether or not its file has an (opaque) alpha channel."""
+    if im.mode in ("RGB", "L", "1") and "transparency" not in im.info:
+        return im.convert("RGB")
+    rgba = im.convert("RGBA")
+    if rgba.getchannel("A").getextrema()[0] == 255:
+        return rgba.convert("RGB")
+    return rgba.convert("RGBa")
+
+
 def digest_images(images) -> tuple[int, str]:
-    """Count + SHA-256 of premultiplied RGBA pixels (invisible color under alpha=0 ignored)."""
-    h = hashlib.sha256()
+    """Count + checksum of the pixels (_comparable)."""
+    h = hasher()
     n = 0
     for im in images:
-        rgba = im.convert("RGBA").convert("RGBa")
-        h.update(f"{rgba.width}x{rgba.height};".encode())
-        h.update(rgba.tobytes())
+        px = _comparable(im)
+        h.update(f"{px.width}x{px.height}{px.mode};".encode())
+        h.update(px.tobytes())
         n += 1
     return n, h.hexdigest()
 
@@ -598,7 +625,7 @@ def _route_jxl_transcode(ctx: Ctx):
 def _route_jxl(ctx: Ctx):
     p = ctx.plan
     direct = not p.resize and ctx.kind in (PNG, GIF)
-    src = ctx.staged if direct else _intermediate_png(ctx)
+    src, meta = (ctx.staged, None) if direct else _jxl_source(ctx)
     quality = ["-d", "0"] if p.lossless else ["-q", str(ctx.s.image_quality)]
     try:
         tools.run([tools.require("cjxl"), src.name, ctx.out.name, "-e", str(ctx.effort),
@@ -618,10 +645,9 @@ def _route_jxl(ctx: Ctx):
                f"--num_threads={ctx.s.threads_per_job()}", "--quiet",
                    *quality], cwd=ctx.dir, timeout=3600)
     # cjxl doesn't reliably carry EXIF/XMP over from PNG input: write the boxes ourselves.
-    with open_image(src) as im:
-        meta = md.read_meta(im)
-    if direct:
-        meta = md.filter_meta(meta, "keep")  # staged copy was already filtered
+    if meta is None:
+        with open_image(src) as im:
+            meta = md.filter_meta(md.read_meta(im), "keep")  # staged copy was already filtered
     if meta.exif or meta.xmp:
         ctx.out.write_bytes(md.jxl_write_meta(ctx.out.read_bytes(), meta))
     return _check_same_pixels(ctx, src) if p.lossless else _check_decodes(ctx)
@@ -706,8 +732,7 @@ def _route_jpeg(ctx: Ctx):
     img, meta = load_static(ctx)
     cjpegli = tools.find_tool("cjpegli")
     if cjpegli and img.mode in ("RGB", "L"):
-        mid = ctx.tmp(".png", "-mid")
-        img.save(mid, "PNG", compress_level=0)
+        mid = _for_encoder(ctx, img, None)
         args = [cjpegli, mid.name, ctx.out.name, "-q", str(s.image_quality), f"--chroma_subsampling={sub}"]
         if not s.jpeg_progressive:
             args.append("--progressive_level=0")
@@ -858,9 +883,7 @@ def open_for_display(path: Path):
 
 def decode_for_display(path: Path) -> bytes:
     """PNG bytes of the first frame of any supported image."""
-    buf = io.BytesIO()
-    open_for_display(path).save(buf, "PNG", compress_level=0)   # in memory, read once: compression only costs time
-    return buf.getvalue()
+    return quickpng.png(open_for_display(path))
 
 
 __all__ = ["convert_image", "VerificationFailed", "NotWorthIt", "decode_for_display", "open_for_display", "pixel_hash",

@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "wick-mft"
 version = "1.0.0"
-description = "Wick's NTFS file table (MFT) record parser, in native code (optional: wick/ntfs.py does the same in Python)"
+description = "Wick's native code: the NTFS file table (MFT) record parser and Clean Up's matching loops (optional: Python does the same)"
 license = "GPL-3.0-only"
 requires-python = ">=3.11"
 

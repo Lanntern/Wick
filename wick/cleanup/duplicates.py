@@ -5,7 +5,6 @@ disk was no more than about a tenth faster with it.)"""
 
 from __future__ import annotations
 
-import hashlib
 import os
 import threading
 from collections import defaultdict
@@ -15,6 +14,7 @@ from pathlib import Path
 from typing import cast
 
 from ..formats import plural
+from ..hashing import hasher
 from .common import Candidate, ProgressFn, ScanResult, cancelled, walk_files
 from .similar import add_live_companion, format_pair
 
@@ -22,21 +22,10 @@ PARTIAL = 64 * 1024            # read from each end first; files no longer than 
 HASH_READERS = 4               # files read and hashed at once on SSDs (one on hard drives: see drives.readers)
 
 
-def _hasher():
-    """BLAKE3 where it's installed (several times faster, still cryptographic: a file made to collide can't pose
-    as a duplicate), else BLAKE2b. Both release Python's lock while hashing, so readers run in parallel."""
-    try:
-        from blake3 import blake3
-
-        return blake3()
-    except ImportError:
-        return hashlib.blake2b(digest_size=32)
-
-
 def _ends(path: Path, size: int) -> bytes | None:
     """The checksum of a file's first and last PARTIAL bytes, or of all of it when it's no longer than both."""
     try:
-        h = _hasher()
+        h = hasher()
         with open(path, "rb", buffering=0) as f:
             if size > 2 * PARTIAL:
                 h.update(f.read(PARTIAL))
@@ -52,7 +41,7 @@ def _ends(path: Path, size: int) -> bytes | None:
 
 def _full(path: Path, cancel: threading.Event | None, on_bytes: Callable[[int], None]) -> bytes | None:
     try:
-        h = _hasher()
+        h = hasher()
         with open(path, "rb", buffering=0) as f:
             while chunk := f.read(1 << 20):
                 if cancelled(cancel):

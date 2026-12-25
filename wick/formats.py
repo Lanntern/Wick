@@ -350,11 +350,43 @@ def has_embedded_video(path: Path, f: BinaryIO | None = None, head: bytes | None
                 head = f.read(256 * 1024)
             if any(m in head for m in _MOTION_HEAD):
                 return True
-            f.seek(max(0, size - 64 * 1024))
-            tail = f.read()
-        return any(m in tail for m in _MOTION_TAIL)
+            return has_motion_tail(f, head)
     except OSError:
         return False
+
+
+_BIG_PICTURE = 80_000_000        # (pixels; larger ones are left to Pillow and its limits)
+
+
+def _read_jpeg_info(path: Path, f: BinaryIO | None) -> ImageInfo | None:
+    """An ordinary JPEG's details straight from its header: about four times as fast as opening it with Pillow,
+    which reads all of its EXIF too. None: let Pillow read it (or say it's damaged)."""
+    from . import jpegparts
+
+    try:
+        with _reading(path, f) as f:
+            head = f.read(256 * 1024)
+            found = jpegparts.header(head)
+            if found is None or found[1] * found[2] > _BIG_PICTURE:
+                return None
+            segments, width, height, mode = found
+            info = ImageInfo(width, height, 1, 8, 1, False, mode)
+            info.extras = jpegparts.kind(segments)
+            info.motion = any(m in segments for m in _MOTION_HEAD) or has_motion_tail(f, head)
+            return info
+    except OSError:
+        return None
+
+
+def has_motion_tail(f: BinaryIO, head: bytes) -> bool:
+    """Samsung's mark in the last 64 KB (``head``: the file's start, already read)."""
+    size = os.fstat(f.fileno()).st_size
+    if size <= len(head):
+        tail = head[-64 * 1024:]
+    else:
+        f.seek(max(0, size - 64 * 1024))
+        tail = f.read()
+    return any(m in tail for m in _MOTION_TAIL)
 
 
 def read_image_info(path: Path, kind: str, f: BinaryIO | None = None) -> ImageInfo | None:
@@ -376,6 +408,10 @@ def read_image_info(path: Path, kind: str, f: BinaryIO | None = None) -> ImageIn
         if p.animated:
             frames = _pil_frames(path, f) or 2
         return ImageInfo(p.width, p.height, frames, p.bit_depth, 1, True)
+    return (_read_jpeg_info(path, f) if kind == JPEG else None) or _read_with_pillow(path, kind, f)
+
+
+def _read_with_pillow(path: Path, kind: str, f: BinaryIO | None) -> ImageInfo | None:
     if kind == HEIC:
         register_heif()
     try:

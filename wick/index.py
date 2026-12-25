@@ -11,7 +11,6 @@ import os
 import sqlite3
 import threading
 import time
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -141,7 +140,7 @@ def store(items: list[tuple[Path, int, float, str, Any]]) -> None:
     if not _state.enabled or not items:
         return
     now = time.time()
-    rows = [(_key(p), size, mtime, kind, json.dumps(asdict(info)) if info is not None else "null", now)
+    rows = [(_key(p), size, mtime, kind, json.dumps(info, default=vars), now)       # (their fields)
             for p, size, mtime, kind, info in items]
     try:
         with _lock:
