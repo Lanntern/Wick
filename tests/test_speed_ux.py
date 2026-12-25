@@ -78,6 +78,36 @@ def test_the_gate_halves_while_something_is_full_screen():
     assert engine.Gate(1, busy=lambda: True).allowed() == 1
 
 
+def test_few_files_share_all_the_processor(tmp_path, monkeypatch):
+    """One photo's encoder gets every core (it got one, as if a batch were running); in a batch each file gets its
+    share, and the last ones more. Fewer while something is full-screen, and as set by hand when it is."""
+    from wick.formats import JPEG
+    from wick.plan import Plan
+    from wick.scanner import FileEntry
+
+    monkeypatch.setattr(engine.os, "cpu_count", lambda: 8)
+    assert [engine.Gate(8, busy=lambda: False, files=n).threads() for n in (1, 2, 3, 8, 500)] == [8, 4, 2, 1, 1]
+    assert engine.Gate(8, busy=lambda: True, files=1).threads() == 4
+    assert engine.Gate(2, busy=lambda: False, files=9).threads() == 4                    # (two at once on a hard drive)
+
+    def seen(files: int, **settings) -> list[int]:
+        got = []
+
+        def processor(entry, plan, s, *_):
+            got.append(s.threads_per_job())
+            return engine.FileResult(entry, engine.SKIPPED, "")
+
+        items = [(FileEntry(tmp_path / f"{i}.jpg", 1000, JPEG, 0.0), Plan(True, "jxl", ".jxl")) for i in range(files)]
+        engine.run_job(items, Settings(**settings), tmp_path, processor=processor)
+        return got
+
+    monkeypatch.setattr(engine, "default_workers", lambda s: s.workers or 8)
+    monkeypatch.setattr("wick.power.user_busy", lambda: False)
+    assert seen(1) == [8]
+    assert seen(1, encoder_threads=3) == [3]
+    assert seen(1, workers=4) == [2]
+
+
 def test_photos_and_videos_overlap_when_the_card_encodes(tmp_path, monkeypatch):
     from wick.formats import JPEG, VIDEO
     from wick.plan import Plan

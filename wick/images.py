@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from . import jpegopt, quickpng, steps, tools
 from . import metadata as md
-from . import quickpng, steps, tools
 from .fileops import remove_quietly, staged, work_dir, work_name
 from .formats import BMP, GIF, HEIC, JPEG, PNG, TIFF, WEBP, ImageInfo, human, register_heif
 from .hashing import hasher
@@ -700,9 +700,7 @@ def _route_heic(ctx: Ctx):
 
 
 def _route_jpeg_opt(ctx: Ctx):
-    import mozjpeg_lossless_optimization as mz
-
-    data = mz.optimize(ctx.staged.read_bytes(), copy=mz.COPY_MARKERS.ALL)
+    data = jpegopt.optimize(ctx.staged.read_bytes(), threads=ctx.s.threads_per_job())
     ctx.out.write_bytes(jpeg_extras(ctx, data))
     return _check_same_pixels(ctx, ctx.staged)
 
@@ -745,9 +743,7 @@ def _route_jpeg(ctx: Ctx):
                  progressive=s.jpeg_progressive, optimize=True)
         data = buf.getvalue()
         if s.jpeg_progressive:
-            import mozjpeg_lossless_optimization as mz
-
-            data = mz.optimize(data, copy=mz.COPY_MARKERS.ALL)
+            data = jpegopt.optimize(data)
     ctx.out.write_bytes(jpeg_extras(ctx, md.jpeg_write_meta(data, meta, drop_other=False)))
     return _check_decodes(ctx)
 

@@ -14,7 +14,7 @@ import time
 import time as _time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -708,10 +708,11 @@ class Gate:
 
     CHECK_EVERY = 5.0
 
-    def __init__(self, limit: int, busy=None):
+    def __init__(self, limit: int, busy=None, files: int = 0):
         from . import power
 
         self.limit = max(1, limit)
+        self.files = files                  # (still to finish, the running ones included)
         self.busy = busy or power.user_busy
         self.active = 0
         self.cond = threading.Condition()
@@ -736,9 +737,18 @@ class Gate:
             self.active += 1
         return self
 
+    def threads(self) -> int:
+        """Processor threads for one file's encoder: its share when files run side by side, more when fewer are left
+        than could run (a single photo gets them all; JPEG XL makes the same file with any number)."""
+        with self.cond:
+            allowed = self.allowed()
+            cores = max(1, (os.cpu_count() or 2) * allowed // self.limit)
+            return max(1, cores // max(1, min(self.files, allowed)))
+
     def __exit__(self, *exc):
         with self.cond:
             self.active -= 1
+            self.files -= 1
             self.cond.notify_all()
         return False
 
@@ -758,8 +768,10 @@ class _Job:
     results: list[FileResult] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def one(self, entry: FileEntry, plan: Plan) -> None:
-        """One file, start to end: waits while paused, skips what was tried before, reports as it goes."""
+    def one(self, entry: FileEntry, plan: Plan, threads: int = 0) -> None:
+        """One file, start to end: waits while paused, skips what was tried before, reports as it goes.
+        ``threads``: for its encoder (0: as the settings say)."""
+        s = replace(self.s, encoder_threads=threads) if threads else self.s
         if self.s.low_priority:
             tools.lower_thread_priority()
         while self.pause is not None and self.pause.is_set() and not self.cancel.is_set():
@@ -773,7 +785,7 @@ class _Job:
             self.events.file_started(entry)
             with steps.reporting(functools.partial(self.events.file_step, entry)), tools.pausing(self.pause):
                 try:
-                    r = self.processor(entry, plan, self.s, self.writer, self.cancel,
+                    r = self.processor(entry, plan, s, self.writer, self.cancel,
                                        functools.partial(self.events.file_progress, entry))
                 except BaseException:
                     self.cancel.set()      # (here, not only in run_all: this thread is free for the next file now)
@@ -812,11 +824,12 @@ def _run_files(job: _Job, images: list[tuple[FileEntry, Plan]], videos: list[tup
                plan: Schedule) -> None:
     """Photos (and other files) on ``plan.image_workers`` threads; videos on their own threads, alongside the
     photos when a graphics card encodes them (``plan.overlap``), else after them."""
-    image_gate = Gate(plan.image_workers)
+    image_gate = Gate(plan.image_workers, files=len(images))
+    shared = not (job.s.encoder_threads or job.s.workers)     # (the speed test sets its own)
 
     def image_one(entry: FileEntry, p: Plan) -> None:
         with image_gate:
-            job.one(entry, p)
+            job.one(entry, p, image_gate.threads() if shared else 0)
 
     def run_videos() -> None:
         # Own threads so priority can be lowered; two at once on NVIDIA GPUs (two hardware encoders).

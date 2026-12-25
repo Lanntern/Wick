@@ -99,17 +99,27 @@ def identical_channels(src: Path, info: AudioInfo, exact: bool) -> bool:
     """True when a stereo file's left and right channels carry the same signal."""
     if info.channels != 2:
         return False
+    # Real stereo shows within seconds (the peak of the difference only grows), so most files aren't read further.
+    return not (info.duration > 2 * STEREO_SHOWS_SECONDS and
+                _channels_differ(src, info, exact, ["-t", str(STEREO_SHOWS_SECONDS)])) and \
+        not _channels_differ(src, info, exact, [])
+
+
+STEREO_SHOWS_SECONDS = 5
+
+
+def _channels_differ(src: Path, info: AudioInfo, exact: bool, part: list[str]) -> bool:
     ffmpeg = tools.require("ffmpeg")
-    proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, "-i", str(src), "-map", f"0:{info.audio_index}",
+    proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, *part, "-i", str(src), "-map", f"0:{info.audio_index}",
                       "-af", "pan=mono|c0=c0-c1,astats=metadata=0:measure_perchannel=none:measure_overall=Peak_level",
                       "-f", "null", "-"], timeout=1800, check=False, untrusted=True)
     m = re.search(r"Peak level dB:\s*(-?inf|-?[0-9.]+)", proc.stderr)
     if proc.returncode != 0 or not m:
-        return False
+        return True
     level = m.group(1)
     if level.endswith("inf"):
-        return True
-    return not exact and float(level) < -80.0  # lossy decoders may differ by rounding noise
+        return False
+    return exact or float(level) >= -80.0  # lossy decoders may differ by rounding noise
 
 
 @isolated
@@ -439,17 +449,18 @@ def trim_padding(src: Path, dst: Path) -> int:
     return len(data) - len(new)
 
 
-def pcm_md5(path: Path, stream: str, mono: bool = False) -> str:
-    """MD5 of the decoded audio as 32-bit samples (comparable across WAV, FLAC, ALAC...)."""
-    ffmpeg = tools.require("ffmpeg")
-    args = [ffmpeg, *tools.FFMPEG_QUIET, "-i", str(path), "-map", stream]
-    if mono:
-        args += ["-af", "pan=mono|c0=c0"]
-    out = tools.run(args + ["-c:a", "pcm_s32le", "-f", "md5", "-"], timeout=3600, untrusted=True).stdout
-    m = re.search(r"MD5=([0-9a-f]+)", out)
-    if not m:
+def same_sound(a: Path, a_index: int, b: Path, b_index: int, mono: bool = False) -> bool:
+    """Whether two files' audio streams decode to the same 32-bit samples (comparable across WAV, FLAC, ALAC...).
+    ``mono``: ``b`` holds only the left channel of ``a``. Both are decoded in one go, with one thread each: more
+    make a single stream slower."""
+    md5 = ["-c:a", "pcm_s32le", "-f", "md5", "-"]
+    out = tools.run([tools.require("ffmpeg"), *tools.FFMPEG_QUIET, "-threads", "1", "-i", str(a), "-threads", "1",
+                     "-i", str(b), "-map", f"0:{a_index}", *(["-af", "pan=mono|c0=c0"] if mono else []), *md5,
+                     "-map", f"1:{b_index}", *md5], timeout=3600, untrusted=True).stdout
+    sums: list[str] = re.findall(r"MD5=([0-9a-f]+)", out)
+    if len(sums) != 2:
         raise VerificationFailed("couldn't decode the audio to compare")
-    return m.group(1)
+    return sums[0] == sums[1]
 
 
 def verify_audio(src: Path, info: AudioInfo, out: Path, fmt: str, mono: bool, exact: bool,
@@ -464,7 +475,7 @@ def verify_audio(src: Path, info: AudioInfo, out: Path, fmt: str, mono: bool, ex
     if info.duration > 0 and abs(got.duration - info.duration) > max(0.5, info.duration * 0.01):
         raise VerificationFailed(f"duration {got.duration:.1f}s instead of {info.duration:.1f}s")
     if exact:
-        if pcm_md5(src, f"0:{info.audio_index}", mono) != pcm_md5(out, f"0:{got.audio_index}"):
+        if not same_sound(src, info.audio_index, out, got.audio_index, mono):
             raise VerificationFailed("decoded audio differs from the original")
         return
     ffmpeg = tools.require("ffmpeg")
@@ -528,7 +539,7 @@ def _trim(src: Path, info: AudioInfo, plan: Plan) -> Path:
         got = probe_audio(out)
         if got is None or got.tags != info.tags or len(pictures_of(got)) != len(pictures_of(info)):
             raise VerificationFailed("the tags changed")
-        if pcm_md5(src, f"0:{info.audio_index}") != pcm_md5(out, f"0:{got.audio_index}"):
+        if not same_sound(src, info.audio_index, out, got.audio_index):
             raise VerificationFailed("the sound changed")
         plan.outcome = "empty space in the tags removed, sound and tags untouched"
         return out
@@ -568,7 +579,7 @@ def _shrink_art(src: Path, info: AudioInfo, plan: Plan, on_progress, cancel) -> 
         got = probe_audio(out)
         if got is None or len(pictures_of(got)) != len(pictures):
             raise VerificationFailed("some of the album art went missing")
-        if pcm_md5(src, f"0:{info.audio_index}") != pcm_md5(out, f"0:{got.audio_index}"):
+        if not same_sound(src, info.audio_index, out, got.audio_index):
             raise VerificationFailed("the sound changed")
         plan.outcome = "album art stored smaller (same pixels), sound untouched"
         return out

@@ -3,6 +3,7 @@
 //! parent folder, size, date, attributes). It does exactly what `ntfs._parse` does, which stays as the fallback
 //! and as the reference the tests compare this with, record for record, error for error.
 
+mod jpegopt;
 mod looks;
 mod matching;
 
@@ -272,6 +273,7 @@ fn _utf16_for_tests(data: &[u8]) -> String {
 fn wick_mft(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Parser>()?;
     m.add_class::<looks::Original>()?;
+    m.add_function(wrap_pyfunction!(jpegopt::optimize_jpeg, m)?)?;
     m.add_function(wrap_pyfunction!(matching::close_pairs, m)?)?;
     m.add_function(wrap_pyfunction!(matching::bit_error, m)?)?;
     m.add_function(wrap_pyfunction!(_utf16_for_tests, m)?)?;
