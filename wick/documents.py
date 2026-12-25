@@ -17,11 +17,15 @@ from __future__ import annotations
 import importlib.util
 import io
 import zipfile
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import cast
+from typing import TypeVar, cast
 
-from . import jpegopt
+from . import jpegopt, tools
 from .fileops import remove_quietly, work_name
+from .hashing import hasher
 from .images import NotWorthIt, VerificationFailed
 from .isolated import isolated
 from .log import ignored
@@ -43,6 +47,33 @@ def pdf_available() -> bool:
 
 
 # ---------------------------------------------------------------- pictures
+
+K = TypeVar("K")
+
+
+def side_by_side(pictures: Iterable[tuple[K, bytes]], shrink: Callable[[K, bytes], bytes],
+                 threads: int) -> Iterator[tuple[K, bytes, bytes]]:
+    """(key, picture, ``shrink(key, picture)``) for each, in order, with ``threads`` of them worked on at once. Only
+    a few are held at a time: a document can have hundreds of large ones."""
+    if threads <= 1:
+        for key, data in pictures:
+            yield key, data, shrink(key, data)
+        return
+    waiting: deque[tuple[K, bytes, Future[bytes]]] = deque()
+    with ThreadPoolExecutor(max_workers=threads, initializer=tools.lower_thread_priority) as pool:
+        try:
+            for key, data in pictures:
+                waiting.append((key, data, pool.submit(shrink, key, data)))
+                if len(waiting) >= 2 * threads:
+                    key, data, done = waiting.popleft()
+                    yield key, data, done.result()
+            while waiting:
+                key, data, done = waiting.popleft()
+                yield key, data, done.result()
+        finally:
+            for _key, _data, left in waiting:
+                left.cancel()
+
 
 def same_pixels(a: bytes, b: bytes) -> bool:
     from PIL import Image, ImageChops
@@ -214,7 +245,7 @@ def _picture_part(name: str, any_folder: bool) -> bool:
 
 
 def optimize_office(src: Path, reduce: bool = False, long_edge: int = REDUCE_LONG_EDGE, fonts: bool = True,
-                    crop: bool = False, pivots: bool = False, zopfli: bool = False) -> Path:
+                    crop: bool = False, pivots: bool = False, zopfli: bool = False, threads: int = 1) -> Path:
     """A smaller copy of ``src`` next to it (verified); the caller decides whether to keep it. ``fonts``: cut the
     embedded fonts; ``crop``: cut off what crops hide; ``pivots``: leave Excel's pivot caches to be rebuilt;
     ``zopfli``: denser (slower) compression for the text parts. E-books (.epub) and comic books (.cbz) too."""
@@ -245,16 +276,20 @@ def optimize_office(src: Path, reduce: bool = False, long_edge: int = REDUCE_LON
                 officeslim.crop_pictures(pkg, lossy_ok=reduce)
             if pivots:
                 officeslim.drop_pivot_caches(pkg)
-        for name in pkg.names:
-            if name in pkg.removed or name in pkg.renamed or not _picture_part(name, book):
-                continue
-            data = pkg.data[name]
-            new = data
+
+        def shrink(name: str, data: bytes) -> bytes:
             pext = "." + name.lower().rsplit(".", 1)[-1]
             if reduce:
-                new = reduce_picture(new, pext, long_edge)
-            new = shrink_png(new) if pext == ".png" else shrink_jpeg(new)
-            if new is not data and new != data:
+                data = reduce_picture(data, pext, long_edge)
+            return shrink_png(data) if pext == ".png" else shrink_jpeg(data)
+
+        pictures = [(name, pkg.data[name]) for name in pkg.names
+                    if name not in pkg.removed and name not in pkg.renamed and _picture_part(name, book)]
+        compared: set[tuple[bytes, bytes]] = set()          # (pictures found to have the same pixels, by their hashes)
+        for name, data, new in side_by_side(pictures, shrink, threads):
+            if new != data:
+                if not reduce:
+                    compared.add((_hash(data), _hash(new)))
                 pkg.data[name] = new
                 pkg.changed.add(name)
         if zopfli:
@@ -276,14 +311,22 @@ def optimize_office(src: Path, reduce: bool = False, long_edge: int = REDUCE_LON
                         zout.writestr(zi, pkg.data[name])
                 finally:
                     _zopfli_here.on = False
-        _verify_office(src, out, pkg, lossless=not reduce)
+        _verify_office(src, out, pkg, not reduce, compared)
         return out
     except BaseException:
         remove_quietly(out)
         raise
 
 
-def _verify_office(src: Path, out: Path, pkg, lossless: bool) -> None:
+def _hash(data: bytes) -> bytes:
+    h = hasher()
+    h.update(data)
+    return cast(bytes, h.digest())
+
+
+def _verify_office(src: Path, out: Path, pkg, lossless: bool, compared: set[tuple[bytes, bytes]]) -> None:
+    """``compared``: pictures whose pixels were compared when they were made. When the document holds the very same
+    bytes, decoding them again would tell nothing new."""
     from PIL import Image
 
     with zipfile.ZipFile(src) as a, zipfile.ZipFile(out) as b:
@@ -301,6 +344,8 @@ def _verify_office(src: Path, out: Path, pkg, lossless: bool) -> None:
             if not ib.filename.lower().endswith((".png", ".jpg", ".jpeg")):
                 continue            # (a font cut and read back when it was made, or XML pointing at changes)
             old, new = a.read(ia), b.read(ib)
+            if (_hash(old), _hash(new)) in compared:
+                continue
             try:
                 with Image.open(io.BytesIO(new)) as im:
                     im.load()
@@ -342,7 +387,7 @@ def _pdfa_part(pdf) -> int:
 
 
 def optimize_pdf(src: Path, reduce: bool = False, long_edge: int = REDUCE_LONG_EDGE, fonts: bool = True,
-                 editing: bool = False) -> Path:
+                 editing: bool = False, threads: int = 1) -> Path:
     """``fonts``: cut whole embedded fonts; ``editing``: leave out Illustrator's and Photoshop's editing data."""
     import pikepdf
 
@@ -354,20 +399,23 @@ def optimize_pdf(src: Path, reduce: bool = False, long_edge: int = REDUCE_LONG_E
         with pikepdf.open(src) as pdf:
             pages = len(pdf.pages)
             boxes = [tuple(float(x) for x in p.mediabox) for p in pdf.pages]
-            for obj in pdf.objects:
-                if not isinstance(obj, pikepdf.Stream) or obj.get("/Subtype") != "/Image":
-                    continue
-                filt = obj.get("/Filter")
-                if filt != "/DCTDecode" or "/DecodeParms" in obj or "/SMask" in obj and reduce:
-                    continue
-                raw = obj.read_raw_bytes()
-                new = raw
-                if reduce and "/SMask" not in obj and "/Mask" not in obj:
-                    new = reduce_picture(new, ".jpg", long_edge)
-                new = shrink_jpeg(new, markers=False)
+
+            def pictures() -> Iterator[tuple[tuple[pikepdf.Stream, bool], bytes]]:
+                # (The PDF itself is only touched on this thread: qpdf isn't made for several.)
+                for obj in pdf.objects:
+                    if not isinstance(obj, pikepdf.Stream) or obj.get("/Subtype") != "/Image":
+                        continue
+                    if obj.get("/Filter") != "/DCTDecode" or "/DecodeParms" in obj or "/SMask" in obj and reduce:
+                        continue
+                    yield (obj, reduce and "/SMask" not in obj and "/Mask" not in obj), obj.read_raw_bytes()
+
+            def shrink(key: tuple[pikepdf.Stream, bool], raw: bytes) -> bytes:
+                return shrink_jpeg(reduce_picture(raw, ".jpg", long_edge) if key[1] else raw, markers=False)
+
+            for (obj, _reduced), raw, new in side_by_side(pictures(), shrink, threads):
                 if new == raw:
                     continue
-                if new is not raw and reduce:
+                if reduce:
                     from PIL import Image
 
                     with Image.open(io.BytesIO(new)) as im:
@@ -433,10 +481,11 @@ def _pdf_structure(path: Path, pages: int, fonts: bool) -> Path:
 
 @isolated(raises=(Unsupported,))
 def optimize(src: Path, reduce: bool = False, fonts: bool = True, editing: bool = False, crop: bool = False,
-             pivots: bool = False, zopfli: bool = False) -> Path:
+             pivots: bool = False, zopfli: bool = False, threads: int = 1) -> Path:
     if src.suffix.lower() in PDF_EXTS:
-        return optimize_pdf(src, reduce, fonts=fonts, editing=editing)
-    return optimize_office(src, reduce, fonts=fonts, crop=crop, pivots=pivots, zopfli=zopfli)
+        return optimize_pdf(src, reduce, fonts=fonts, editing=editing, threads=threads)
+    return optimize_office(src, reduce, fonts=fonts, crop=crop, pivots=pivots, zopfli=zopfli,
+                           threads=threads)
 
 
 __all__ = ["optimize", "optimize_office", "optimize_pdf", "office_pictures", "pdf_problem", "pdf_available",

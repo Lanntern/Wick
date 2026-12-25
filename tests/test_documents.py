@@ -161,3 +161,69 @@ def test_documents_through_the_compress_job(tmp_path):
     assert undo_run(run_id)[1] == 0
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == original
     assert not plan_entry(entries[0], Settings(documents="none")).convert
+
+
+def test_pictures_worked_on_side_by_side_come_out_the_same_and_in_order(tmp_path):
+    def never_many(held=[0]):                                        # noqa: B006 - a counter for this call
+        for i in range(40):
+            held[0] += 1
+            assert held[0] - len(got) <= 9                           # (only a few pictures are held at a time)
+            yield i, bytes([i])
+
+    got: list[tuple[int, bytes, bytes]] = []
+    for item in documents.side_by_side(never_many(), lambda i, data: data * 2, 4):
+        got.append(item)
+    assert got == [(i, bytes([i]), bytes([i]) * 2) for i in range(40)]
+
+    def fails(i, data):
+        raise RuntimeError("no")
+
+    with pytest.raises(RuntimeError):
+        list(documents.side_by_side(((i, b"") for i in range(40)), fails, 4))
+
+    book = tmp_path / "comic.cbz"
+    with zipfile.ZipFile(book, "w") as z:
+        for i in range(9):
+            page = io.BytesIO()
+            _photo((300 + i, 200)).save(page, "PNG" if i % 3 == 0 else "JPEG")
+            z.writestr(f"{i}.{'png' if i % 3 == 0 else 'jpg'}", page.getvalue())
+    pikepdf = pytest.importorskip("pikepdf")
+    scans = tmp_path / "scans.pdf"
+    pages = [_photo((300 + i, 200)) for i in range(9)]
+    pages[0].save(scans, save_all=True, append_images=pages[1:])
+    for reduce in (False, True):
+        one, four = (documents.optimize_office(book, reduce, 250, threads=n) for n in (1, 4))
+        with zipfile.ZipFile(one) as a, zipfile.ZipFile(four) as b:
+            assert [(i.filename, a.read(i)) for i in a.infolist()] == [(i.filename, b.read(i)) for i in b.infolist()]
+        one, four = (documents.optimize_pdf(scans, reduce, 250, threads=n) for n in (1, 4))
+        with pikepdf.open(one) as a, pikepdf.open(four) as b:
+            both = [[(int(p.images["/Im0"].Width) if "/Im0" in p.images else 0,
+                      [im.read_raw_bytes() for im in p.images.values()]) for p in pdf.pages] for pdf in (a, b)]
+        assert both[0] == both[1] and both[0][0][1]
+
+
+def test_only_the_very_pictures_compared_before_skip_the_last_comparison(tmp_path):
+    """The finished document's pictures are decoded again unless they're the bytes compared when they were made."""
+    from types import SimpleNamespace
+
+    name = "word/media/image1.png"
+
+    def png(colour: str, **options) -> bytes:
+        buf = io.BytesIO()
+        Image.new("RGB", (60, 40), colour).save(buf, "PNG", **options)
+        return buf.getvalue()
+
+    def document(file: str, data: bytes) -> Path:
+        with zipfile.ZipFile(tmp_path / file, "w") as z:
+            z.writestr(name, data)
+        return tmp_path / file
+
+    old, same, other = png("red", compress_level=0), png("red"), png("blue")
+    pkg = SimpleNamespace(removed=set(), renamed={}, changed={name}, cropped=set())
+    compared = {(documents._hash(old), documents._hash(same))}
+    src = document("a.docx", old)
+    documents._verify_office(src, document("same.docx", same), pkg, True, compared)
+    documents._verify_office(src, document("same.docx", same), pkg, True, set())
+    for bad in (other, same[:-30], b""):
+        with pytest.raises(documents.VerificationFailed):
+            documents._verify_office(src, document("bad.docx", bad), pkg, True, compared)
