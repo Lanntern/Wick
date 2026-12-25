@@ -65,6 +65,7 @@ from .widgets import (
     ShownPageStack,
     StatTile,
     available_width,
+    body_of,
     button,
     clear_layout,
     hbox,
@@ -316,7 +317,7 @@ class CompressTab(QWidget):
     def _options_toggled(self, on: bool) -> None:
         self._inspector_user_choice = on
         self.inspector.setVisible(on)
-        QTimer.singleShot(0, self._fit_columns)
+        QTimer.singleShot(0, self._fit_page)
 
     def adapt_to_width(self, width: int) -> None:
         """Called on window resize: options panel, table columns and header buttons adapt."""
@@ -326,7 +327,13 @@ class CompressTab(QWidget):
             self.options_btn.blockSignals(True)
             self.options_btn.setChecked(show)
             self.options_btn.blockSignals(False)
-        QTimer.singleShot(0, self._fit_columns)
+        QTimer.singleShot(0, self._fit_page)
+
+    def _fit_page(self) -> None:
+        self._fit_columns()
+        body = body_of(self.table)
+        if body is not None:
+            body.measure_again(self.preview_btn)      # (in the list's toolbar)
 
     def _fit_columns(self) -> None:
         available = self.table.viewport().width()
@@ -405,7 +412,7 @@ class CompressTab(QWidget):
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
-        QTimer.singleShot(0, self._fit_columns)
+        QTimer.singleShot(0, self._fit_page)
 
     def toggle_options(self) -> None:
         self.options_btn.setChecked(not self.inspector.isVisible())

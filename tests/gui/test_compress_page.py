@@ -879,7 +879,21 @@ w.resize(1400, 600)
 settle(0.5)
 w.resize(760, 600)
 settle(0.5)
-print(*added, *measure())
+resized = measure()
+# The width the content has right after the toolbar was fitted, before Qt handles anything else: too wide first
+# (every label shown), then fitted.
+settle(0.3)
+fit, page._fit_toolbar = page._fit_toolbar, lambda: None
+for b in (page.select_all, page.select_none, page.preview_btn, page.retry_btn, page.rescan_btn, page.clear_btn):
+    b.setText(b.property("fullText") or b.text())
+    b.setVisible(True)
+page.preview_btn.setMinimumWidth(500)
+settle(0.3)
+wide = body.widget().width()
+page.preview_btn.setMinimumWidth(0)
+page._fit_toolbar = fit
+page._fit_page()
+print(wide, *added, *resized, *measure())
 w._quitting = True
 w.close()
 """
@@ -887,19 +901,21 @@ w.close()
 
 def test_the_list_fits_a_narrow_window_once_files_are_added():
     """The list's toolbar and columns fit themselves while Qt lays the page out, and the page kept the width it
-    measured before that: on a Mac the page stayed wider than the window now and then (BodyScroll measures again).
+    measured before that until Qt had passed the message on: a slow Mac saw the page wider than the window now
+    and then (BodyScroll.measure_again).
     In its own process: the text size has to be set before the window is built."""
     import subprocess
     import sys
 
     proc = subprocess.run([sys.executable, "-c", NARROW_WINDOW], capture_output=True, text=True, timeout=300,
                           cwd=Path(__file__).resolve().parents[2])
-    numbers = [int(n) for n in proc.stdout.split()[-4:]]
-    assert len(numbers) == 4, proc.stderr[-2000:]
+    numbers = [int(n) for n in proc.stdout.split()[-7:]]
+    assert len(numbers) == 7, proc.stderr[-2000:]
     # Once files are added, and after the window was wider: never wider than the page unless it needs to be
     # (then it scrolls).
-    (added, room_added), (resized, room_resized) = numbers[:2], numbers[2:]
+    wide, added, room_added, resized, room_resized, fitted, room_fitted = numbers
     assert added <= room_added + 1 and resized <= room_resized + 1, proc.stderr[-2000:]
+    assert wide > room_fitted + 50 and fitted <= room_fitted + 1, numbers     # (at once, not some events later)
 
 
 def test_the_first_pictures_ask_jpeg_xl_or_webp_once(win, tmp_path, no_dialogs, monkeypatch):

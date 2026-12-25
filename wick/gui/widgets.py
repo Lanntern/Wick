@@ -8,10 +8,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast, runtime_checkable
 
-from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QRect, QSize, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -598,6 +599,26 @@ class BodyScroll(QScrollArea):
     def sizeHint(self) -> QSize:
         content = self.widget()
         return content.sizeHint() if content is not None else super().sizeHint()
+
+    def measure_again(self, changed: QWidget) -> None:
+        """Fit the content to what it needs now that ``changed`` (something inside it) needs less or more. Qt gets
+        there by itself, but later, when the message has passed through every layout in between: until then the
+        page is wider than the window. (Not while Qt lays the page out.)"""
+        w: QWidget | None = changed
+        while w is not None and w is not self:          # (its layouts, from the inside out)
+            layout = w.layout()
+            if layout is not None:
+                layout.activate()
+            w = w.parentWidget()
+        QApplication.sendEvent(self, QEvent(QEvent.Type.LayoutRequest))
+
+
+def body_of(w: QWidget) -> BodyScroll | None:
+    """The page body ``w`` is in."""
+    p = w.parentWidget()
+    while p is not None and not isinstance(p, BodyScroll):
+        p = p.parentWidget()
+    return p
 
 
 class Card(QFrame):
