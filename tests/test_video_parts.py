@@ -1,6 +1,7 @@
 """Scene-by-scene encoding, carrying on after a stop, film-grain detection and the extra quality measures."""
 
 import hashlib
+import itertools
 import json
 import re
 import subprocess
@@ -367,14 +368,16 @@ def test_a_short_clips_chosen_try_is_the_result(tmp_path, monkeypatch, target):
 
 def test_the_guided_search_makes_the_same_choice():
     """Where the first tries go depends on the scores; what is chosen doesn't."""
-    steps = video.SMART_STEPS["libsvtav1"]
-    for top, slope in ((99.9, 0.02), (99.0, 0.15), (97.0, 0.06), (96.0, 0.4), (95.0, 0.1), (94.0, 0.2)):
+    for encoder, top, slope in itertools.product(video.SMART_STEPS, (99.9, 97.0, 95.0, 94.0), (0.02, 0.06, 0.2, 0.7)):
+        steps = video.SMART_STEPS[encoder]
         for target in ("identical", "high", "good"):
-            def attempt(q, top=top, slope=slope, target=target):
-                score = quality.Score("VMAF", top - slope * (q - steps[0]))
+            def attempt(q, top=top, slope=slope, target=target, steps=steps):
+                score = quality.Score("VMAF", top - slope * abs(q - steps[0]))
                 return score.meets(target), score
             by_halves = quality.search(steps, attempt)
-            assert quality.search(steps, attempt, quality.guide("VMAF", target)) == by_halves
+            assert video.search_setting(encoder, "VMAF", target, attempt) == by_halves
+            if by_halves:                      # (as when another stretch settled it)
+                assert video.search_setting(encoder, "VMAF", target, attempt, at_most=by_halves[0]) == by_halves
     assert quality.guide("Butteraugli", "good") is None
 
 
@@ -388,3 +391,13 @@ def test_videos_found_not_worth_it_by_the_old_scores_are_tried_again():
         blob = json.dumps([d, plan.route, plan.target_ext, plan.resize], sort_keys=True, default=str)
         old[name] = hashlib.sha1(blob.encode(), usedforsecurity=False).hexdigest()[:16] == engine.tried_key(s, plan)
     assert old == {"scored": False, "custom": True}
+
+
+@pytest.mark.parametrize(("cores", "memory", "expected"), [(1, 16, (1, 1)), (2, 16, (1, 2)), (4, 16, (2, 4)),
+                                                          (8, 32, (4, 4)), (32, 64, (6, 5)), (8, 3, (1, 8))])
+def test_parts_at_once_follow_the_cores_and_the_memory(scenes, monkeypatch, cores, memory, expected):
+    info = probe_video(scenes)
+    info.width, info.height = 1920, 1080
+    monkeypatch.setattr(chunked.os, "cpu_count", lambda: cores)
+    monkeypatch.setattr(tools, "total_memory_gb", lambda: memory)
+    assert chunked.part_workers(info, Settings(video_encoder="cpu", video_jobs=1)) == expected
