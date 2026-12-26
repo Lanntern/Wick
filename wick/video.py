@@ -30,6 +30,7 @@ from .log import log
 from .plan import Plan
 
 if TYPE_CHECKING:
+    from . import quality
     from .subfonts import FontPlan
 
 from .probe import NOT_MEASURED, AudioInfo, StreamInfo, VideoInfo, detect_cadence, is_camera_original, probe_video
@@ -903,7 +904,23 @@ SMART_STEPS = {  # best quality first
     "hevc_amf": [18, 21, 24, 26, 28, 30, 32, 34],
     "hevc_videotoolbox": [80, 76, 72, 68, 64, 60, 56, 52],
 }
+# Where the search starts, and how much VMAF a step costs (measured on 19 real clips, for all three targets: 2.5
+# tries on average for AV1 and 2.8 for HEVC; by halves, 3.8 and 3.4). They change how long it takes, not the choice.
+SEARCH_HINTS = {"libsvtav1": (36, 0.3), "libx265": (24, 1.5)}
 SAMPLE_SECONDS = 4.0
+
+
+def search_setting(encoder: str, metric: str, target: str, attempt: Callable[[int], tuple[bool, quality.Score]],
+                   at_most: int | None = None) -> tuple[int, quality.Score] | None:
+    """The most compressed setting of ``encoder`` that ``attempt`` finds good enough (quality.search). ``at_most``: a
+    setting that probably is, tried first; none beyond it is."""
+    from . import quality
+
+    ladder = SMART_STEPS[encoder]
+    first, per_step = SEARCH_HINTS.get(encoder, (None, None))
+    if at_most is not None:
+        ladder, first = ladder[:ladder.index(at_most) + 1], at_most
+    return quality.search(ladder, attempt, quality.guide(metric, target, per_step), first)
 
 
 def sample_segments(duration: float) -> list[tuple[float, float]]:
@@ -940,7 +957,6 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
     asked_grain = grain
 
     ladder = SMART_STEPS[encoder]
-    guide = quality.guide(metric, target)
 
     def attempt(number: int, q: int) -> tuple[bool, quality.Score]:
         start, length = segments[number]
@@ -969,8 +985,7 @@ def smart_quality(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
         first one settles a setting; the others usually only confirm it, and search below it when they miss."""
         q = None
         for number in range(len(segments)):
-            left = ladder if q is None else ladder[:ladder.index(q) + 1]
-            found = quality.search(left, partial(attempt, number), guide, last_first=q is not None)
+            found = search_setting(encoder, metric, target, partial(attempt, number), at_most=q)
             if found is None:
                 return None
             q = found[0]

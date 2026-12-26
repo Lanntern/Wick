@@ -112,16 +112,18 @@ def _video_stream_number(info: VideoInfo) -> str:
 
 
 def part_workers(info: VideoInfo, s: VideoSettings) -> tuple[int, int]:
-    """(parts encoded at once, encoder threads each): about 4-8 threads a part, fewer parts when memory is short
-    (an SVT-AV1 instance needs roughly 1.5 GB at 1080p, 5 GB at 4K) or when several videos run at once."""
+    """(parts encoded at once, encoder threads each): a part for every two cores, with four threads or more, as an
+    encoder doesn't keep its cores busy all the time (on 4 cores, two parts instead of one: 4-11% faster for AV1,
+    18% for HEVC, and the same files; three gained nothing more at 1080p). Fewer parts when memory is short (an
+    SVT-AV1 instance needs roughly 1.5 GB at 1080p, 5 GB at 4K) or when several videos run at once."""
     from .video import parallel_videos
 
     cores = os.cpu_count() or 4
     pixels = max(1, info.width * info.height)
     per_part_gb = 0.5 + 1.0 * pixels / (1920 * 1080)
     by_memory = max(1, int(tools.total_memory_gb() * 0.6 / per_part_gb))
-    workers = max(1, min(cores // 4, 6, by_memory) // max(1, parallel_videos(s)))
-    return workers, max(2, cores // workers)
+    workers = max(1, min(cores // 2, 6, by_memory) // max(1, parallel_videos(s)))
+    return workers, max(min(4, cores), cores // workers)
 
 
 # ---------------------------------------------------------------- the parts folder
@@ -280,7 +282,7 @@ class _SceneEncode:
     def _search(self, i: int, level: int):
         """The quality setting that meets the target for part ``i`` (encoding short probes of it)."""
         from . import quality
-        from .video import SMART_STEPS, build_args, reference_filter
+        from .video import build_args, reference_filter, search_setting
 
         s, start = self.s, self.parts[i][0]
         probe = self.folder / f"probe-{i:04d}.mkv"
@@ -298,7 +300,7 @@ class _SceneEncode:
                 remove_quietly(probe)
             return score.meets(target), score
 
-        return quality.search(SMART_STEPS[self.encoder], attempt, quality.guide(self.metric, target))
+        return search_setting(self.encoder, self.metric, target, attempt)
 
     def one(self, i: int) -> None:
         """Encode part ``i`` (checked for its length) and mark it done."""
