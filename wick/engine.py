@@ -524,13 +524,21 @@ def process_convert(entry: FileEntry, plan: Plan, s: Settings, writer, cancel=No
     """Convert one file to the format in ``plan.route`` (see convert.py)."""
     from . import convert
 
+    if entry.kind == VIDEO and plan.route == "subtitles":        # (they don't replace a video: it stays where it is)
+        s = dataclasses.replace(s, output_mode="beside" if s.output_mode == "replace" else s.output_mode, originals_to="")
+
     def work() -> FileResult:
         st = os.stat(entry.path)
         tmp = None
+        named = plan
         try:
             note = ""
             if entry.kind == VIDEO and plan.route in convert.SOUND_TARGETS:
                 tmp, note = convert.extract_audio(entry.path, plan.route, opts, s, on_progress, cancel)
+            elif entry.kind == VIDEO and plan.route == "subtitles":
+                assert entry.video is not None
+                tmp, ending = convert.extract_subtitles(entry.path, entry.video, on_progress, cancel)
+                named = dataclasses.replace(plan, target_ext=ending)
             elif entry.kind == VIDEO and plan.route in convert.ANIMATION_TARGETS:
                 assert entry.video is not None
                 tmp = convert.video_to_animation(entry.path, entry.video, plan.route, opts, s, on_progress, cancel)
@@ -568,7 +576,7 @@ def process_convert(entry: FileEntry, plan: Plan, s: Settings, writer, cancel=No
                 return FileResult(entry, SKIPPED, f"Result would be {human(new_size)} (not smaller); original kept")
             made = tmp
             dest = _place(entry, st, tmp, lambda: folder_output_path(entry, s) if made.is_dir() else
-                          output_path(entry, plan, s), s, writer, f"{KIND_LABEL.get(entry.kind, entry.kind)} → {plan.reason}")
+                          output_path(entry, named, s), s, writer, f"{KIND_LABEL.get(entry.kind, entry.kind)} → {plan.reason}")
             tmp = None
             delta = new_size - st.st_size
             change = f"{'+' if delta > 0 else '−'}{human(abs(delta))}"
@@ -593,11 +601,11 @@ def _size(path: Path) -> int:
 
 
 def folder_output_path(entry: FileEntry, s: Settings) -> Path:
-    """Where a result that is several files goes: a new folder named after the original ("report pages"),
+    """Where a result that is several files goes: a new folder named after the original ("report pages", "film subtitles"),
     next to it or in the chosen output folder."""
     src = entry.path
     base = Path(s.output_dir) if s.output_mode == "folder" and s.output_dir else src.parent
-    return unique_path(base / f"{src.stem} pages")
+    return unique_path(base / f"{src.stem} {'subtitles' if entry.kind == VIDEO else 'pages'}")
 
 
 def process_metadata(entry: FileEntry, plan: Plan, s: Settings, writer, _cancel=None, _on_progress=None,

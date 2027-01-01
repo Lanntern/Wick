@@ -266,7 +266,8 @@ The shortcut is for the app chosen in Settings › Integration; Home and the tra
   day. Optionally it also clears the app caches Clean Up marks as safe. Those are deleted for good, since moving
   them to the Recycle Bin on the same drive wouldn't free anything.
 - **Convert** changes formats regardless of size. Pictures: PNG, JPEG, WebP, AVIF, JPEG XL, HEIC, TIFF, BMP or GIF.
-  Videos: MP4 (H.264 or HEVC), MKV (AV1) or WebM (VP9). Audio: MP3, AAC, Opus, FLAC or WAV.
+  Videos: MP4 (H.264 or HEVC), MKV (AV1) or WebM (VP9), only the sound, or only the subtitles: a file for each
+  language, named so players find them (`film.en.srt`), with the video left as it is. Audio: MP3, AAC, Opus, FLAC or WAV.
 - **Metadata** shows what each photo or video reveals (location, camera, author, date taken, comments) and
   removes it without re-encoding. Choose: location; location and personal info; everything except the date
   taken; or everything.

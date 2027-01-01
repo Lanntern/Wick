@@ -726,6 +726,7 @@ class ConvertTab(FileJobPage):
         elif group == "video":
             targets = {k: v for k, v in targets.items() if k != "keep" and
                        (k not in convert.SOUND_TARGETS or all(e.video and e.video.audio_streams() for e in entries)) and
+                       (k != "subtitles" or all(e.video and e.video.subtitle_streams() for e in entries)) and
                        not all(e.video and e.video.codec == v[2] for e in entries)}
         elif group == "audio":
             lossless = {"flac", "alac", "pcm_s16le", "pcm_s24le", "pcm_s32le", "wavpack", "ape"}
@@ -1038,7 +1039,7 @@ class ConvertTab(FileJobPage):
             if t[0] == "keep" and e.path.suffix.lower() not in convert.MP4_FAMILY:
                 return "Only MP4 and MOV can be rotated without re-encoding. Choose MP4."
             if t[0] != "keep" and t[0] not in ("mp4_h264", "mp4_hevc", *convert.ANIMATION_TARGETS) \
-                    and t[0] not in convert.SOUND_TARGETS:
+                    and t[0] not in convert.NO_PICTURE_TARGETS:
                 return "To rotate a video, convert it to MP4, or keep the format if it's already MP4 or MOV."
         if t[0] == "keep" and e.kind not in (*convert.KEEP_TARGET, VIDEO):
             return f"{KIND_LABEL.get(e.kind, e.kind)} can't be saved in its own format. Choose another one."

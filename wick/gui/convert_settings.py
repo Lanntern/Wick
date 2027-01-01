@@ -283,7 +283,7 @@ class ConvertSettingsDialog(QDialog):
             self.adjustSize()
         if self.video_target is not None:
             picture = self.video_target.currentData() in convert.VIDEO_TARGETS and \
-                self.video_target.currentData() not in convert.SOUND_TARGETS
+                self.video_target.currentData() not in convert.NO_PICTURE_TARGETS
             self.resolution.setEnabled(picture)
             self.fps.setEnabled(picture)
         if self.audio_target is not None:
