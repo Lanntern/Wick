@@ -99,7 +99,8 @@ Apple yet; see [Wick on macOS](docs/macos.md).
 ## Privacy
 
 Wick has no accounts, ads or tracking, and your files are never uploaded. It only goes online to check GitHub
-for a new version, weekly by default, and to download Pandoc if you ask it to convert a document. The
+for a new version, weekly by default, and to download Pandoc or text recognition if you ask it to convert a
+document or make a scan searchable. The
 [privacy policy](PRIVACY.md) has the details.
 
 ## More

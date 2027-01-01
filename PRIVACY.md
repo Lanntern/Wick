@@ -19,7 +19,7 @@ Wick keeps these in `%LOCALAPPDATA%\Wick` (`~/.local/share/wick` on Linux) and i
 | History | So compressions can be undone | Paths and sizes of the files that were changed, and where their originals went |
 | Log | To help you find out what went wrong | What each run did, errors, file paths |
 | Caches | Speed (e.g. which encoders work on your graphics card) | Technical details only |
-| Downloaded tools | Only if you ask for them (Pandoc) | The tool itself |
+| Downloaded tools | Only if you ask for them (Pandoc, text recognition) | The tool itself |
 
 None of it leaves your computer unless you send it yourself: **Copy diagnostics** (Settings) puts versions, the
 encoders found and the latest log lines on your clipboard, and you decide where to paste them.
@@ -36,8 +36,11 @@ Only for these, and never with anything about your files:
   installed by itself.
 * **Downloading Pandoc**, only when you convert a document that needs it and only after you agree. It comes from
   Pandoc's own release page on GitHub, a fixed version checked against its SHA-256 fingerprint.
+* **Downloading text recognition** (Tesseract), only when you make a scanned PDF searchable and only after you agree.
+  The program comes from PyPI and its language files from Tesseract's own pages on GitHub, fixed versions checked
+  the same way. The reading itself happens on your computer: your scans aren't sent anywhere.
 
-Like any website, GitHub sees your IP address and the request; its own
+Like any website, GitHub (and PyPI) sees your IP address and the request; GitHub's
 [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies.
 Links you click in Wick (Ko-fi, GitHub, the websites of included components) open in your web browser,
 where those sites' own policies apply. Donating on Ko-fi is entirely optional and unlocks nothing in the app.

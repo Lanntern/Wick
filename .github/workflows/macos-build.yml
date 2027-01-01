@@ -52,6 +52,12 @@ jobs:
             ~/.cargo/registry
             native/mft/target
           key: cargo-${{ runner.os }}-${{ hashFiles('native/mft/Cargo.lock') }}
+      # Text recognition is downloaded by people who want it, not shipped: its tests read real scans with it.
+      - name: Download text recognition (checked against its recorded checksums)
+        shell: bash
+        run: |
+          echo "WICK_OCR_DIR=$RUNNER_TEMP/ocr" >> "$GITHUB_ENV"
+          WICK_OCR_DIR="$RUNNER_TEMP/ocr" python scripts/fetch_tools.py --ocr
       - name: Build Wick's native code (Rust)
         run: |
           uv pip install --require-hashes -r .github/requirements-native.txt

@@ -38,6 +38,7 @@ from .formats import (
 )
 from .images import (
     Ctx,
+    NotWorthIt,
     VerificationFailed,
     building,
     check_picture,
@@ -151,6 +152,7 @@ PDF_TARGETS = {
     "png": ("Pages as PNG images", ""),
     "jpeg": ("Pages as JPEG images", ""),
     "split": ("Single-page PDFs", ""),
+    "searchable": ("PDFs you can search (reads scans)", ".pdf"),
     "rotate90": ("Pages rotated right", ".pdf"),
     "rotate270": ("Pages rotated left", ".pdf"),
     "rotate180": ("Pages rotated upside down", ".pdf"),
@@ -168,7 +170,7 @@ ARCHIVE_TARGETS = {
     "7z": ("7-Zip (smallest)", ".7z"),
     "zip": ("ZIP (opens everywhere)", ".zip"),
 }
-PDF_PAGE_TARGETS = ("png", "jpeg", "split")         # (what the page's "PDFs to" offers; the rest: context menu)
+PDF_PAGE_TARGETS = ("png", "jpeg", "split", "searchable")         # (what the page's "PDFs to" offers; the rest: context menu)
 ANIMATION_TARGETS = {"gif", "webp_anim"}
 ANIMATION_HEIGHT = 480          # an animation's short side unless chosen (GIFs of full-size video are huge)
 ANIMATION_FPS = {"gif": 15, "webp_anim": 24}
@@ -1076,12 +1078,13 @@ def _has_subtitles(path: Path) -> bool:
     return any(int(p.get("size", 0)) > 0 for p in found.get("packets", []))
 
 
-@isolated(raises=(WrongPassword,))
+@isolated(raises=(WrongPassword, NotWorthIt))
 def convert_pdf(src: Path, target: str, opts: ConvertOptions,
                 on_progress: Callable[[float], None] | None = None,
-                cancel: threading.Event | None = None) -> Path:
+                cancel: threading.Event | None = None, languages: list[str] | None = None, threads: int = 1) -> Path:
     """A PDF's pages as images or single-page PDFs (a temp folder), or a copy with its pages turned or its
-    password added or removed (a temp file). Every result is checked."""
+    password added or removed, or the text of its scanned pages (in ``languages``) added (a temp file). Every result
+    is checked."""
 
     from . import pdftools
 
@@ -1098,6 +1101,11 @@ def convert_pdf(src: Path, target: str, opts: ConvertOptions,
         elif target == "split":
             steps.report("Splitting the pages")
             pdftools.split(src, out, opts.pdf_password)
+        elif target == "searchable":
+            from . import ocr
+
+            steps.report("Reading the text")
+            ocr.make_searchable(src, out, languages or [], threads, step, cancel)
         elif target.startswith("rotate"):
             steps.report("Turning the pages")
             pdftools.rotate(src, out, int(target[6:]), opts.pdf_password)

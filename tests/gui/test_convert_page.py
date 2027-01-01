@@ -60,11 +60,47 @@ def test_convert_lists_documents_and_offers_pandoc(win, tmp_path, monkeypatch):
     row = rows["notes.md"]
     assert row.text(conv.STATUS_COL) == "Needs Pandoc, see above"
     assert rows["sheet.xlsx"].text(conv.STATUS_COL) == "Only Office or LibreOffice can read this. Choose PDF instead."
-    assert not conv.pandoc_row.isHidden() and "Pandoc" in conv.pandoc_note.text()
+    assert not conv.extra_row.isHidden() and "Pandoc" in conv.extra_note.text()
     monkeypatch.setattr(tools, "find_tool", real)
     conv.document_target.setCurrentIndex(conv.document_target.findData("none"))
-    assert conv.pandoc_row.isHidden()                                  # (documents aren't being converted)
+    assert conv.extra_row.isHidden()                                  # (documents aren't being converted)
     conv.document_target.setCurrentIndex(conv.document_target.findData("docx"))
+    conv.clear()
+
+
+def test_reading_scans_offers_its_download_first(win, tmp_path, monkeypatch):
+    from PIL import Image
+
+    from wick import addons, ocr
+    from wick.gui import convert_tab
+
+    Image.new("L", (200, 280), 255).save(tmp_path / "scan.pdf")
+    monkeypatch.setenv("WICK_OCR_DIR", str(tmp_path / "ocr"))
+    monkeypatch.setattr(ocr, "supported", lambda: True)
+    monkeypatch.setattr(ocr, "_system", lambda: "linux-x86_64")
+    monkeypatch.setattr(addons, "online", lambda: True)
+    conv = win.converter
+    conv.clear()
+    conv.add_paths([str(tmp_path / "scan.pdf")])
+    assert _wait(lambda: not conv.busy() and conv.tree.topLevelItemCount() == 1, 30)
+    assert conv.extra_row.isHidden()
+    conv.pdf_target.setCurrentIndex(conv.pdf_target.findData("searchable"))
+    row = conv.tree.topLevelItem(0)
+    assert row.text(conv.STATUS_COL) == "Needs text recognition, see above"
+    assert not conv.extra_row.isHidden() and "English" in conv.extra_note.text()
+    assert conv.extra_btn.text().startswith("Download Text Recognition (")
+    asked = []
+    monkeypatch.setattr(convert_tab, "ask", lambda *a: asked.append(a) or True)
+
+    def download(keys, step):
+        step(1, 2)
+        monkeypatch.setattr(ocr, "missing", lambda _keys: [])
+
+    monkeypatch.setattr(ocr, "download", download)
+    conv.extra_btn.click()
+    assert _wait(lambda: conv._extra_worker is None and conv.extra_row.isHidden(), 10)
+    assert asked and conv.tree.topLevelItem(0).text(conv.STATUS_COL) == "Ready"
+    conv.pdf_target.setCurrentIndex(conv.pdf_target.findData("none"))
     conv.clear()
 
 
