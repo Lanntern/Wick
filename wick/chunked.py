@@ -15,6 +15,7 @@ keeps precisely the frames inside.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -35,12 +36,20 @@ from .settings import VideoSettings
 from .video import drops_repeats, has_filter
 from .video_encoders import is_gpu
 
-PARTS_VERSION = 2
+PARTS_VERSION = 3
 PARTS_KEEP_DAYS = 14
 MIN_VIDEO_SECONDS = 90        # shorter videos are encoded as a whole
 MIN_PART_SECONDS = 10.0       # parts at least this long (more parts cost more start-ups and seeks)...
-MAX_PART_SECONDS = 45.0       # ...and at most this long (long scenes are split evenly)
-MAX_PARTS = 600
+MAX_PART_SECONDS = 45.0       # ...and at most this long (long scenes are split evenly)...
+# ...or this, when each part's quality is measured: a part is judged by its average, and in a longer one an easy
+# stretch hid a hard one (4 seconds at 92 in a part that scored 95). It costs little: encoders start afresh
+# (a keyframe) every 5 to 8 seconds anyway.
+MEASURED_PART_SECONDS = 12.0
+# Every seventh frame of a try is scored. Encoders store some frames better than the ones between, in a rhythm of
+# 2, 4, 8... (SVT-AV1) or 5 (x265): every fourth or fifth scored up to 6 VMAF points above the whole, every seventh
+# within 1.
+SCORED_FRAMES = 7
+MAX_PARTS = 1200
 SCENE_THRESHOLD = 12          # ffmpeg scdet: how different two frames must be to count as a cut (0-100)
 
 
@@ -65,11 +74,12 @@ def scene_cuts(src: Path, info: VideoInfo, cancel: threading.Event | None = None
     return sorted({float(t) for t in re.findall(r"lavfi\.scd\.time:\s*([0-9.]+)", proc.stderr)})
 
 
-def plan_parts(duration: float, fps: float, cuts: list[float]) -> list[tuple[float, float]]:
+def plan_parts(duration: float, fps: float, cuts: list[float], measured: bool = False) -> list[tuple[float, float]]:
     """(start, end) of each part, in seconds; boundaries halfway between frames, the last part open-ended
-    (end 0: to the end of the video)."""
+    (end 0: to the end of the video). ``measured``: each part's quality is chosen by measuring it."""
     half = 0.5 / fps
     shortest = max(MIN_PART_SECONDS, duration / MAX_PARTS)
+    longest = max(MEASURED_PART_SECONDS if measured else MAX_PART_SECONDS, 2 * duration / MAX_PARTS)
     edges = [0.0]
     for cut in cuts:
         at = cut - half
@@ -78,7 +88,7 @@ def plan_parts(duration: float, fps: float, cuts: list[float]) -> list[tuple[flo
     edges.append(duration)
     starts: list[float] = []
     for a, b in zip(edges, edges[1:], strict=False):
-        pieces = max(1, math.ceil((b - a) / MAX_PART_SECONDS - 1e-6))
+        pieces = max(1, math.ceil((b - a) / longest - 1e-6))
         step = (b - a) / pieces
         for k in range(pieces):
             # (split points inside a scene fall halfway between frames too)
@@ -86,23 +96,27 @@ def plan_parts(duration: float, fps: float, cuts: list[float]) -> list[tuple[flo
     return [(start, starts[i + 1] if i + 1 < len(starts) else 0.0) for i, start in enumerate(starts)]
 
 
-def first_frames(src: Path, info: VideoInfo, parts: list[tuple[float, float]]) -> list[float]:
-    """The time of each part's first frame in the original: parts are joined at exactly these moments (so
-    nothing drifts against the soundtrack, whatever the frame rate, steady or variable)."""
+def edge_frames(src: Path, info: VideoInfo, parts: list[tuple[float, float]]) -> tuple[list[float], list[float]]:
+    """The times in the original of each part's first frame, and of the last frame of each part but the last. Parts
+    are joined at exactly the first ones (so nothing drifts against the soundtrack, whatever the frame rate, steady
+    or variable); the others say how long each part must come out, when the frames around a cut are far apart."""
     from .video import two_at_a_time
 
     ffprobe = tools.require("ffprobe")
 
-    def first(part: tuple[float, float]) -> float:
+    def around(part: tuple[float, float]) -> tuple[float, float]:
         start = part[0]
+        # (an end time, not "+4": that counts from the keyframe FFprobe goes back to, and can end before the cut)
         proc = tools.run([ffprobe, "-v", "error", "-select_streams", f"{_video_stream_number(info)}",
-                          "-read_intervals", f"{max(0.0, start - 2):.3f}%+4", "-show_entries", "frame=pts_time",
+                          "-read_intervals", f"{max(0.0, start - 2):.3f}%{start + 2:.3f}", "-show_entries", "frame=pts_time",
                           "-of", "csv=p=0", str(src)], timeout=300, check=False)
         times = sorted(float(t) for t in re.findall(r"^\s*([0-9.]+)", proc.stdout, re.M))
-        later = [t for t in times if t >= start]
-        return later[0] if later else start + 0.5 / info.fps
+        half = 0.5 / info.fps
+        return (max((t for t in times if t < start), default=start - half),
+                min((t for t in times if t >= start), default=start + half))
 
-    return [0.0, *two_at_a_time(first, parts[1:])]
+    edges = list(two_at_a_time(around, parts[1:]))
+    return [0.0, *(first for _, first in edges)], [last for last, _ in edges]
 
 
 def _video_stream_number(info: VideoInfo) -> str:
@@ -224,8 +238,9 @@ class _SceneEncode:
             self.state = {}
         if not self.state.get("parts"):
             steps.report("Finding the scene changes")
-            planned = plan_parts(info.duration, info.fps, scene_cuts(src, info, cancel))
-            self.state = {"parts": planned, "starts": first_frames(src, info, planned), "q": {}, "done": []}
+            planned = plan_parts(info.duration, info.fps, scene_cuts(src, info, cancel), measures_quality(s))
+            starts, lasts = edge_frames(src, info, planned)
+            self.state = {"parts": planned, "starts": starts, "lasts": lasts, "q": {}, "done": []}
             self.save()
         self.parts: list[tuple[float, float]] = [tuple(p) for p in self.state["parts"]]
         self.done: set[int] = {i for i in self.state.get("done", []) if _part_ok(self.folder, i)}
@@ -234,7 +249,13 @@ class _SceneEncode:
         self.smart = measures_quality(s)
         self.metric = quality.video_metric(s.video_metric)
         self.size = frame_size(info, s)
-        self.lengths = [(b or info.duration) - a for a, b in self.parts]
+        # Up to just before the next part's first frame: FFmpeg counts a length from the first frame it keeps, and
+        # rounds it to milliseconds, so the time between two cuts could take that frame in as well.
+        starts = self.state["starts"]
+        self.lengths = [b - a - 0.001 for a, b in itertools.pairwise(starts)] + [info.duration - self.parts[-1][0]]
+        # How long each part comes out: to the end of its last frame, which is shown longer when the next one is late.
+        self.expected = [last - first + 1 / info.fps
+                         for first, last in zip(starts, self.state["lasts"], strict=False)] + self.lengths[-1:]
         self.progress = {i: 1.0 for i in self.done}
 
     def save(self) -> None:
@@ -249,7 +270,7 @@ class _SceneEncode:
 
     def _segment(self, i: int) -> tuple[float, float]:
         start, end = self.parts[i]
-        return start, end - start if end else 0
+        return start, self.lengths[i] if end else 0
 
     def choose(self, i: int) -> tuple[int, int]:
         """(quality setting, grain level) for part ``i``. A part whose target can't be reached with grain
@@ -295,7 +316,8 @@ class _SceneEncode:
                 tools.run(build_args(self.src, probe, self.info, s, self.encoder, q, segment=self._segment(i),
                                      progress=False, grain=level, threads=self.threads, probe=True), timeout=3600)
                 score = quality.score_video_segment(self.src, start, self.lengths[i], probe, self.size,
-                                                    reference_filter(self.info, s), self.metric, level, subsample=4)
+                                                    reference_filter(self.info, s), self.metric, level,
+                                                    subsample=SCORED_FRAMES)
             finally:
                 remove_quietly(probe)
             return score.meets(target), score
@@ -322,10 +344,10 @@ class _SceneEncode:
                                              segment=self._segment(i), grain=level, threads=self.threads),
                                   self.lengths[i], moved, self.stop)
         got = probe_video(tmp)
-        if got is None or abs(got.duration - self.lengths[i]) > 1.5 / self.info.fps:
+        if got is None or abs(got.duration - self.expected[i]) > 1.5 / self.info.fps:
             remove_quietly(tmp)
             raise tools.ToolError(["part"], 1, f"Part {i + 1} came out {got.duration if got else 0:.2f}s long, "
-                                               f"expected {self.lengths[i]:.2f}s")
+                                               f"expected {self.expected[i]:.2f}s")
         os.replace(tmp, target)
         (self.folder / f"part-{i:04d}.ok").write_text(str(target.stat().st_size), "utf-8")
         with self.lock:
