@@ -663,14 +663,14 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         self.raise_()
         self.activateWindow()
 
-    # ------------------------------------------------------------------ Compress for Discord
+    # ------------------------------------------------------------------ Compress for sharing
     def _setup_discord(self) -> None:
         from .clipboard_share import ClipboardShare
         from .hotkey import GlobalHotkey
 
         self.clipboard_share = ClipboardShare(self)
         self._hotkey = GlobalHotkey(self)
-        self._hotkey.pressed.connect(self.compress_clipboard_for_discord)
+        self._hotkey.pressed.connect(lambda: self.compress_clipboard())
         self._hotkey_on = False
         self.apply_discord_settings()
 
@@ -679,11 +679,11 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         refused the shortcut (another app has it)."""
         from . import hotkey
 
-        self.clipboard_share.limit_key = str(stored(self.qsettings, "discord/limit", "discord"))
+        self.clipboard_share.app_key = str(stored(self.qsettings, "discord/limit", "discord"))
         choice = str(stored(self.qsettings, "discord/shortcut", hotkey.DEFAULT))
         self._hotkey.unregister()
         self._hotkey_on = choice in hotkey.CHOICES and self._hotkey.register(choice)
-        self.home.set_discord_shortcut(self.discord_shortcut_label())
+        self.home.set_discord_shortcut(self.discord_shortcut_label(), self.clipboard_share.app().name)
         return self._hotkey_on or choice not in hotkey.CHOICES
 
     def discord_shortcut_label(self) -> str:
@@ -691,11 +691,14 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
 
         return hotkey.label(str(stored(self.qsettings, "discord/shortcut", hotkey.DEFAULT))) if self._hotkey_on else ""
 
-    def compress_clipboard_for_discord(self) -> None:
-        self.clipboard_share.run()
+    def compress_clipboard(self, app: str = "") -> None:
+        """``app``: where it's going (share.APPS); the one chosen in Settings when empty."""
+        self.clipboard_share.run(app)
 
     # ------------------------------------------------------------------ tray
     def _setup_tray(self) -> None:
+        from .clipboard_share import app_menu
+
         self.tray = None
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
@@ -707,7 +710,9 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
         # The same shortcuts as the taskbar's jump list (jumplist.TASKS).
         menu.addAction("Compress Files…", lambda: self.open_target("compress-files"))
         menu.addAction("Convert Files…", lambda: self.open_target("convert-files"))
-        menu.addAction("Compress Clipboard for Discord", self.compress_clipboard_for_discord)
+        self._share_menu = app_menu(menu, self.compress_clipboard)
+        self._share_menu.setTitle("Compress Clipboard For")
+        menu.addMenu(self._share_menu)
         menu.addAction("Clean Up", lambda: self.open_target("cleanup"))
         menu.addAction("History", lambda: self.open_target("history"))
         menu.addSeparator()
@@ -822,7 +827,7 @@ class MainWindow(ShortcutsMixin, BackgroundMixin, QMainWindow):
             if not self._tray_hint_shown:
                 place = "menu bar" if sys.platform == "darwin" else "tray"
                 doing = ("watching folders" if self.watch.watching else
-                         f"ready for {self.discord_shortcut_label()} (Compress for Discord)")
+                         f"ready for {self.discord_shortcut_label()} (Compress for Sharing)")
                 self.tray_message(f"Still {doing} in the background. Quit from the {place} icon.")
                 self._tray_hint_shown = True
             return

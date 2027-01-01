@@ -1,4 +1,6 @@
-"""Compress for Discord from the clipboard, the system-wide shortcut's rules, the menu bar panel and the Mac icons."""
+"""Compress for sharing from the clipboard, the system-wide shortcut's rules, the menu bar panel and the Mac icons."""
+
+import dataclasses
 
 import pytest
 from PIL import Image
@@ -14,7 +16,7 @@ def test_the_shortcut_never_takes_plain_bold():
         assert extra in ("shift", "alt") and label not in ("⌘B", "Ctrl+B")
 
 
-def test_copied_files_come_back_fitted_and_ready_to_paste(win, tmp_path):
+def test_copied_files_come_back_fitted_and_ready_to_paste(win, tmp_path, monkeypatch):
     from PySide6.QtCore import QMimeData, QUrl
     from PySide6.QtGui import QGuiApplication
 
@@ -24,11 +26,11 @@ def test_copied_files_come_back_fitted_and_ready_to_paste(win, tmp_path):
     data.setUrls([QUrl.fromLocalFile(str(src))])
     QGuiApplication.clipboard().setMimeData(data)
     share = win.clipboard_share
-    share.limit_key = "discord"
+    share.app_key = "discord"
     import wick.share as core
 
-    old = core.LIMITS["discord"]
-    core.LIMITS["discord"] = src.stat().st_size // 4
+    limit = src.stat().st_size // 4
+    monkeypatch.setitem(core.APPS, "discord", dataclasses.replace(core.APPS["discord"], limit=limit))
     try:
         share.run()
         assert _wait(lambda: not share.busy() and share.panel is not None and share.panel.isVisible(), 60)
@@ -38,13 +40,12 @@ def test_copied_files_come_back_fitted_and_ready_to_paste(win, tmp_path):
         assert out != str(src) and out.endswith(".jpg")
         from pathlib import Path
 
-        assert Path(out).stat().st_size <= core.LIMITS["discord"]
+        assert Path(out).stat().st_size <= limit
         assert share.panel.title.text() == "Ready to paste"
         from PySide6.QtCore import Qt
 
         assert share.panel.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)    # ⌘V still goes to Discord
     finally:
-        core.LIMITS["discord"] = old
         share.panel.hide()
 
 
@@ -76,9 +77,11 @@ def test_the_limit_chosen_in_settings_is_used(win):
     settings = win.app_settings
     index = settings.discord_limit.findData("discord_nitro")
     settings.discord_limit.setCurrentIndex(index)
-    assert win.clipboard_share.limit_key == "discord_nitro"
+    assert win.clipboard_share.app_key == "discord_nitro"
+    settings.discord_limit.setCurrentIndex(settings.discord_limit.findData("whatsapp"))
+    assert win.clipboard_share.app().name == "WhatsApp" == win.clipboard_share.app().label.split(",")[0]
     settings.discord_limit.setCurrentIndex(settings.discord_limit.findData("discord"))
-    assert win.clipboard_share.limit_key == "discord"
+    assert win.clipboard_share.app_key == "discord"
 
 
 def test_the_menu_bar_panel_shows_whats_running_and_a_suggestion(win, monkeypatch):
@@ -97,7 +100,7 @@ def test_the_menu_bar_panel_shows_whats_running_and_a_suggestion(win, monkeypatc
     assert [b.value() for b in panel.findChildren(QProgressBar)] == [400]
     assert "Nothing worth compressing" in panel.suggestion.text()
     called = []
-    monkeypatch.setattr(win, "compress_clipboard_for_discord", lambda: called.append(1))
+    monkeypatch.setattr(win, "compress_clipboard", lambda: called.append(1))
     panel.discord.click()
     assert called and not panel.isVisible()
     panel.deleteLater()
@@ -146,10 +149,11 @@ def test_home_says_compress_for_discord_exists(win, monkeypatch):
     home.set_discord_shortcut("Ctrl+Alt+D")
     assert "press Ctrl+Alt+D anywhere" in home.discord_hint.text()
     home.set_discord_shortcut("")
-    assert "press the button below" in home.discord_hint.text()
+    assert "choose an app below" in home.discord_hint.text()
     ran = []
-    monkeypatch.setattr(win, "compress_clipboard_for_discord", lambda: ran.append(1))
-    next(b for b in home.findChildren(QPushButton) if b.text() == "Compress Clipboard").click()
-    assert ran == [1]
+    monkeypatch.setattr(win, "compress_clipboard", ran.append)
+    menu = next(b for b in home.findChildren(QPushButton) if b.text() == "Compress Clipboard").menu()
+    next(a for a in menu.actions() if a.text().startswith("WhatsApp")).trigger()
+    assert ran == ["whatsapp"]
     win.apply_discord_settings()           # (as Wick starts: the shortcut it got, if any)
-    assert (win.discord_shortcut_label() or "the button below") in home.discord_hint.text()
+    assert (win.discord_shortcut_label() or "an app below") in home.discord_hint.text()

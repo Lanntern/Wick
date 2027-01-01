@@ -236,15 +236,24 @@ VBR with pre-analysis and adaptive quantization, matched to the size its constan
 - **Compress right away** (Settings › Integration): files sent from File Explorer's menu are compressed without
   opening the window.
 
-## Compress for Discord
+## Compress for Sharing
 
 Copy a picture or video (in Finder or File Explorer, or a screenshot copied to the clipboard), press `Ctrl+Shift+B`
-(`⌘⇧B` on a Mac) anywhere, then paste into Discord. It fits Discord's upload limit at the best quality that does:
-photos become JPEG, pictures with transparency WebP, and videos MP4 (H.264, which every Discord app plays), made
+(`⌘⇧B` on a Mac) anywhere, then paste. It fits the app's size limit at the best quality that does, in a format the app
+shows: photos become JPEG, pictures with transparency WebP or PNG, and videos MP4 (H.264, which plays everywhere), made
 smaller in size only when they have to be. What already fits and plays is pasted as it is. A small panel shows
-progress when it takes more than a moment. The original isn't changed. Choose the shortcut and your limit (10 MB,
-or Nitro's 50 or 500 MB) in Settings › Integration. It isn't plain `Ctrl+B`/`⌘B`, because that's Bold in Discord.
-On a Mac, the menu bar icon's panel shows what's running, what Home found and this action too.
+progress when it takes more than a moment. The original isn't changed.
+
+| App | Limit |
+|---|---|
+| Discord | 10 MB, or 50 or 500 MB with Nitro |
+| WhatsApp | 64 MB |
+| Email | 14 MB for all files together (20 MB once attached, what Outlook.com and iCloud take) |
+| Messenger | 25 MB |
+| Signal | 100 MB |
+
+The shortcut is for the app chosen in Settings › Integration; Home and the tray menu list them all. It isn't plain
+`Ctrl+B`/`⌘B`, because that's Bold in most apps.
 
 ## Home, Convert and Metadata
 
@@ -370,7 +379,7 @@ wick speedtest                        # time compression on generated samples
 | Menu key or `Shift+F10` | A file's actions |
 | `Ctrl+Enter` | Run the page's main action |
 | `Esc` | Stop |
-| `Ctrl+Shift+B` (`⌘⇧B`), anywhere | Compress the clipboard for Discord |
+| `Ctrl+Shift+B` (`⌘⇧B`), anywhere | Compress the clipboard for Discord, or the app chosen in Settings |
 
 ## Updates and verifying a release
 
