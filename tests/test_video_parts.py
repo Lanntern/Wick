@@ -14,7 +14,7 @@ import pytest
 from tests.conftest import have
 from wick import chunked, detected, engine, quality, tools, video, video_encoders
 from wick.plan import Plan
-from wick.probe import probe_video
+from wick.probe import VideoInfo, probe_video
 from wick.settings import Settings
 
 pytestmark = pytest.mark.skipif(not have("ffmpeg", "ffprobe"), reason="needs ffmpeg")
@@ -468,3 +468,40 @@ def test_a_part_may_end_in_a_gap_between_frames(tmp_path, monkeypatch):
     assert _frames(out) == _frames(src) == 170
     ours, theirs = _frame_times(out), _frame_times(src)
     assert max(abs(a - b) for a, b in zip(ours, theirs, strict=True)) < 0.002
+
+
+@pytest.mark.skipif(not have("ffmpeg"), reason="needs ffmpeg")
+@pytest.mark.parametrize(("name", "delay", "sound"), [
+    ("late.mkv", 0.7, 6.7), ("late.mp4", 0.7, 6.7), ("late-longer.mkv", 0.7, 9), ("longer.mkv", 0, 14),
+    ("clock.mkv", 0, 6), ("clock-late.mkv", 0.7, 8)])
+def test_sound_may_start_before_the_picture_and_end_after_it(tmp_path, monkeypatch, name, delay, sound):
+    """Parts go from the picture's first frame to its last, not over the whole file: a late picture was shown too
+    early, with frames twice, or the video was encoded again as a whole."""
+    src = tmp_path / name
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=d={sound}", "-itsoffset", str(delay),
+                    "-f", "lavfi", "-i", "testsrc2=s=320x180:d=6:r=30", "-map", "1:v", "-map", "0:a", "-c:a", "aac",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    *(["-output_ts_offset", "5"] if name.startswith("clock") else []), str(src)], check=True)
+    monkeypatch.setattr(chunked, "MIN_PART_SECONDS", 1)
+    monkeypatch.setattr(chunked, "MAX_PART_SECONDS", 2)
+    out = tmp_path / ("out" + (".mp4" if src.suffix == ".mp4" else ".mkv"))
+    chunked.encode(src, out, probe_video(src), Settings(video_codec="hevc", video_encoder="cpu",
+                                                        video_quality="custom", video_crf=40), "libx265", 0)
+
+    def shown(path: Path) -> list[float]:
+        zero = float(subprocess.run([FFPROBE, "-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0",
+                                     str(path)], capture_output=True, text=True).stdout)
+        return [t - zero for t in _frame_times(path)]
+
+    assert len(shown(out)) == len(shown(src)) == 180
+    assert max(abs(a - b) for a, b in zip(shown(out), shown(src), strict=True)) < 0.03     # (under a frame)
+
+
+def test_recordings_without_an_index_are_encoded_as_a_whole():
+    """FFmpeg can't start at an exact frame in them: parts came out short, and the whole was encoded after all."""
+    def info(container: str) -> VideoInfo:
+        return VideoInfo("mpeg2video", 1920, 1080, "yuv420p", 25, 600, 8_000_000, 0, container=container)
+
+    s = Settings(video_encoder="cpu")
+    assert chunked.applies(info("matroska,webm"), s, "libsvtav1")
+    assert not chunked.applies(info("mpegts"), s, "libsvtav1") and not chunked.applies(info("mpeg"), s, "libsvtav1")
