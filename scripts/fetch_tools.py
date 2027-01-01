@@ -13,7 +13,7 @@ Every download is checked against the checksum recorded below and refused if it 
 replaced file never reaches the app. To update a tool, change its version, URL and checksum together
 (scripts/check_updates.py reports when a newer upstream release exists).
 
-Usage:  python scripts/fetch_tools.py [--dest tools] [--force] [--libjxl] [--pandoc] [--any-os] [--allow-unpinned]
+Usage:  python scripts/fetch_tools.py [--dest tools] [--force] [--libjxl] [--pandoc] [--ocr] [--any-os] [--allow-unpinned]
 """
 
 from __future__ import annotations
@@ -204,9 +204,18 @@ def main() -> int:
     ap.add_argument("--libjxl", action="store_true", help="Linux: download the static libjxl tools")
     ap.add_argument("--pandoc", action="store_true", help="Linux: download Pandoc (document conversion)")
     ap.add_argument("--ffmpeg", action="store_true", help="Linux: download a static ffmpeg/ffprobe (as CI uses)")
+    ap.add_argument("--ocr", action="store_true", help="only download text recognition (English), for its tests, into "
+                                                       "WICK_OCR_DIR, or Wick's data folder")
     ap.add_argument("--allow-unpinned", action="store_true", help="accept downloads with no recorded checksum")
     a = ap.parse_args()
     a.dest.mkdir(parents=True, exist_ok=True)
+    if a.ocr:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from wick import ocr
+
+        ocr.download(["en"])
+        print(f"Text recognition is in {ocr.folder()}" if ocr.supported() else "No text recognition for this system")
+        return 0
 
     if os.name == "nt" or a.any_os:
         ok = True

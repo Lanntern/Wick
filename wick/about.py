@@ -44,6 +44,9 @@ CREDITS: tuple[Credit, ...] = (
     Credit("rawpy / LibRaw", "Reading camera RAW photos", "MIT / LGPL-2.1 or CDDL-1.0",
            "https://github.com/letmaik/rawpy"),
     Credit("Pandoc", "Converting documents", "GPL-2.0-or-later", "https://pandoc.org/", "download"),
+    Credit("Tesseract", "Reading the text on scans", "Apache-2.0", "https://github.com/tesseract-ocr/tesseract", "download"),
+    Credit("tesserocr", "The package Tesseract is downloaded in, with its libraries", "MIT",
+           "https://github.com/sirfz/tesserocr", "download"),
     Credit("fontTools", "Converting fonts (WOFF2, Latin-only)", "MIT", "https://github.com/fonttools/fonttools"),
     Credit("Brotli", "WOFF2 compression", "MIT", "https://github.com/google/brotli"),
     Credit("blake3", "Fast checksums for finding duplicates", "CC0-1.0 or Apache-2.0",
@@ -56,7 +59,7 @@ CREDITS: tuple[Credit, ...] = (
 
 PRIVACY = ("Wick works entirely on this computer. It has no accounts, ads or tracking, and never sends your files "
            "or anything about them anywhere. It only goes online to check for a newer version, weekly by default, "
-           "and to download Pandoc if you ask it to convert a document.")
+           "and to download Pandoc or text recognition if you ask it to convert a document or make a scan searchable.")
 
 LICENSE_NOTE = ("Wick is free software by Lanntern, licensed under the GNU GPL version 3 and provided with NO "
                 "WARRANTY. The encoders in the tools folder are separate, unmodified programs, with their license "

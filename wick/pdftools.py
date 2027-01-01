@@ -154,16 +154,10 @@ def combine(inputs: Iterable[Path], dest: Path, page_size: str = "picture",
 
 # ---------------------------------------------------------------- pages as images
 
-def render_pages(src: Path, folder: Path, fmt: str = "png", dpi: int = 150, password: str = "",
-                 progress: Callable[[int, int], None] | None = None,
-                 cancel: threading.Event | None = None) -> list[Path]:
-    """Every page as an image ("page 001.png"...) in ``folder`` (made if needed), on white."""
-    from PIL import Image
-    from PySide6.QtCore import QSize
-    from PySide6.QtGui import QImage
+def open_to_draw(src: Path, password: str = ""):
+    """The PDF in Qt's PDF module (a QPdfDocument; close it)."""
     from PySide6.QtPdf import QPdfDocument
 
-    icons.qt_app()
     doc = QPdfDocument()
     if password:
         doc.setPassword(password)
@@ -172,6 +166,31 @@ def render_pages(src: Path, folder: Path, fmt: str = "png", dpi: int = 150, pass
         if status == QPdfDocument.Error.IncorrectPassword:
             raise WrongPassword("That password isn't right" if password else "This PDF needs its password")
         raise ValueError(f"The PDF can't be read ({status.name})")
+    return doc
+
+
+def draw_page(doc, i: int, dpi: int):
+    """A page as it's seen (turned, cropped), on white, as a Pillow image."""
+    from PIL import Image
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QImage
+
+    pts = doc.pagePointSize(i)
+    size = QSize(max(1, round(pts.width() * dpi / 72)), max(1, round(pts.height() * dpi / 72)))
+    img = doc.render(i, size).convertToFormat(QImage.Format.Format_RGBA8888)
+    pic = Image.frombuffer("RGBA", (img.width(), img.height()), bytes(img.constBits()), "raw", "RGBA",
+                           img.bytesPerLine(), 1)
+    page = Image.new("RGB", pic.size, "white")
+    page.paste(pic, mask=pic.getchannel("A"))
+    return page
+
+
+def render_pages(src: Path, folder: Path, fmt: str = "png", dpi: int = 150, password: str = "",
+                 progress: Callable[[int, int], None] | None = None,
+                 cancel: threading.Event | None = None) -> list[Path]:
+    """Every page as an image ("page 001.png"...) in ``folder`` (made if needed), on white."""
+    icons.qt_app()
+    doc = open_to_draw(src, password)
     n = doc.pageCount()
     folder.mkdir(parents=True, exist_ok=True)
     width = len(str(n)) if n >= 1000 else 3
@@ -180,13 +199,7 @@ def render_pages(src: Path, folder: Path, fmt: str = "png", dpi: int = 150, pass
         for i in range(n):
             if cancel is not None and cancel.is_set():
                 raise InterruptedError()
-            pts = doc.pagePointSize(i)
-            size = QSize(max(1, round(pts.width() * dpi / 72)), max(1, round(pts.height() * dpi / 72)))
-            img = doc.render(i, size).convertToFormat(QImage.Format.Format_RGBA8888)
-            pic = Image.frombuffer("RGBA", (img.width(), img.height()), bytes(img.constBits()), "raw", "RGBA",
-                                   img.bytesPerLine(), 1)
-            page = Image.new("RGB", pic.size, "white")
-            page.paste(pic, mask=pic.getchannel("A"))
+            page = draw_page(doc, i, dpi)
             out = folder / f"page {i + 1:0{width}d}.{'jpg' if fmt == 'jpeg' else 'png'}"
             if fmt == "jpeg":
                 page.save(out, "JPEG", quality=90, optimize=True, progressive=True, dpi=(dpi, dpi))
@@ -293,5 +306,5 @@ def page_count(path: Path, password: str = "") -> int:
         return len(pdf.pages)
 
 
-__all__ = ["combine", "render_pages", "split", "rotate", "protect", "unlock", "is_encrypted", "check",
-           "page_count", "WrongPassword", "PAGE_SIZES"]
+__all__ = ["combine", "open_to_draw", "draw_page", "render_pages", "split", "rotate", "protect", "unlock", "is_encrypted",
+           "check", "page_count", "WrongPassword", "PAGE_SIZES"]

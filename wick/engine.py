@@ -39,7 +39,7 @@ from .images import NotWorthIt, VerificationFailed, convert_image
 from .log import ignored, log
 from .plan import Plan
 from .scanner import FileEntry, preload_codecs
-from .settings import Settings
+from .settings import Settings, my_languages
 from .video import convert_video
 from .video_args import measures_quality
 
@@ -562,7 +562,7 @@ def process_convert(entry: FileEntry, plan: Plan, s: Settings, writer, cancel=No
             elif entry.kind == FONT:
                 tmp = convert.convert_font(entry.path, plan.route, opts)
             elif entry.kind == PDF:
-                tmp = convert.convert_pdf(entry.path, plan.route, opts, on_progress, cancel)
+                tmp = convert.convert_pdf(entry.path, plan.route, opts, on_progress, cancel, my_languages(s), s.threads_per_job())
             elif entry.kind in (DOCUMENT, DOC):
                 tmp = convert.convert_document(entry.path, plan.route, cancel)
             elif plan.route == "mp4":
@@ -572,7 +572,8 @@ def process_convert(entry: FileEntry, plan: Plan, s: Settings, writer, cancel=No
             else:
                 tmp = convert.convert_image(entry.path, entry.kind, entry.image, plan.route, opts, s)
             new_size = _size(tmp)
-            if (opts.only_if_smaller or entry.kind == ARCHIVE) and new_size >= st.st_size and not tmp.is_dir():
+            smaller = opts.only_if_smaller and plan.route != "searchable"          # (text is added: never smaller)
+            if (smaller or entry.kind == ARCHIVE) and new_size >= st.st_size and not tmp.is_dir():
                 return FileResult(entry, SKIPPED, f"Result would be {human(new_size)} (not smaller); original kept")
             made = tmp
             dest = _place(entry, st, tmp, lambda: folder_output_path(entry, s) if made.is_dir() else

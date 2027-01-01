@@ -171,6 +171,12 @@ jobs:
           uv pip install --require-hashes -r requirements.txt
           uv pip install --no-deps .
           uv pip install -r .github/requirements-test.txt
+      # Text recognition is downloaded by people who want it, not shipped: its tests read real scans with it.
+      - name: Download text recognition (checked against its recorded checksums)
+        shell: bash
+        run: |
+          echo "WICK_OCR_DIR=$RUNNER_TEMP/ocr" >> "$GITHUB_ENV"
+          WICK_OCR_DIR="$RUNNER_TEMP/ocr" python scripts/fetch_tools.py --ocr
       - uses: actions/cache@v6
         with:
           path: |
@@ -279,6 +285,12 @@ jobs:
           uv pip install --require-hashes -r requirements.txt
           uv pip install --no-deps .
           uv pip install -r .github/requirements-test.txt
+      # Text recognition is downloaded by people who want it, not shipped: its tests read real scans with it.
+      - name: Download text recognition (checked against its recorded checksums)
+        shell: bash
+        run: |
+          echo "WICK_OCR_DIR=$RUNNER_TEMP/ocr" >> "$GITHUB_ENV"
+          WICK_OCR_DIR="$RUNNER_TEMP/ocr" python scripts/fetch_tools.py --ocr
       - uses: actions/cache@v6
         with:
           path: |

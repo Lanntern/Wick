@@ -43,6 +43,12 @@ def version_for(name: str, v: dict[str, str]) -> tuple[str, str]:
         return "built in", ""
     if name == "Pandoc":
         return v.get("Pandoc", "not downloaded"), "Downloaded when you first convert documents"
+    if name in ("Tesseract", "tesserocr"):
+        from .. import ocr
+
+        here = (ocr.folder() / "engine").exists()
+        return (ocr.VERSION if name == "Tesseract" else ocr.PACKAGE) if here else "not downloaded", \
+            "Downloaded when you first make a scan searchable"
     key = {"libimagequant": "imagequant", "oxipng / pyoxipng": "pyoxipng", "rawpy / LibRaw": "rawpy (LibRaw)"}.get(
         name, name)
     return v.get(key, "not found" if name in ("FFmpeg", "gifsicle") else ""), ""

@@ -18,6 +18,7 @@ Wick runs these as separate programs; it does not link to them.
 | cjxl, djxl, ssimulacra2, butteraugli_main (libjxl); cjpegli (libjxl 0.11.2) | BSD-3-Clause | [libjxl releases](https://github.com/libjxl/libjxl/releases) | https://github.com/libjxl/libjxl |
 | gifsicle | GPL-2.0 | [eternallybored.org](https://eternallybored.org/misc/gifsicle/) | `https://github.com/kohler/gifsicle/archive/refs/tags/v<version>.tar.gz` |
 | Pandoc (downloaded from its own release page when you first convert a document; not shipped) | GPL-2.0-or-later | [Pandoc releases](https://github.com/jgm/pandoc/releases) | https://github.com/jgm/pandoc |
+| Tesseract, with Leptonica and the libraries they use (downloaded when you first make a scan searchable; not shipped; the package's license files are kept beside it) | Apache-2.0 (Tesseract), BSD-2-Clause (Leptonica), MIT (the tesserocr package) | [tesserocr on PyPI](https://pypi.org/project/tesserocr/), language files from [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) | https://github.com/tesseract-ocr/tesseract |
 
 ## Libraries inside the app
 

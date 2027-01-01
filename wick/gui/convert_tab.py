@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import sys
 import threading
 import time as _time
 from collections.abc import Callable
@@ -39,7 +40,7 @@ from ..formats import (
 )
 from ..plan import Plan
 from ..scanner import FileEntry
-from ..settings import Settings
+from ..settings import Settings, my_languages
 from .dialogs import ask, ask_text, dialog_buttons, dialog_layout, inform, primary_button
 from .filejob_page import ROLE_ROW, FileJobPage, option_row, set_visible
 from .filelist import MenuAction, MenuEntry, top_items
@@ -101,6 +102,17 @@ _FIELDS = {"image": {"image_target", "quality", "lossless", "max_side", "ico_siz
            "comics": {"comic_target"},
            "archives": {"archive_target"}}
 _FIELDS["image"].add("pdf_page")
+
+
+@dataclasses.dataclass(frozen=True)
+class Extra:
+    """Something a conversion needs that Wick doesn't come with."""
+
+    name: str
+    note: str                                     # shown above the list
+    size: int = 0                                 # bytes to download (0: Wick can't download it here)
+    question: str = ""                            # asked before downloading
+    fetch: Callable[[Callable[[int, int], None]], Any] = lambda _step: None
 
 
 class ConvertTab(FileJobPage):
@@ -203,21 +215,19 @@ class ConvertTab(FileJobPage):
         self.music_note.linkActivated.connect(lambda _href: self.win.go_to(self.win.watch))
         self.music_note.setVisible(False)            # (shown once there's music in the list)
         card.lay.addWidget(self.music_note)
-        # Documents need Pandoc: downloaded on request (Windows), else installed from the system's packages.
-
-        self.pandoc_note = text("", Type.FOOTNOTE, wrap=True)
-        self.pandoc_btn = button(f"Download Pandoc ({addons.PANDOC.size / 1e6:.0f} MB)…", "", None,
-                                 "Download Pandoc from its official releases on GitHub")
-        self.pandoc_btn.clicked.connect(self._get_pandoc)
-        self.pandoc_row = QWidget()
-        pr = QHBoxLayout(self.pandoc_row)
-        pr.setContentsMargins(0, 0, 0, 0)
-        pr.setSpacing(Space.M)
-        pr.addWidget(self.pandoc_note, 1)
-        pr.addWidget(self.pandoc_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.pandoc_row.hide()
-        card.lay.addWidget(self.pandoc_row)
-        self._pandoc_worker: QThread | None = None
+        # What some conversions need and Wick doesn't come with (_extra): downloaded on request.
+        self.extra_note = text("", Type.FOOTNOTE, wrap=True)
+        self.extra_btn = button("Download…")           # (what and how large: _show_extra)
+        self.extra_btn.clicked.connect(self._get_extra)
+        self.extra_row = QWidget()
+        er = QHBoxLayout(self.extra_row)
+        er.setContentsMargins(0, 0, 0, 0)
+        er.setSpacing(Space.M)
+        er.addWidget(self.extra_note, 1)
+        er.addWidget(self.extra_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.extra_row.hide()
+        card.lay.addWidget(self.extra_row)
+        self._extra_worker: QThread | None = None
         self._folder_widgets = (self.folder, pick)
         for w in (self.image_target, self.video_target, self.audio_target, self.document_target, self.pdf_target,
                   self.font_target, self.output, self.metadata, self.originals):
@@ -276,28 +286,61 @@ class ConvertTab(FileJobPage):
 
         return classify(path) != DOCUMENT or path.suffix.lower() in (*PANDOC_INPUTS, *OFFICE_EXTS, ".pdf")
 
-    # ---- Pandoc, for documents
+    # ---- what some conversions need, downloaded when first needed
 
-    def _show_pandoc(self) -> None:
+    def _extra(self) -> Extra | None:
+        """What the files in the list still need (one thing at a time), or None."""
+        wanted = [(e, t[0]) for e in self.entries if (t := self.opts_for(e).target_for(e.kind)) is not None]
+        if tools.find_tool("pandoc") is None and any(
+                e.kind in (DOC, DOCUMENT) and convert.needs_pandoc(e.path, target) for e, target in wanted):
+            a = addons.PANDOC
+            return Extra("Pandoc", "Converting documents needs Pandoc, a free document converter. " + addons.install_hint(a),
+                         a.size if addons.can_download(a) else 0,
+                         f"{a.what} It's {a.size / 1e6:.0f} MB, from Pandoc's official releases, checked before it's used.",
+                         lambda step: addons.download(a, step))
+        if any(e.kind == PDF and target == "searchable" for e, target in wanted):
+            return self._reading_extra()
+        return None
 
-        missing = tools.find_tool("pandoc") is None and any(
-            e.kind in (DOC, DOCUMENT) and (t := self.opts_for(e).target_for(e.kind)) is not None
-            and convert.needs_pandoc(e.path, t[0]) for e in self.entries)
-        self.pandoc_row.setVisible(missing)
-        if missing and self._pandoc_worker is None:
-            self.pandoc_note.setText("Converting documents needs Pandoc, a free document converter. "
-                                     + addons.install_hint(addons.PANDOC))
-            self.pandoc_btn.setVisible(addons.can_download(addons.PANDOC))
-            self.pandoc_btn.setEnabled(True)
+    def _reading_extra(self) -> Extra | None:
+        from .. import languages, ocr
 
-    def _get_pandoc(self) -> None:
+        keys = self._reading_languages()
+        if not ocr.supported():
+            return Extra("Text Recognition", "Reading scans needs " + ("macOS 15 or later." if sys.platform == "darwin" else
+                                                                      "a 64-bit computer with a newer system."))
+        size = sum(p.size for p in ocr.missing(keys))
+        if not size:
+            return None
+        names = " and ".join(languages.name(k) for k in dict.fromkeys([*keys, "en"]))
+        return Extra("Text Recognition",
+                     f"Reading scans needs Tesseract, a free text reader. Wick can download it for you ({size / 1e6:.0f} MB), "
+                     f"to read {names}.", size if addons.online() else 0,
+                     f"Tesseract reads the text on scanned pages, on this computer. It's free software (Apache 2.0), "
+                     f"{size / 1e6:.0f} MB with {names}, from PyPI and GitHub, checked before it's used.",
+                     lambda step: ocr.download(keys, step))
+
+    def _reading_languages(self) -> list[str]:
+        return my_languages(self.win.compress.panel.settings())
+
+    def _show_extra(self) -> None:
+        if self._extra_worker is not None:
+            return
+        x = self._extra()
+        self.extra_row.setVisible(x is not None)
+        if x is not None:
+            self.extra_note.setText(x.note)
+            self.extra_btn.setText(f"Download {x.name} ({x.size / 1e6:.0f} MB)…")
+            self.extra_btn.setVisible(x.size > 0)
+            self.extra_btn.setEnabled(True)
+
+    def _get_extra(self) -> None:
         from PySide6.QtCore import Signal
 
-
-        a = addons.PANDOC
-        if not ask(self, f"Download Pandoc {a.version}?", f"{a.what} It's {a.size / 1e6:.0f} MB, from Pandoc's official "
-                   "releases, checked before it's used.", "Download"):
+        x = self._extra()
+        if x is None or not ask(self, f"Download {x.name}?", x.question, "Download"):
             return
+        fetch = x.fetch
 
         class Fetch(QThread):
             step = Signal(int, int)
@@ -305,33 +348,30 @@ class ConvertTab(FileJobPage):
 
             def run(self) -> None:
                 try:
-                    addons.download(a, lambda d, t: self.step.emit(d, t))
+                    fetch(lambda d, t: self.step.emit(d, t))
                     self.done.emit("")
                 except Exception as e:  # noqa: BLE001 - reported to the user
                     self.done.emit(str(e) or type(e).__name__)
 
         def finished(error: str) -> None:
-            self._pandoc_worker = None
+            self._extra_worker = None
             if error:
-                self.pandoc_btn.setEnabled(True)
-                inform(self, "Pandoc couldn't be downloaded.", error)
-                self._show_pandoc()
-                return
-            self.pandoc_row.hide()
-            if self.entries and not self.busy():
+                inform(self, f"{x.name} couldn't be downloaded.", error)
+            self._show_extra()
+            if not error and self.entries and not self.busy():
                 self.refresh_rows()
 
         w = Fetch(self)
-        w.step.connect(lambda d, t: self.pandoc_note.setText(
-            f"Downloading Pandoc… {d / 1e6:.0f} of {t / 1e6:.0f} MB"))
+        w.step.connect(lambda d, t: self.extra_note.setText(
+            f"Downloading {x.name}… {d / 1e6:.0f} of {t / 1e6:.0f} MB"))
         w.done.connect(finished)
-        self.pandoc_btn.setEnabled(False)
-        self._pandoc_worker = w
+        self.extra_btn.setEnabled(False)
+        self._extra_worker = w
         w.start()
 
     def after_scan(self) -> None:
         self._relevant()
-        self._show_pandoc()
+        self._show_extra()
         self.music_note.setVisible(any(e.kind == AUDIO for e in self.entries))
     # ---- Explorer's "Convert with Wick"
     _quick: tuple[str, set[str]] | None = None
@@ -486,7 +526,7 @@ class ConvertTab(FileJobPage):
         qs.setValue("convert/dates", self.dates.isChecked())
         qs.setValue("convert/only_smaller", self.smaller.isChecked())
         self._visibility()
-        self._show_pandoc()
+        self._show_extra()
         if self.entries and not self.busy():
             self.refresh_rows()
 
@@ -827,7 +867,8 @@ class ConvertTab(FileJobPage):
 
         return [("Rotate Pages Right", lambda: own("rotate90")), ("Rotate Pages Left", lambda: own("rotate270")),
                 ("Rotate Pages Upside Down", lambda: own("rotate180")), None,
-                ("Split Into Single Pages", lambda: own("split")), None,
+                ("Split Into Single Pages", lambda: own("split")),
+                ("Make Searchable (Reads Scans)", lambda: own("searchable")), None,
                 ("Add a Password…", protect), ("Remove the Password…", unlock)]
 
     def _ask_password(self, title: str, text_: str, confirm: bool = False) -> str:
@@ -1000,6 +1041,8 @@ class ConvertTab(FileJobPage):
             return None
         if t[0] == "keep":
             t = (t[0], e.path.suffix.lower())
+        if e.kind == PDF and t[0] == "searchable" and self._reading_extra() is not None:
+            return None
         if e.kind == FONT:
             from .. import fonts
 
@@ -1058,6 +1101,8 @@ class ConvertTab(FileJobPage):
             status = "Only animations can become videos."
         elif t is not None and t[0] == "svg":
             status = "Only SVG drawings can be optimized."
+        elif e.kind == PDF and t is not None and t[0] == "searchable":
+            status = "Needs text recognition, see above"
         elif t is not None and already(e, t):
             status = f"Already {already(e, t)}"
         elif self.output.currentData() == "folder" and not self.folder.text().strip():

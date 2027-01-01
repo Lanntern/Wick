@@ -268,6 +268,11 @@ The shortcut is for the app chosen in Settings › Integration; Home and the tra
 - **Convert** changes formats regardless of size. Pictures: PNG, JPEG, WebP, AVIF, JPEG XL, HEIC, TIFF, BMP or GIF.
   Videos: MP4 (H.264 or HEVC), MKV (AV1) or WebM (VP9), only the sound, or only the subtitles: a file for each
   language, named so players find them (`film.en.srt`), with the video left as it is. Audio: MP3, AAC, Opus, FLAC or WAV.
+  PDFs: pages as pictures, single-page PDFs, or **PDFs you can search**: the text on scanned pages is read and laid
+  over them invisibly, so you can find, select and copy it. The pages look exactly the same (every one is drawn before
+  and after and compared), and pages that have text already are left as they are. It reads English and your languages
+  (this computer's, or the ones chosen under Compress › Videos). The reader, Tesseract, is a download of 8 to 30 MB the
+  first time, and everything is read on your computer. Turn sideways pages upright first (right-click › PDF).
 - **Metadata** shows what each photo or video reveals (location, camera, author, date taken, comments) and
   removes it without re-encoding. Choose: location; location and personal info; everything except the date
   taken; or everything.
