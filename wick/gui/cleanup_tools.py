@@ -13,6 +13,7 @@ from ..cleanup import (
     actions,
     appcompress,
     archives,
+    backupcheck,
     backups,
     broken,
     caches,
@@ -159,6 +160,41 @@ def _broken_options(sec: ToolSection):
     box.toggled.connect(lambda on: sec.qs.setValue("cleanup/broken/thorough", on))
     sec.extra_thorough = box
     return [("", box)]
+
+
+def _backup_options(sec: ToolSection):
+    from PySide6.QtWidgets import QCheckBox
+
+    key = "cleanup/backupcheck/backup"
+    pick = button("", "", "folder")
+
+    def show() -> None:
+        chosen = stored(sec.qs, key, "")
+        pick.setText((Path(chosen).name or chosen) if chosen else "Choose…")
+        pick.setToolTip(chosen or "Choose the folder or drive your backup is on")
+
+    def choose() -> None:
+        d = QFileDialog.getExistingDirectory(sec, "Where the backup is", stored(sec.qs, key, "") or str(Path.home()))
+        if d:
+            sec.qs.setValue(key, d)
+            show()
+
+    pick.clicked.connect(choose)
+    show()
+    box = QCheckBox("Read every file")
+    box.setToolTip("Compares what's in the files, so a damaged copy is found too. Takes as long as reading both folders. "
+                   "Off: a file with the same name, size and date counts as the same.")
+    box.setChecked(stored(sec.qs, "cleanup/backupcheck/contents", True))
+    box.toggled.connect(lambda on: sec.qs.setValue("cleanup/backupcheck/contents", on))
+    sec.extra_thorough = box
+    return [("Backup", pick), ("", box)]
+
+
+def _check_backup(sec: ToolSection, progress, cancel):
+    backup = stored(sec.qs, "cleanup/backupcheck/backup", "")
+    if not backup:
+        raise backupcheck.NoBackup("Choose where the backup is first.")
+    return backupcheck.check(sec.folders, Path(backup), sec.extra_thorough.isChecked(), progress, cancel)
 
 
 def _pairs_options(sec: ToolSection):
@@ -555,6 +591,11 @@ def tools() -> list[Tool]:
              lambda: existing_folders("Pictures", "Videos", "Music", "Documents", "Downloads", "Desktop"),
              lambda s, p, c: broken.find_broken(s.folders, s.extra_thorough.isChecked(), p, c),
              [(actions.TRASH, f"Move to {BIN_NAME}", "primary")], options=_broken_options),
+        Tool("backupcheck", "Check a Backup",
+             "Before you delete files to free up space: checks that each one is in your backup, and lists what's missing, "
+             "different or can't be read. A copy counts wherever it is in the backup. Nothing is changed.",
+             lambda: existing_folders("Pictures", "Videos", "Documents"), _check_backup, [], folder_label="Originals in",
+             options=_backup_options, report=True),
         Tool("archives", "Archives",
              "Finds .zip, .7z and .tar archives that have already been extracted next to themselves. An archive is "
              "only suggested when every file in it is present and identical in the extracted folder.",

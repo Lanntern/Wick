@@ -279,6 +279,7 @@ Each tool scans first and only preselects what's safe. Everything can be undone 
 |---|---|---|
 | Similar Photos | Resized, re-saved or edited copies, and optionally burst shots. The best copy stays. | Recycle Bin |
 | Duplicates | Identical files | Recycle Bin, or replaced with hard links (same drive, data stored once) |
+| Check a Backup | What in these folders is missing from a backup, different there, or can't be read, before you delete the originals. Hidden files and app libraries are checked too; files only in the cloud are listed as not compared | Nothing: it only tells you |
 | Archives | .zip, .7z and .tar files that were already extracted, with every file matching | Recycle Bin |
 | Compress Apps | Installed games (Steam, Epic, GOG), folders you add, and (optional) folders of 1 GB or more in Documents, Downloads or Desktop unchanged for 6 months that aren't mostly photos, videos or archives | Windows' built-in transparent compression |
 | Google Takeout | Google Photos exports | Merged into one folder with the correct dates and albums |

@@ -374,3 +374,33 @@ def test_a_narrow_window_still_shows_every_clean_up_tool(win):
     finally:
         win.setMinimumSize(minimum)
         win.resize(size)
+
+
+def test_check_a_backup_says_what_it_found(win, tmp_path, monkeypatch):
+    """No "Nothing found" over a list of missing files, and nothing to tick or delete."""
+    a, b = tmp_path / "mine", tmp_path / "backup"
+    for folder in (a, b):
+        folder.mkdir()
+        (folder / "both.txt").write_text("both")
+    (a / "new.txt").write_text("not copied yet")
+    win.go_to(win.cleanup)
+    page = win.cleanup
+    page.tabs.setCurrentIndex(next(i for i, t in enumerate(page._tools) if t.key == "backupcheck"))
+    sec = page.current()
+    said = []
+    monkeypatch.setattr("wick.gui.cleanup_section.inform", lambda _p, title, text="": said.append(text))
+    win.qsettings.remove("cleanup/backupcheck/backup")
+    sec.folders = [a]
+    sec.scan()
+    assert _wait(lambda: not sec.busy() and said, 20) and "Choose where the backup is" in said[0]
+    win.qsettings.setValue("cleanup/backupcheck/backup", str(b))
+    sec.scan()
+    assert _wait(lambda: not sec.busy() and sec.result is not None and sec._scan_complete, 20)
+    assert [c.path.name for c in sec.result.items] == ["new.txt"] and sec.tree.topLevelItemCount() == 1
+    assert sec.summary.text().startswith("1 of 2 files are in the backup")
+    assert not sec.action_buttons and sec.select_all.isHidden() and sec.select_none.isHidden()
+    (b / "new.txt").write_text("not copied yet")
+    sec.scan()
+    assert _wait(lambda: not sec.busy() and sec._scan_complete, 20)
+    assert sec.summary.text().startswith("All 2 files are in the backup")
+    win.qsettings.remove("cleanup/backupcheck/backup")
