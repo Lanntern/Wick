@@ -98,7 +98,8 @@ class VideoBudgetTests(unittest.TestCase):
                             patch.object(video_encoders, "choose_encoder", return_value="libx265"), \
                             patch.object(video_quality, "smart_quality", return_value=(34, "CRF 34")) as choose, \
                             patch.object(video_args, "build_args", return_value=["ffmpeg"]) as build, \
-                            patch.object(video_check, "verify_video"), patch.object(video_quality, "measure", return_value=None), \
+                            patch.object(video_check, "verify_video"), \
+                            patch.object(video_quality, "measure", return_value=None), \
                             patch.object(tools, "run_ffmpeg_progress"):
                         convert.convert_video(src, clip(), target, s, cancel=cancel)
                         self.assertEqual(choose.call_args.args[2].video_codec, codec)
