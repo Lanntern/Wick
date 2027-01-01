@@ -228,6 +228,9 @@ VBR with pre-analysis and adaptive quantization, matched to the size its constan
 - A recently compressed photo, before and after, every few seconds.
 - Failed files come with what usually fixes them: close the app that has the file open, free up space, allow
   Wick in Controlled folder access, or install the missing encoder.
+- **When** (next to Pause, and Settings › Power for every new job): work right away, only while you're away (no
+  keyboard or mouse for five minutes; Windows and Mac), or only at night, with hours you choose. When you come
+  back or the night ends, the file being worked on is finished and the rest waits. Resume starts it at once.
 - Notifications have Undo and Show Files buttons; on Windows they show the finished pictures too.
 - On Windows, right-click Wick on the taskbar for the folders compressed last.
 - **Compress right away** (Settings › Integration): files sent from File Explorer's menu are compressed without

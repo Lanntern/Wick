@@ -15,16 +15,17 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtGui import QActionGroup, QPixmap
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
 
-from .. import fixes, report
+from .. import IS_MAC, IS_WINDOWS, fixes, report, when
 from ..engine import CANCELLED, DONE, FAILED
 from ..eta import TimeLeft, say
 from ..formats import human, plural
 from ..log import ignored, log_file
 from .controls import ProgressBar
 from .filelist import open_file
+from .prefs import stored
 from .style import Space, Type, tokens
 from .widgets import Card, ElidedLabel, FlowLayout, button, clear_layout, text
 
@@ -32,6 +33,17 @@ from .widgets import Card, ElidedLabel, FlowLayout, button, clear_layout, text
 def _elapsed(seconds: float) -> str:
     s = int(seconds)
     return "under a second" if s < 1 else f"{s} s" if s < 60 else f"{s // 60} min {s % 60:02d} s"
+
+
+def when_choices() -> list[tuple[str, str]]:
+    """(key, label) of when a job may work. Linux has no one way to tell that nobody is at the computer."""
+    away = [(when.AWAY, "While I'm away")] if IS_WINDOWS or IS_MAC else []
+    return [(when.NOW, "Right away"), *away, (when.NIGHT, "At night")]
+
+
+def chosen_when(qsettings) -> str:
+    choice = stored(qsettings, "work/when", when.NOW)
+    return choice if choice in dict(when_choices()) else when.NOW
 
 
 def _folder(path: Path) -> str:
@@ -162,6 +174,7 @@ class CompareStrip(QWidget):
 class JobStatus(Card):
     stop_requested = Signal()
     pause_toggled = Signal(bool)     # the user paused (True) or resumed (False)
+    when_chosen = Signal(str)        # when this job may work (a when.py choice)
     fix_requested = Signal(str)      # a failure's fix button (see fixes.py): its key
 
     def __init__(self, verb: str = "Compressing", done_word: str = "compressed", parent=None):
@@ -177,6 +190,16 @@ class JobStatus(Card):
         self.pause_btn = button("Pause", "", None, "Pause once the current file is done (a long video: the current part)")
         self.pause_btn.setCheckable(True)
         self.pause_btn.toggled.connect(self._pause_clicked)
+        self.when_btn = button("When", "", None, "When this job may work. New jobs start as set in Settings › Power.")
+        menu = QMenu(self.when_btn)
+        self.when_actions = QActionGroup(menu)
+        for key, label in when_choices():
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setData(key)
+            self.when_actions.addAction(action)
+        self.when_actions.triggered.connect(lambda a: self.when_chosen.emit(a.data()))
+        self.when_btn.setMenu(menu)
         self._paused_reason = ""
         self.show_btn = button("Show in Folder", "", "folder", "Open the folder with the result selected")
         self.show_btn.clicked.connect(self._show_result)
@@ -216,8 +239,8 @@ class JobStatus(Card):
         row.setSpacing(Space.L)
         row.addStretch(1)
         buttons = FlowLayout(spacing=Space.S)      # wraps on narrow windows instead of squeezing
-        for b in (self.show_btn, self.undo_btn, self.report_btn, self.copy_btn, self.log_btn, self.pause_btn,
-                  self.stop_btn, self.close_btn):
+        for b in (self.show_btn, self.undo_btn, self.report_btn, self.copy_btn, self.log_btn, self.when_btn,
+                  self.pause_btn, self.stop_btn, self.close_btn):
             buttons.add_group(b)
         row.addLayout(buttons)
         self.lay.addSpacing(Space.XS)
@@ -522,6 +545,10 @@ class JobStatus(Card):
         self.pause_btn.blockSignals(False)
         self._render()
 
+    def show_when(self, choice: str) -> None:
+        for action in self.when_actions.actions():
+            action.setChecked(action.data() == choice)
+
     def _pause_clicked(self, on: bool) -> None:
         self.set_paused("Paused by you. Press Resume to continue." if on else "")
         self.pause_toggled.emit(on)
@@ -530,6 +557,7 @@ class JobStatus(Card):
                      report=False, undo=False) -> None:
         self.undo_btn.setVisible(undo)
         self.pause_btn.setVisible(pause)
+        self.when_btn.setVisible(pause)
         self.report_btn.setVisible(report)
         self.stop_btn.setVisible(stop)
         self.stop_btn.setEnabled(True)
@@ -625,8 +653,9 @@ class ResumeBanner(Card):
 
 
 class PauseControl:
-    """Pauses a job's thread when the user presses Pause, or on battery power (Settings): the file being
-    worked on finishes, nothing new starts. Battery pauses lift on their own; the user's don't."""
+    """Pauses a job's thread when the user presses Pause, on battery power (Settings), or while it waits for the
+    night or for the user to be away (when.py): the file being worked on finishes, nothing new starts. All but the
+    user's own pauses lift on their own."""
 
     BATTERY = "Paused on battery power. It carries on when you plug in."
 
@@ -634,13 +663,47 @@ class PauseControl:
         self.status, self.win, self.thread, self.by_user = status, window, None, False
         status.pause_toggled.connect(self._user)
         window.power_changed.connect(lambda _on: self.apply())
+        self.when = when.NOW
+        status.when_chosen.connect(self.set_when)
+        self._clock = QTimer(status, interval=15_000)
+        self._clock.timeout.connect(self._look)
 
-    def attach(self, thread) -> None:
+    def attach(self, thread, right_away: bool = False) -> None:
+        """Before the thread starts, so a job that must wait doesn't begin its first file. ``right_away``: whatever
+        Settings › Power says (a job asked for without opening the window)."""
         self.thread, self.by_user = thread, False
+        self.set_when(when.NOW if right_away else chosen_when(self.win.qsettings))
+
+    def set_when(self, choice: str) -> None:
+        self.when = choice
+        self.status.show_when(choice)
+        if choice == when.NOW:
+            self._clock.stop()
+        else:
+            self._clock.start()
         self.apply()
 
+    def _look(self) -> None:
+        if self._running():
+            self.apply()
+        else:
+            self._clock.stop()
+
+    def _reason(self) -> str:
+        """Why the job must wait now ("" when it may work)."""
+        if self.win.battery_pause():
+            return self.BATTERY
+        if self.when == when.NOW:
+            return ""
+        from ..cleanup import appcompress
+
+        qs = self.win.qsettings
+        return when.waiting(self.when, appcompress.idle_seconds() if self.when == when.AWAY else 0,
+                            time.localtime().tm_hour, stored(qs, "work/night_start", when.NIGHT_START),
+                            stored(qs, "work/night_end", when.NIGHT_END))
+
     def _running(self) -> bool:
-        return self.thread is not None and self.thread.isRunning() and hasattr(self.thread, "pause")
+        return self.thread is not None and not self.thread.isFinished() and hasattr(self.thread, "pause")
 
     def _pause_event(self) -> threading.Event | None:
         """The running job's pause switch (None when no job that can pause is running)."""
@@ -655,16 +718,19 @@ class PauseControl:
             pause.set()
         else:
             pause.clear()
-            self.apply()
+            if self.when == when.NOW or self.win.battery_pause():
+                self.apply()
+            else:
+                self.set_when(when.NOW)          # (Resume while it waits: start now)
 
     def apply(self) -> None:
         pause = self._pause_event()
         if pause is None or self.by_user:
             return
-        if self.win.battery_pause():
-            if not pause.is_set():
-                pause.set()
-                self.status.set_paused(self.BATTERY)
+        reason = self._reason()
+        if reason:
+            pause.set()
+            self.status.set_paused(reason)
         elif pause.is_set():
             pause.clear()
             self.status.set_paused("")

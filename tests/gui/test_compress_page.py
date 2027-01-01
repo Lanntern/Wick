@@ -378,6 +378,48 @@ def test_pause_button_and_battery_pause(win, tmp_path, no_dialogs):
     win.qsettings.setValue("pause_on_battery", False)
 
 
+def test_a_job_waits_for_the_night_or_for_you_to_be_away(win, tmp_path, no_dialogs, monkeypatch):
+    from wick import when
+    from wick.cleanup import appcompress
+    from wick.settings import Settings
+
+    for i in range(3):
+        Image.effect_noise((200, 150), 40).convert("RGB").save(tmp_path / f"p{i}.png")
+    t = win.compress
+    t.panel.load(Settings(image_format="webp", png_mode="lossy", output_mode="suffix", min_image_kb=0,
+                          require_savings=False, video_codec="none"))
+    t.clear()
+    t.add_paths([str(tmp_path)])
+    assert _wait(lambda: not t.busy() and t.model.rows, 60)
+    hour = time.localtime().tm_hour
+    win.qsettings.setValue("work/when", when.NIGHT)
+    win.qsettings.setValue("work/night_start", (hour + 3) % 24)
+    win.qsettings.setValue("work/night_end", (hour + 5) % 24)
+    try:
+        assert t.start_job(confirm=False)
+        _wait(lambda: False, 1)
+        assert t.job_thread.pause.is_set() and "Waiting until" in t.job_status.detail.text()
+        assert not list(tmp_path.glob("*.webp"))            # not even the first file has started
+        idle = [10.0]
+        monkeypatch.setattr(appcompress, "idle_seconds", lambda: idle[0])
+        t.pauser.set_when(when.AWAY)
+        assert t.job_thread.pause.is_set() and "away" in t.job_status.detail.text()
+        idle[0] = 1000.0
+        t.pauser._look()                                     # nobody at the computer: it works
+        assert not t.job_thread.pause.is_set()
+        idle[0] = 0.0
+        t.pauser._look()                                     # somebody is back: it waits again
+        assert t.job_thread.pause.is_set()
+        t.job_status.pause_btn.click()                       # Resume: now, whatever was chosen
+        assert not t.job_thread.pause.is_set() and t.pauser.when == when.NOW
+        assert _wait(lambda: not t.busy(), 120)
+        assert len(list(tmp_path.glob("*.webp"))) == 3
+    finally:
+        for key in ("work/when", "work/night_start", "work/night_end"):
+            win.qsettings.remove(key)
+
+
+
 def test_an_unfinished_job_can_be_resumed(win, tmp_path, no_dialogs):
     from wick import pending
     from wick.settings import Settings

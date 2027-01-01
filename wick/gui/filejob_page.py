@@ -401,8 +401,8 @@ class FileJobPage(Page):
         self.job_thread.finished.connect(self._finished)
         self._busy(True)
         self.job_status.start(n, sum(e.size for e, _ in items))
-        self.job_thread.start()
         self.pauser.attach(self.job_thread)
+        self.job_thread.start()
 
     def _started_one(self, e) -> None:
         self._file_steps[id(e)] = "Starting"

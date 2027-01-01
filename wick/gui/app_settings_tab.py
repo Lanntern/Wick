@@ -10,7 +10,7 @@ from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from .. import APP_NAME, __version__, index, scanner, tools
+from .. import APP_NAME, __version__, index, scanner, tools, when
 from .. import log as applog
 from ..fileops import BIN_NAME
 from ..formats import human
@@ -19,6 +19,7 @@ from . import devmode, integration, jumplist
 from . import style as _style
 from .controls import ToggleSwitch
 from .dialogs import ask, inform
+from .jobstatus import chosen_when, when_choices
 from .main_window import MainWindow
 from .prefs import stored
 from .scroll_effects import EdgeScrollArea
@@ -236,6 +237,8 @@ class AppSettingsTab(Page):
         self.battery_pause.toggled.connect(self._battery_toggled)
         card.lay.addWidget(setting_row("Pause on battery power",
                                        "Jobs pause when you unplug and carry on when you plug back in.", self.battery_pause))
+        card.lay.addWidget(separator())
+        self._when_rows(card)
         col.addWidget(card)
 
         # data
@@ -408,6 +411,37 @@ class AppSettingsTab(Page):
 
         self.qs.setValue("keep_awake", on)
         power.ENABLED = on
+
+    def _when_rows(self, card: Card) -> None:
+        """When new jobs work, and which hours are the night."""
+        self.work_when = QComboBox()
+        for key, label in when_choices():
+            self.work_when.addItem(label, key)
+        self.work_when.setCurrentIndex(self.work_when.findData(chosen_when(self.qs)))
+        self.work_when.currentIndexChanged.connect(self._when_changed)
+        card.lay.addWidget(setting_row("When jobs run", "Jobs you start wait until then, with the computer kept awake. "
+                                       "You can change it for one job while it runs.", self.work_when))
+        hours = QWidget()
+        row = QHBoxLayout(hours)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.night: list[QComboBox] = []
+        for name, key, default in (("Night starts", "work/night_start", when.NIGHT_START),
+                                   ("Night ends", "work/night_end", when.NIGHT_END)):
+            box = QComboBox()
+            box.setAccessibleName(name)
+            for hour in range(24):
+                box.addItem(when.clock(hour), hour)
+            box.setCurrentIndex(stored(self.qs, key, default) % 24)
+            box.currentIndexChanged.connect(lambda hour, key=key: self.qs.setValue(key, hour))
+            row.addWidget(box)
+            self.night.append(box)
+        self.night_row = setting_row("Night hours", "A file being worked on when the night ends is finished first.", hours)
+        card.lay.addWidget(self.night_row)
+        self._when_changed()
+
+    def _when_changed(self, _index: int = 0) -> None:
+        self.qs.setValue("work/when", self.work_when.currentData())
+        self.night_row.setVisible(self.work_when.currentData() == when.NIGHT)
 
     def _battery_toggled(self, on: bool) -> None:
         self.qs.setValue("pause_on_battery", on)
