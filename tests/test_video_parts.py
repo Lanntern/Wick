@@ -3,6 +3,7 @@
 import hashlib
 import itertools
 import json
+import math
 import re
 import subprocess
 import threading
@@ -25,6 +26,12 @@ def _frames(path: Path) -> int:
     out = subprocess.run([FFPROBE, "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
                           "stream=nb_read_frames", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
     return int(out.stdout.strip())
+
+
+def _frame_times(path: Path) -> list[float]:
+    out = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time",
+                          "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    return sorted(float(t.strip(",")) for t in out.stdout.split())
 
 
 @pytest.fixture
@@ -50,6 +57,7 @@ def small_parts(monkeypatch):
     monkeypatch.setattr(chunked, "MIN_VIDEO_SECONDS", 5)
     monkeypatch.setattr(chunked, "MIN_PART_SECONDS", 1.5)
     monkeypatch.setattr(chunked, "MAX_PART_SECONDS", 4)
+    monkeypatch.setattr(chunked, "MEASURED_PART_SECONDS", 4)
 
 
 def test_parts_split_at_scene_changes_halfway_between_frames():
@@ -401,3 +409,62 @@ def test_parts_at_once_follow_the_cores_and_the_memory(scenes, monkeypatch, core
     monkeypatch.setattr(chunked.os, "cpu_count", lambda: cores)
     monkeypatch.setattr(tools, "total_memory_gb", lambda: memory)
     assert chunked.part_workers(info, Settings(video_encoder="cpu", video_jobs=1)) == expected
+
+
+def test_measured_parts_are_short_and_never_too_many():
+    """A long part's average can hide a hard stretch, so parts whose quality is measured are short."""
+    parts = chunked.plan_parts(120.0, 30.0, [40.0], measured=True)
+    assert all(b - a <= chunked.MEASURED_PART_SECONDS + 0.05 for a, b in parts[:-1]) and 40.0 - 0.5 / 30 in [a for a, _ in parts]
+    assert len(chunked.plan_parts(120.0, 30.0, [40.0])) < len(parts)
+    for hours in (1, 2, 5, 20):
+        cuts = [float(t) for t in range(13, hours * 3600, 13)]
+        assert len(chunked.plan_parts(hours * 3600.0, 30.0, cuts, measured=True)) <= chunked.MAX_PARTS
+
+
+def test_tries_are_scored_on_all_kinds_of_frames():
+    """Encoders store every 2nd, 4th, 8th (SVT-AV1) or 5th (x265) frame better than the others: scoring in step with
+    those scored a try up to 6 points too high."""
+    assert all(math.gcd(chunked.SCORED_FRAMES, rhythm) == 1 for rhythm in (2, 3, 5))
+
+
+@pytest.mark.skipif(not have("ffmpeg"), reason="needs ffmpeg")
+def test_a_part_ends_before_the_next_ones_first_frame(tmp_path, monkeypatch):
+    """A part's length is rounded to milliseconds: rounded up, it took in the next part's first frame too, which the
+    finished video then had twice."""
+    src = tmp_path / "clip.mp4"
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:d=9:r=30", "-c:v", "libx264",
+                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(src)], check=True)
+    info = probe_video(src)
+    cuts = [(n - 0.5) / 30 for n in (50, 103, 158, 214)]     # 53 and 56 frames are 1.7667 and 1.8667 s: rounded up
+    edges = [0.0, *cuts]
+    monkeypatch.setattr(chunked, "plan_parts", lambda *a: list(zip(edges, [*cuts, 0.0], strict=True)))
+    s = Settings(video_codec="hevc", video_encoder="cpu", video_quality="custom", video_crf=40)
+    counts = []
+    real = chunked._SceneEncode.join
+
+    def join(self, *a):
+        counts.extend(_frames(self.folder / f"part-{i:04d}.mkv") for i in range(len(self.parts)))
+        return real(self, *a)
+
+    monkeypatch.setattr(chunked._SceneEncode, "join", join)
+    out = tmp_path / "out.mp4"
+    chunked.encode(src, out, info, s, "libx265", 0)
+    assert counts == [50, 53, 55, 56, 56] and _frames(out) == 270
+
+
+@pytest.mark.skipif(not have("ffmpeg"), reason="needs ffmpeg")
+def test_a_part_may_end_in_a_gap_between_frames(tmp_path, monkeypatch):
+    """Phones record unevenly: a part whose last frame is shown for long isn't a part with frames missing (the
+    video was then encoded again as a whole)."""
+    src = tmp_path / "clip.mkv"
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:d=6:r=30", "-vf",
+                    "select='not(between(n,80,89))'", "-fps_mode", "vfr", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-pix_fmt", "yuv420p", str(src)], check=True)
+    cut = 89.5 / 30
+    monkeypatch.setattr(chunked, "plan_parts", lambda *a: [(0.0, cut), (cut, 0.0)])
+    out = tmp_path / "out.mkv"
+    chunked.encode(src, out, probe_video(src), Settings(video_codec="hevc", video_encoder="cpu",
+                                                        video_quality="custom", video_crf=40), "libx265", 0)
+    assert _frames(out) == _frames(src) == 170
+    ours, theirs = _frame_times(out), _frame_times(src)
+    assert max(abs(a - b) for a, b in zip(ours, theirs, strict=True)) < 0.002
