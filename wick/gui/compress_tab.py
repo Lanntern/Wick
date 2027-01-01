@@ -526,7 +526,7 @@ class CompressTab(QWidget):
             self.win.quick_done()
             return
         size = sum(e.size for e, _ in items)
-        if not self.start_job(confirm=False):
+        if not self.start_job(confirm=False, right_away=True):
             self.win.show_window()
             return
         self.win.tray_message(
@@ -817,8 +817,9 @@ class CompressTab(QWidget):
         self._replan()
         return True
 
-    def start_job(self, confirm: bool = True, items=None, settings=None) -> bool:
-        """Compress the selected files (or ``items`` with ``settings``, e.g. one file from the preview)."""
+    def start_job(self, confirm: bool = True, items=None, settings=None, right_away: bool = False) -> bool:
+        """Compress the selected files (or ``items`` with ``settings``, e.g. one file from the preview).
+        ``right_away``: even when jobs are set to wait for the night or for the user to be away."""
         if self._replan_timer.isActive() and not self.busy():
             self._replan_timer.stop()  # options changed a moment ago: plan with them now, not after the job
             self._replan()
@@ -875,8 +876,8 @@ class CompressTab(QWidget):
         self.job_thread.finished.connect(self._thread_finished)
         self._set_busy(True)
         self.job_status.start(len(items), size)
+        self.pauser.attach(self.job_thread, right_away=right_away)
         self.job_thread.start()
-        self.pauser.attach(self.job_thread)
         return True
 
     def retry_failed(self) -> None:
