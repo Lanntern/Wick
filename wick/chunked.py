@@ -26,18 +26,22 @@ import time
 from collections.abc import Callable
 from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, wait
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from . import steps, tools
 from .fileops import in_same_job, open_to_workers, remove_quietly
 from .formats import plural
+from .log import log
 from .probe import VideoInfo, ffprobe, probe_video
 from .scanner import PARTS_PREFIX
 from .settings import VideoSettings
 from .video_args import drops_repeats, has_filter
 from .video_encoders import is_gpu
 
-PARTS_VERSION = 4
+if TYPE_CHECKING:
+    from . import quality
+
+PARTS_VERSION = 5
 PARTS_KEEP_DAYS = 14
 MIN_VIDEO_SECONDS = 90        # shorter videos are encoded as a whole
 MIN_PART_SECONDS = 10.0       # parts at least this long (more parts cost more start-ups and seeks)...
@@ -228,13 +232,13 @@ def parts_folder(src: Path, s: VideoSettings, encoder: str, grain: int) -> Path:
 # ---------------------------------------------------------------- encoding
 def encode(src: Path, out: Path, info: VideoInfo, s: VideoSettings, encoder: str, grain: int,
            on_progress: Callable[[float], None] | None = None,
-           cancel: threading.Event | None = None, fonts=None) -> tuple[Path, list[str]]:
+           cancel: threading.Event | None = None, fonts=None) -> tuple[list[str], quality.WholeScore | None]:
     """Encode ``src`` scene by scene into ``out`` (with all the other tracks; ``fonts``: a subfonts.FontPlan).
-    Returns (out, notes)."""
+    Returns what was done, in words, and how close it is to the original, if its quality was measured."""
     job = _SceneEncode(src, info, s, encoder, grain, on_progress, cancel or threading.Event())
     job.encode_parts()
     job.join(out, fonts)
-    return out, job.notes()
+    return job.notes(), job.score() if job.smart else None
 
 
 class _SceneEncode:
@@ -267,7 +271,7 @@ class _SceneEncode:
             planned = plan_parts(picture.last + 1 / info.fps, info.fps, scene_cuts(src, info, cancel),
                                  measures_quality(s))
             starts, lasts = edge_frames(src, info, planned, picture)
-            self.state = {"parts": planned, "starts": starts, "lasts": lasts, "q": {}, "done": []}
+            self.state = {"parts": planned, "starts": starts, "lasts": lasts, "q": {}, "scores": {}, "done": []}
             self.save()
         self.parts: list[tuple[float, float]] = [tuple(p) for p in self.state["parts"]]
         self.done: set[int] = {i for i in self.state.get("done", []) if _part_ok(self.folder, i)}
@@ -275,6 +279,7 @@ class _SceneEncode:
         self.workers, self.threads = part_workers(info, s)
         self.smart = measures_quality(s)
         self.metric = quality.video_metric(s.video_metric)
+        self.target = "identical" if s.video_quality == "identical" else s.smart_target
         self.size = frame_size(info, s)
         starts = self.state["starts"]
         # How long each part comes out: to the end of its last frame, which is shown longer when the next one is late.
@@ -328,13 +333,11 @@ class _SceneEncode:
 
     def _search(self, i: int, level: int):
         """The quality setting that meets the target for part ``i`` (encoding short probes of it)."""
-        from . import quality
-        from .video_args import Tuning, build_args, reference_filter
+        from .video_args import Tuning, build_args
         from .video_quality import search_setting
 
-        s, start = self.s, self.parts[i][0]
+        s = self.s
         probe = self.folder / f"probe-{i:04d}.mkv"
-        target = "identical" if s.video_quality == "identical" else s.smart_target
 
         def attempt(q: int):
             if self.stop.is_set():
@@ -342,19 +345,54 @@ class _SceneEncode:
             try:
                 tools.run(build_args(self.src, probe, self.info, s, self.encoder, q, segment=self._segment(i),
                                      progress=False, tuning=Tuning(level, self.threads, probe=True)), timeout=3600)
-                score = quality.score_video_segment(self.src, start, self.lengths[i], probe, self.size,
-                                                    reference_filter(self.info, s), self.metric, level,
-                                                    subsample=SCORED_FRAMES)
+                score = self._score(i, probe, level).counted(self.target)
             finally:
                 remove_quietly(probe)
-            return score.meets(target), score
+            return score.meets(self.target), score
 
-        return search_setting(self.encoder, self.metric, target, attempt)
+        return search_setting(self.encoder, self.metric, self.target, attempt)
+
+    def _score(self, i: int, part: Path, level: int) -> quality.StretchScore:
+        """An encode of part ``i`` against the original, from its first frame to its last."""
+        from . import quality
+        from .video_args import reference_filter
+
+        return quality.score_part(self.src, self.parts[i][0], self.lengths[i], part, self.size, self.info.fps,
+                                  reference_filter(self.info, self.s), self.metric, level, SCORED_FRAMES)
+
+    def _better(self, i: int, part: Path, q: int, level: int) -> int | None:
+        """Part ``i``, encoded with ``q``, is measured, all of it. The next better setting if it misses its target
+        (its quick tries can come out a little better than it does); None: it's good, or nothing better is left."""
+        from .video_quality import SMART_STEPS
+
+        try:
+            score = self._score(i, part, level)
+        except tools.Cancelled:
+            raise
+        except Exception:  # noqa: BLE001 - a score is information, never a reason to fail
+            log.warning("Part %d of %s couldn't be measured", i + 1, self.src.name, exc_info=True)
+            return None
+        with self.lock:
+            self.state["scores"][str(i)] = [score.value, score.lowest]
+        ladder = SMART_STEPS[self.encoder]
+        at = ladder.index(q)
+        return ladder[at - 1] if at and not score.counted(self.target).meets(self.target) else None
+
+    def score(self) -> quality.WholeScore | None:
+        """How close the whole video is to the original; None when not every part was measured."""
+        from . import quality
+
+        scores = self.state["scores"]
+        if len(scores) < len(self.parts):
+            return None
+        parts = [quality.StretchScore(self.metric, *scores[str(i)]) for i in range(len(self.parts))]
+        average = sum(p.value * t for p, t in zip(parts, self.lengths, strict=True)) / sum(self.lengths)
+        pick = max if self.metric in quality.LOWER_IS_BETTER else min
+        return quality.WholeScore(self.metric, quality.worst([p.counted(self.target) for p in parts]).value, average,
+                                  pick(p.lowest for p in parts))
 
     def one(self, i: int) -> None:
-        """Encode part ``i`` (checked for its length) and mark it done."""
-        from .video_args import Tuning, build_args
-
+        """Encode part ``i`` (checked for its length and, when its quality is measured, for that) and mark it done."""
         if self.stop.is_set():
             raise tools.Cancelled()
         q, level = self.choose(i)
@@ -366,6 +404,23 @@ class _SceneEncode:
                 self.progress[i] = f
             self.report()
 
+        self._encode(i, tmp, q, level, moved)
+        while self.smart and (better := self._better(i, tmp, q, level)) is not None:
+            q = better
+            self._encode(i, tmp, q, level, moved)
+        os.replace(tmp, target)
+        (self.folder / f"part-{i:04d}.ok").write_text(str(target.stat().st_size), "utf-8")
+        with self.lock:
+            self.progress[i] = 1.0
+            if self.smart:
+                self.state["q"][str(i)] = q
+            self.state["done"] = sorted(set(self.state.get("done", [])) | {i})
+        self.save()
+        self.report()
+
+    def _encode(self, i: int, tmp: Path, q: int, level: int, moved: Callable[[float], None]) -> None:
+        from .video_args import Tuning, build_args
+
         remove_quietly(tmp)                   # (one left by a stopped job: the worker may not be able to replace it)
         tools.run_ffmpeg_progress(build_args(self.src, tmp, self.info, self.s, self.encoder, q,
                                              segment=self._segment(i), tuning=Tuning(level, self.threads)),
@@ -375,13 +430,6 @@ class _SceneEncode:
             remove_quietly(tmp)
             raise tools.ToolError(["part"], 1, f"Part {i + 1} came out {got.duration if got else 0:.2f}s long, "
                                                f"expected {self.expected[i]:.2f}s")
-        os.replace(tmp, target)
-        (self.folder / f"part-{i:04d}.ok").write_text(str(target.stat().st_size), "utf-8")
-        with self.lock:
-            self.progress[i] = 1.0
-            self.state["done"] = sorted(set(self.state.get("done", [])) | {i})
-        self.save()
-        self.report()
 
     def encode_parts(self) -> None:
         """The parts not done yet, several at a time; the first failure (or Stop) stops the others."""
