@@ -144,9 +144,10 @@ def test_signed_pdfs_are_left_alone(tmp_path):
 
 def test_documents_through_the_compress_job(tmp_path):
     """Planned, compressed, replaced (original in the Recycle Bin/Trash) and undoable like any file."""
-    from wick.engine import DONE, run_job, undo_run
+    from wick.engine import DONE, run_job
     from wick.plan import plan_entry
     from wick.scanner import scan
+    from wick.undo import undo_run
 
     _docx(tmp_path / "report.docx")
     _pdf(tmp_path / "scan.pdf")

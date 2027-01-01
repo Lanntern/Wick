@@ -6,10 +6,11 @@ from pathlib import Path
 import pytest
 
 from wick import journal, video_encoders
-from wick.engine import DONE, SKIPPED, run_job, undo_run
+from wick.engine import DONE, SKIPPED, run_job
 from wick.plan import plan_entry
 from wick.scanner import scan
 from wick.settings import Settings
+from wick.undo import undo_run
 
 from .conftest import ffmpeg, needs_ffmpeg, needs_gifsicle, needs_image_tools
 
@@ -277,7 +278,7 @@ def test_videos_are_made_to_fit_a_size_limit(media_dir):
 def test_black_bars_are_found_and_removed(media_dir):
     """A 16:9 picture letterboxed into a 4:3 frame: the bars go, the picture stays whole."""
     from wick.probe import probe_video
-    from wick.video import detect_bars
+    from wick.video_look import detect_bars
 
     ffmpeg("-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=4", "-vf", "pad=640:480:0:60:black",
            "-c:v", "libx264", "-crf", "16", "boxed.mp4", cwd=media_dir)

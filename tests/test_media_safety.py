@@ -123,8 +123,8 @@ def test_similar_photo_pairs_and_live_photos(tmp_path):
 
     from wick.cleanup import actions
     from wick.cleanup.similar import find_similar
-    from wick.engine import undo_run
     from wick.formats import register_heif
+    from wick.undo import undo_run
 
     register_heif()
     base = Image.effect_mandelbrot((1200, 900), (-2, -1.2, 1, 1.2), 80).convert("RGB")

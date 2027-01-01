@@ -8,10 +8,11 @@ import pytest
 from PIL import Image
 
 from wick import convert, metaclean, overview
-from wick.engine import DONE, process_convert, process_metadata, run_job, undo_run
+from wick.engine import DONE, process_convert, process_metadata, run_job
 from wick.plan import Plan
 from wick.scanner import scan
 from wick.settings import Settings
+from wick.undo import undo_run
 
 from .conftest import ffmpeg, needs_ffmpeg, needs_image_tools, needs_pandoc
 

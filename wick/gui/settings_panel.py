@@ -169,7 +169,25 @@ class SettingsPanel(QWidget):
         lay.addWidget(self.preset_note)
         self.preset.activated.connect(self._preset_chosen)
 
-        # ------------------------------------------------ images
+        for section in (
+                self._images_section, self._jpeg_output_section, self._resize_section, self._size_limit_section,
+                self._privacy_section, self._videos_section, self._audio_section, self._documents_section,
+                self._output_section, self._rules_section, self._performance_section):
+            self.sections.append(section())
+            lay.addWidget(self.sections[-1])
+
+        lay.addWidget(_muted("Every file is verified before anything is replaced. Everything can be undone later."))
+        lay.addStretch(1)
+
+        for w in (self.image_format, self.jpeg_mode, self.png_mode, self.video_codec, self.output_mode,
+                  self.audio_lossless, self.audio_lossy, self.video_tracks, self.video_quality):
+            w.currentIndexChanged.connect(self._update_enabled)
+        for sig in self._signals():
+            sig.connect(lambda *_: self.changed.emit())
+        self.changed.connect(lambda: None if self._applying_preset else self.refresh_presets())
+        self._update_enabled()
+
+    def _images_section(self) -> Section:
         g = QWidget()
         f = _form(g)
         self.image_format = _combo(
@@ -205,10 +223,9 @@ class SettingsPanel(QWidget):
         f.addRow("Target", self.smart_target)
         self.smart.toggled.connect(self._update_enabled)
         f.addRow("JPEG XL effort", self.effort)
-        self.sections.append(Section("Images", g, True))
-        lay.addWidget(self.sections[-1])
+        return Section("Images", g, True)
 
-        # ------------------------------------------------ JPEG output
+    def _jpeg_output_section(self) -> Section:
         g = QWidget()
         f = _form(g)
         self.jpeg_progressive = _combo([("Progressive", True), ("Baseline", False)],
@@ -220,10 +237,9 @@ class SettingsPanel(QWidget):
         f.addRow("Encoding", self.jpeg_progressive)
         f.addRow("Chroma", self.jpeg_subsampling)
         self.jpeg_group = g
-        self.sections.append(Section("JPEG output", g, False))
-        lay.addWidget(self.sections[-1])
+        return Section("JPEG output", g, False)
 
-        # ------------------------------------------------ resize
+    def _resize_section(self) -> Section:
         g = QWidget()
         v = _vbox(g)
         self.resize_mode = _combo([("Don't resize", "none"), ("Limit long edge", "long_edge"),
@@ -246,10 +262,9 @@ class SettingsPanel(QWidget):
         self.resize_stack.addWidget(self._row(QLabel("Scale to"), self.resize_pct))
         v.addWidget(self.resize_stack)
         self.resize_mode.currentIndexChanged.connect(self.resize_stack.setCurrentIndex)
-        self.sections.append(Section("Resize images", g, False))
-        lay.addWidget(self.sections[-1])
+        return Section("Resize images", g, False)
 
-        # ------------------------------------------------ size limit
+    def _size_limit_section(self) -> Section:
         g = QWidget()
         v = _vbox(g)
         self.fit_on = QCheckBox("Make each file smaller than")
@@ -262,10 +277,9 @@ class SettingsPanel(QWidget):
         self.fit_mb.setEnabled(False)
         v.addWidget(self.fit_on)
         v.addWidget(self._row(self.fit_mb))
-        self.sections.append(Section("Size limit", g, False))
-        lay.addWidget(self.sections[-1])
+        return Section("Size limit", g, False)
 
-        # ------------------------------------------------ metadata
+    def _privacy_section(self) -> Section:
         g = QWidget()
         f = _form(g)
         self.metadata = _combo(METADATA_CHOICES,
@@ -286,10 +300,9 @@ class SettingsPanel(QWidget):
         self.preserve_dates.setToolTip("Results get the original's modified and created dates, so photos stay "
                                        "sorted by when they were taken.")
         f.addRow(self.preserve_dates)
-        self.sections.append(Section("Privacy", g, True))
-        lay.addWidget(self.sections[-1])
+        return Section("Privacy", g, True)
 
-        # ------------------------------------------------ videos
+    def _videos_section(self) -> Section:
         g = QWidget()
         f = _form(g)
         self.video_codec = _combo([("Automatic", "auto"), ("AV1", "av1"), ("HEVC (H.265)", "hevc"),
@@ -395,10 +408,9 @@ class SettingsPanel(QWidget):
         f.addRow("Quality measure", self.video_metric)
         f.addRow(_described(self.video_metric, _quality.VIDEO_METRIC_HELP))
         f.addRow(self.gpu_label)
-        self.sections.append(Section("Videos", g, True))
-        lay.addWidget(self.sections[-1])
+        return Section("Videos", g, True)
 
-        # ------------------------------------------------ music and other audio
+    def _audio_section(self) -> Section:
         g = QWidget()
         f = _form(g)
         self.audio_lossless = _combo([("FLAC (lossless)", "flac"), ("Lossy format", "lossy"),
@@ -433,10 +445,9 @@ class SettingsPanel(QWidget):
         f.addRow(self.audio_speech)
         f.addRow(self.audio_fake_hires)
         f.addRow(self.audio_cd)
-        self.sections.append(Section("Audio", g, False))
-        lay.addWidget(self.sections[-1])
+        return Section("Audio", g, False)
 
-        # ------------------------------------------------ documents
+    def _documents_section(self) -> Section:
         g = QWidget()
         f = _form(g)
         self.documents = _combo([("Shrink, identical pictures", "lossless"), ("Also reduce large pictures", "reduce"),
@@ -477,10 +488,9 @@ class SettingsPanel(QWidget):
                                          "pixels. Everything else inside stays byte for byte the same.")
         f.addRow(self.archive_pictures)
         f.addRow(_muted("Signed and password-protected documents are left alone."))
-        self.sections.append(Section("Documents", g, False))
-        lay.addWidget(self.sections[-1])
+        return Section("Documents", g, False)
 
-        # ------------------------------------------------ output
+    def _output_section(self) -> Section:
         g = QWidget()
         v = _vbox(g)
         self.output_mode = _combo(OUTPUT_CHOICES)
@@ -533,10 +543,9 @@ class SettingsPanel(QWidget):
         v.addWidget(self._row(self.min_savings, QLabel("and"), self.min_savings_kb))
         self.require_savings.toggled.connect(lambda on: (self.min_savings.setEnabled(on),
                                                          self.min_savings_kb.setEnabled(on)))
-        self.sections.append(Section("Output", g, True))
-        lay.addWidget(self.sections[-1])
+        return Section("Output", g, True)
 
-        # ------------------------------------------------ rules
+    def _rules_section(self) -> Section:
         g = QWidget()
         f = _form(g)
         self.min_image_kb = _spin(0, 100000, " KB")
@@ -551,10 +560,9 @@ class SettingsPanel(QWidget):
         f.addRow("Skip audio under", self.min_audio_kb)
         f.addRow(self.skip_programs)
         f.addRow(self.include_hidden)
-        self.sections.append(Section("Rules", g, False))
-        lay.addWidget(self.sections[-1])
+        return Section("Rules", g, False)
 
-        # ------------------------------------------------ performance
+    def _performance_section(self) -> Section:
         g = QWidget()
         f = _form(g)
         self.workers = _spin(0, 64, tip="How many images are compressed at once. 0 = automatic.")
@@ -568,19 +576,7 @@ class SettingsPanel(QWidget):
                                  "encoders already use every core.")
         f.addRow("Videos at once", self.video_jobs)
         f.addRow(self.low_priority)
-        self.sections.append(Section("Performance", g, False))
-        lay.addWidget(self.sections[-1])
-
-        lay.addWidget(_muted("Every file is verified before anything is replaced. Everything can be undone later."))
-        lay.addStretch(1)
-
-        for w in (self.image_format, self.jpeg_mode, self.png_mode, self.video_codec, self.output_mode,
-                  self.audio_lossless, self.audio_lossy, self.video_tracks, self.video_quality):
-            w.currentIndexChanged.connect(self._update_enabled)
-        for sig in self._signals():
-            sig.connect(lambda *_: self.changed.emit())
-        self.changed.connect(lambda: None if self._applying_preset else self.refresh_presets())
-        self._update_enabled()
+        return Section("Performance", g, False)
 
     @staticmethod
     def _row(*widgets) -> QWidget:

@@ -23,7 +23,7 @@ from hypothesis import HealthCheck, assume, example, given, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import Bundle, RuleBasedStateMachine, invariant, rule
 
-from wick import chunked, engine, formats, index, journal, jpegparts, motionphoto, tools, trash_restore, walk
+from wick import chunked, engine, formats, index, journal, jpegparts, motionphoto, tools, trash_restore, undo, walk
 from wick.cleanup import actions, game_results
 from wick.plan import Plan
 from wick.scanner import FileEntry
@@ -329,7 +329,7 @@ def test_messages_the_original_gives_too_are_recognised_whatever_their_numbers(m
         return re.sub(r"0x[0-9a-f]+", lambda _: hex(data.draw(st.integers(0, 2**48))), head) + "] " + \
             re.sub(r"\d+", lambda _: str(data.draw(st.integers(0, 99999))), rest)
     source = [renumber(m) for m in msgs]
-    from wick.video import _normalized
+    from wick.video_check import _normalized
 
     assert set(map(_normalized, msgs)) <= set(map(_normalized, source))
 
@@ -473,8 +473,8 @@ def test_undoing_a_folder_of_pages_removes_only_the_pages_it_made(names):   # (b
         folder.mkdir()
         for n in names:
             (folder / n).write_text(n)
-        engine._remove_made_folder(folder)
-        made = {n for n in names if engine._MADE.match(n)}
+        undo._remove_made_folder(folder)
+        made = {n for n in names if undo._MADE.match(n)}
         left = set(os.listdir(folder)) if folder.exists() else set()
         assert left == set(names) - made
         assert folder.exists() == bool(left)
@@ -490,19 +490,19 @@ def test_one_files_undo_error_never_stops_the_rest(outcomes):   # (bcc4ec2)
     run = journal.Run("r", 0.0, "/x", {}, files=recs)
     tried = []
 
-    def undo(run_id, rec):
+    def fake(run_id, rec):
         k = int(rec.original.rsplit("/", 1)[1])
         tried.append(k)
         if outcomes[k] == "raises":
             raise RuntimeError("boom")
         return outcomes[k] == "ok", outcomes[k]
 
-    saved = journal.get_run, engine.undo_record
-    journal.get_run, engine.undo_record = (lambda _id: run), undo
+    saved = journal.get_run, undo.undo_record
+    journal.get_run, undo.undo_record = (lambda _id: run), fake
     try:
-        ok, failed = engine.undo_run("r")
+        ok, failed = undo.undo_run("r")
     finally:
-        journal.get_run, engine.undo_record = saved
+        journal.get_run, undo.undo_record = saved
     assert tried == list(range(len(outcomes)))
     assert ok == outcomes.count("ok") and failed == len(outcomes) - ok
 

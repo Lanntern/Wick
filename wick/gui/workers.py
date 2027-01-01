@@ -7,11 +7,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-from ..engine import JobEvents, run_job, undo_record
+from ..engine import JobEvents, run_job
 from ..journal import FileRecord
 from ..plan import Plan
 from ..scanner import FileEntry, scan
 from ..settings import Settings
+from ..undo import undo_record
 from ..video_encoders import available_encoders
 
 

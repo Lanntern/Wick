@@ -5,10 +5,11 @@ import pytest
 from PIL import Image
 
 from wick import convert, pdftools
-from wick.engine import DONE, process_convert, run_job, undo_run
+from wick.engine import DONE, process_convert, run_job
 from wick.plan import Plan
 from wick.scanner import scan
 from wick.settings import Settings
+from wick.undo import undo_run
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -100,8 +101,8 @@ def test_undo_of_pages_made_in_replace_mode_removes_the_folder(tmp_path):
     import time
 
     from wick import journal
-    from wick.engine import undo_record
     from wick.fileops import move_to_trash
+    from wick.undo import undo_record
 
     pdf = tmp_path / "report.pdf"
     pdf.write_bytes(b"%PDF-1.4 stand-in")

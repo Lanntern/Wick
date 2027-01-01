@@ -1,8 +1,9 @@
-"""The checksum for comparing contents (duplicate files, pixels before and after)."""
+"""Checksums: for comparing contents (duplicate files, pixels before and after), and SHA-256 where it's written down."""
 
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 
 def hasher():
@@ -16,4 +17,13 @@ def hasher():
         return hashlib.blake2b(digest_size=32)
 
 
-__all__ = ["hasher"]
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+__all__ = ["hasher", "file_sha256"]

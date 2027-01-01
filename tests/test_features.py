@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from wick import detected, index, journal, presets, video_encoders
+from wick import detected, index, journal, presets, video_args, video_encoders
 from wick.settings import Settings
 
 from .conftest import ffmpeg, have, needs_ffmpeg
@@ -104,7 +104,7 @@ def test_video_target_size_rules():
 def test_video_preview_and_options(tmp_path):
     from wick.plan import plan_entry
     from wick.scanner import scan
-    from wick.video import preview_video
+    from wick.video_preview import preview_video
 
     ffmpeg("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=3", "-f", "lavfi", "-i", "sine=f=440:d=3",
            "-c:v", "libx264", "-crf", "16", "-c:a", "aac", "clip.mp4", cwd=tmp_path)
@@ -326,7 +326,7 @@ def test_smart_quality_unreached_target_keeps_the_best_quality_attempt(tmp_path,
 
 
 def test_custom_video_quality_value():
-    from wick.video import measures_quality
+    from wick.video_args import measures_quality
     from wick.video_encoders import encoder_quality
 
     s = Settings(video_quality="custom", video_crf=30, smart_quality=True)
@@ -436,7 +436,7 @@ def test_media_details_text():
 
 
 def test_parallelism_rules(monkeypatch):
-    from wick import tools, video
+    from wick import tools
 
     monkeypatch.setattr("os.cpu_count", lambda: 16)
     detected.forget()
@@ -446,10 +446,10 @@ def test_parallelism_rules(monkeypatch):
     assert Settings().image_workers() == 6
     assert Settings(workers=3).image_workers() == 3
     monkeypatch.setattr(video_encoders, "choose_encoder", lambda codec, pref: "hevc_nvenc")
-    assert video.parallel_videos(Settings()) == 2
+    assert video_args.parallel_videos(Settings()) == 2
     monkeypatch.setattr(video_encoders, "choose_encoder", lambda codec, pref: "libx265")
-    assert video.parallel_videos(Settings()) == 1
-    assert video.parallel_videos(Settings(video_jobs=2)) == 2
+    assert video_args.parallel_videos(Settings()) == 1
+    assert video_args.parallel_videos(Settings(video_jobs=2)) == 2
 
 
 def test_camera_originals_skip_repeat_detection():
@@ -493,7 +493,7 @@ def test_languages_from_the_system(monkeypatch):
 
 def test_camera_videos_get_hevc_by_default():
     from wick.probe import VideoInfo
-    from wick.video import codec_for
+    from wick.video_args import codec_for
 
     phone = VideoInfo("h264", 1920, 1080, "yuv420p", 30, 10, 20_000_000, 0, tags={"com.apple.quicktime.make": "Apple"})
     download = VideoInfo("h264", 1920, 1080, "yuv420p", 30, 10, 5_000_000, 0)
@@ -572,8 +572,8 @@ def test_undo_knows_when_the_original_left_the_bin(tmp_path):
     import time as _time
 
     from wick import journal, trash_restore
-    from wick.engine import cannot_undo
     from wick.fileops import move_to_trash
+    from wick.undo import cannot_undo
 
     if os.name == "nt":
         pytest.skip("the real Recycle Bin is covered by the Windows integration tests")

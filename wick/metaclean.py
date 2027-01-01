@@ -301,7 +301,7 @@ def clean(path: Path, policy: str, info=None) -> Path:
             tools.run([*args, source.name, "-o", out.name], cwd=out.parent, timeout=600)
         elif kind == VIDEO:
             from .probe import probe_video
-            from .video import metadata_args
+            from .video_args import metadata_args
 
             info = info or probe_video(source)
             args = [tools.require("ffmpeg"), *tools.FFMPEG_QUIET, "-y", "-i", str(source),

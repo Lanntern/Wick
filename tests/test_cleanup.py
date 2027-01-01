@@ -11,7 +11,7 @@ import pytest
 
 from wick import journal
 from wick.cleanup import actions, appcompress, archives, caches, duplicates, empties, installers
-from wick.engine import undo_run
+from wick.undo import undo_run
 
 
 def _write(p: Path, data: bytes, age_days: float = 0) -> Path:
@@ -718,10 +718,10 @@ def test_files_are_what_their_contents_say(tmp_path):
 
     from wick import journal
     from wick.cleanup import actions, extensions
-    from wick.engine import undo_record
     from wick.formats import PNG, sniff, wrong_extension
     from wick.scanner import scan
     from wick.settings import Settings
+    from wick.undo import undo_record
 
     Image.new("RGB", (40, 30), "red").save(tmp_path / "photo.jpg", "PNG")      # a PNG called .jpg
     Image.new("RGB", (40, 30), "blue").save(tmp_path / "fine.jpeg", "JPEG")    # .jpeg = .jpg: fine

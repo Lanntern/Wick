@@ -22,7 +22,7 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
-from wick import journal, pending
+from wick import journal, pending, undo
 from wick.journal import FileRecord, Run
 
 FAST = settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
@@ -405,12 +405,11 @@ def test_every_record_mode_has_an_honest_undo_answer(mode, tmp_path):
     """Each mode Wick writes is undone by its own route, or Undo says why it can't. Counterexample: "uninstall"
     fell to the bin route and said "Original isn't in the Trash any more (emptied?)", though an uninstaller never
     puts anything there."""
-    from wick import engine
 
-    replaced_family = {"replace", "deleted"}       # undone by engine._undo_replaced (the default route)
-    routes = set(engine._UNDO_BY_MODE) | set(engine._NOT_UNDOABLE) | replaced_family
+    replaced_family = {"replace", "deleted"}       # undone by undo._undo_replaced (the default route)
+    routes = set(undo._UNDO_BY_MODE) | set(undo._NOT_UNDOABLE) | replaced_family
     assert mode in routes
-    assert set(engine._UNDO_BY_MODE) | set(engine._NOT_UNDOABLE) <= set(get_args(journal.RecordMode))
-    if mode in engine._NOT_UNDOABLE:
+    assert set(undo._UNDO_BY_MODE) | set(undo._NOT_UNDOABLE) <= set(get_args(journal.RecordMode))
+    if mode in undo._NOT_UNDOABLE:
         r = rec(str(tmp_path / "gone"), mode=mode)
-        assert engine.undo_record("run", r) == (False, engine._NOT_UNDOABLE[mode])
+        assert undo.undo_record("run", r) == (False, undo._NOT_UNDOABLE[mode])

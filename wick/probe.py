@@ -147,6 +147,21 @@ def _side_data_mastering(side_data: list[Any]) -> dict[str, Any]:
     return out
 
 
+def ffprobe(path: Path, *show: str, stream: str | int = "", interval: str = "", timeout: float = 60) -> dict[str, Any]:
+    """What FFprobe says about a file: its JSON, with what ``show`` asks for ("-show_frames", or what to put after
+    -show_entries). ``stream``: of one stream only ("v:0", or its index). ``interval``: its -read_intervals. {} if
+    it can't read the file. All times are the file's own: see chunked.Picture.zero."""
+    entries = [] if show[0].startswith("-") else ["-show_entries"]
+    proc = tools.run([tools.require("ffprobe"), "-v", "error", *(["-select_streams", str(stream)] if stream != "" else []),
+                      *(["-read_intervals", interval] if interval else []), *entries, *show, "-of", "json", str(path)],
+                     timeout=timeout, check=False, untrusted=True)
+    try:
+        found: dict[str, Any] = json.loads(proc.stdout or "{}")
+    except ValueError:
+        return {}
+    return found
+
+
 def _mastering(path: Path, index: int, stream_side_data: list[Any] | None = None) -> dict[str, Any]:
     """HDR10 mastering-display and content-light metadata (kept when re-encoding). MKV and MP4 files usually carry
     it in the stream's own information, already read; only otherwise is the first frame read for it."""
@@ -154,11 +169,8 @@ def _mastering(path: Path, index: int, stream_side_data: list[Any] | None = None
     if known:
         return known
     try:
-        ffprobe = tools.require("ffprobe")
-        proc = tools.run([ffprobe, "-v", "error", "-select_streams", str(index), "-read_intervals", "%+#1",
-                          "-show_frames", "-print_format", "json", str(path)], timeout=60, check=False, untrusted=True)
-        frames = json.loads(proc.stdout or "{}").get("frames", [])
-    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+        frames = ffprobe(path, "-show_frames", stream=index, interval="%+#1").get("frames", [])
+    except (OSError, RuntimeError, subprocess.SubprocessError):
         return {}
     return _side_data_mastering(frames[0].get("side_data_list", []) if frames else [])
 

@@ -14,9 +14,9 @@ from PySide6.QtWidgets import QMenu, QTreeWidget
 
 from .. import journal, pending, report, trash_restore
 from .. import log as applog
-from ..engine import cannot_undo
 from ..formats import human, plural
 from ..log import ignored
+from ..undo import cannot_undo
 from .cleanup_tools import tools
 from .dialogs import ask, inform
 from .filelist import (

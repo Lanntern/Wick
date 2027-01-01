@@ -4,10 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from wick.engine import DONE, run_job, undo_record
+from wick.engine import DONE, run_job
 from wick.plan import plan_entry
 from wick.scanner import scan
 from wick.settings import Settings
+from wick.undo import undo_record
 
 from .conftest import ffmpeg, needs_ffmpeg
 

@@ -27,7 +27,8 @@ from . import tools
 from .detected import detected
 from .fileops import remove_quietly, scratch_dir, work_name
 from .isolated import isolated
-from .video import BANDING_GRAIN
+from .probe import ffprobe
+from .video_args import BANDING_GRAIN
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -425,15 +426,10 @@ def _compare_frames(ffmpeg: str, dist: list[str], ref: list[str], length: float,
 @lru_cache(maxsize=256)
 def _video_start(path: str) -> float:
     """When the first video stream's picture starts in the file's timeline (seconds; usually 0)."""
-    ffprobe = tools.find_tool("ffprobe")
-    if not ffprobe:
+    if not tools.find_tool("ffprobe"):
         return 0.0
-    out = tools.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time",
-                     "-of", "csv=p=0", path], timeout=60, check=False, untrusted=True).stdout.strip()
-    try:
-        return float(out.splitlines()[0])
-    except (ValueError, IndexError):
-        return 0.0
+    streams = ffprobe(Path(path), "stream=start_time", stream="v:0").get("streams")
+    return float(streams[0].get("start_time", 0)) if streams else 0.0
 
 
 def _input(path: Path, start: float | None, length: float) -> list[str]:

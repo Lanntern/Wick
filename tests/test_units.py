@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from wick import trash_restore, video_encoders
+from wick import trash_restore, video_args, video_encoders, video_quality
 from wick.fileops import final_path
 from wick.formats import GIF, JPEG, PNG, VIDEO, ImageInfo, classify, read_png_info, video_output_ext
 from wick.plan import plan_entry
@@ -743,7 +743,6 @@ def test_a_link_cannot_smuggle_in_files_or_options():
 def test_gpu_encoders_nvidia_intel_amd(monkeypatch):
     """Auto tries NVIDIA, then Intel, then AMD (whichever passes its test encode), else the CPU; each gets its
     own quality settings, and AMD's AV1 scale (0-255) is four times the others'."""
-    from wick import video
     from wick.settings import Settings
 
     for works, expect in (({"hevc_nvenc"}, "hevc_nvenc"), ({"hevc_qsv", "hevc_amf"}, "hevc_qsv"),
@@ -760,47 +759,45 @@ def test_gpu_encoders_nvidia_intel_amd(monkeypatch):
     labels = [video_encoders.quality_label(e) for e in ("hevc_nvenc", "av1_qsv", "av1_amf", "libx265")]
     assert labels == ["CQ", "ICQ", "QP", "CRF"]
     for encoder in (*video_encoders.GPU_ENCODERS["av1"], *video_encoders.GPU_ENCODERS["hevc"]):
-        assert encoder in video_encoders._QUALITY and encoder in video.SMART_STEPS and encoder in video_encoders.CRF_MAX
+        assert encoder in video_encoders._QUALITY and encoder in video_quality.SMART_STEPS and encoder in video_encoders.CRF_MAX
 
 
 def test_videotoolbox_on_a_mac(monkeypatch):
     """Apple's media engine: HEVC only, quality 1-100 with higher better, hardware only, 10-bit named."""
-    from wick import video
     from wick.probe import StreamInfo, VideoInfo
 
     assert video_encoders.is_gpu("hevc_videotoolbox") and "hevc_videotoolbox" not in video_encoders.GPU_ENCODERS["av1"]
     q = video_encoders._QUALITY["hevc_videotoolbox"]
     assert q["high"] > q["balanced"] > q["small"]                        # (higher is better)
-    steps = video.SMART_STEPS["hevc_videotoolbox"]
+    steps = video_quality.SMART_STEPS["hevc_videotoolbox"]
     assert steps == sorted(steps, reverse=True)                          # best quality first
     assert video_encoders.encoder_quality(Settings(video_quality="custom", video_crf=24), "hevc_videotoolbox") == 64
     assert video_encoders.encoder_quality(Settings(video_quality="custom", video_crf=18), "hevc_videotoolbox") == 76
     args = video_encoders.gpu_quality_args("hevc_videotoolbox", 64)
     assert args[:2] == ["-q:v", "64"] and "-allow_sw" in args
     hdr = VideoInfo("hevc", 1920, 1080, "yuv420p10le", 30, 60, 6_000_000, 0, [StreamInfo(0, "video", "hevc")])
-    args = video.build_args(Path("a.mov"), Path("b.mp4"), hdr, Settings(), "hevc_videotoolbox", 64)
+    args = video_args.build_args(Path("a.mov"), Path("b.mp4"), hdr, Settings(), "hevc_videotoolbox", 64)
     assert "main10" in args and "p010le" in args and "hvc1" in args
     # Automatic picks HEVC on a Mac whose media engine works (no AV1 encoder there); AV1 elsewhere.
     monkeypatch.setattr(video_encoders, "encoder_works", lambda e: e == "hevc_videotoolbox")
-    monkeypatch.setattr(video.sys, "platform", "darwin")
-    assert video.codec_for(None, Settings()) == "hevc"
-    assert video.codec_for(None, Settings(video_encoder="cpu")) == "av1"
+    monkeypatch.setattr(video_encoders.sys, "platform", "darwin")
+    assert video_args.codec_for(None, Settings()) == "hevc"
+    assert video_args.codec_for(None, Settings(video_encoder="cpu")) == "av1"
     assert video_encoders.choose_encoder("hevc", "auto") == "hevc_videotoolbox"
-    monkeypatch.setattr(video.sys, "platform", "linux")
-    assert video.codec_for(None, Settings()) == "av1"
+    monkeypatch.setattr(video_encoders.sys, "platform", "linux")
+    assert video_args.codec_for(None, Settings()) == "av1"
 
 
 def test_hardware_decoding_is_asked_for_before_the_input():
     """Encodes ask ffmpeg to decode on the GPU (before -i, so it applies to the source); samples and the CPU retry
     don't. (The real round trips in test_engine run with it, which on a computer without a GPU decodes normally.)"""
-    from wick import video
     from wick.probe import StreamInfo, VideoInfo
     from wick.settings import Settings
 
     info = VideoInfo("h264", 1920, 1080, "yuv420p", 30, 60, 6_000_000, 0, [StreamInfo(0, "video", "h264")])
-    args = video.build_args(Path("a.mp4"), Path("b.mp4"), info, Settings(), "libx265", 24, hw_decode=True)
+    args = video_args.build_args(Path("a.mp4"), Path("b.mp4"), info, Settings(), "libx265", 24, hw_decode=True)
     assert args.index("-hwaccel") < args.index("-i")
-    assert "-hwaccel" not in video.build_args(Path("a.mp4"), Path("b.mp4"), info, Settings(), "libx265", 24)
+    assert "-hwaccel" not in video_args.build_args(Path("a.mp4"), Path("b.mp4"), info, Settings(), "libx265", 24)
 
 
 def test_thumbnails_from_windows(tmp_path):

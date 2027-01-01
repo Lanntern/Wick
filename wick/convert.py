@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import io
-import json as _json
 import re
 import re as _re
 import shutil
@@ -529,17 +528,12 @@ def _turn_jpeg(src: Path, opts: ConvertOptions) -> Path:
 
 def video_rotation(path: Path) -> int:
     """The video's display rotation in degrees counter-clockwise (what ffmpeg's -display_rotation takes)."""
+    from .probe import ffprobe
 
-    ffprobe = tools.require("ffprobe")
-    p = tools.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream_side_data=rotation",
-                   "-of", "json", str(path)], timeout=60, check=False, untrusted=True)
-    try:
-        for st in _json.loads(p.stdout or "{}").get("streams", []):
-            for sd in st.get("side_data_list", []) or []:
-                if "rotation" in sd:
-                    return int(round(float(sd["rotation"])))
-    except (ValueError, TypeError):
-        pass
+    for st in ffprobe(path, "stream_side_data=rotation", stream="v:0").get("streams", []):
+        for sd in st.get("side_data_list", []) or []:
+            if "rotation" in sd:
+                return int(round(float(sd["rotation"])))
     return 0
 
 
@@ -774,7 +768,7 @@ def _verify(ctx: Ctx, frames: int) -> None:
 def video_args(src: Path, dst: Path, info: VideoInfo, target: str, s: Settings) -> list[str]:
     """``s.video_max_height`` and ``s.video_max_fps`` limit the size and frame rate (Convert's per-file
     settings); otherwise the picture is kept as it is."""
-    from .video import build_args, metadata_args
+    from .video_args import build_args, metadata_args
     from .video_encoders import choose_encoder, encoder_works
 
     _label, _ext, codec = VIDEO_TARGETS[target]
@@ -817,8 +811,10 @@ def video_args(src: Path, dst: Path, info: VideoInfo, target: str, s: Settings) 
 def convert_video(src: Path, info: VideoInfo, target: str, s: Settings,
                   on_progress: Callable[[float], None] | None = None,
                   cancel: threading.Event | None = None) -> Path:
-    from .video import build_args, check_quality_budget, measure, measures_quality, smart_quality, source_rate_limit, verify_video
+    from .video_args import build_args, measures_quality, source_rate_limit
+    from .video_check import verify_video
     from .video_encoders import choose_encoder
+    from .video_quality import check_quality_budget, measure, smart_quality
 
     out = work_name(src.parent, VIDEO_TARGETS[target][1])
     try:

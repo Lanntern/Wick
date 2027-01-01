@@ -35,7 +35,7 @@ from ..plan import plan_entry
 from ..scanner import FileEntry
 from ..settings import Settings
 from ..steps import format_name
-from ..video import VideoPreview, preview_video
+from ..video_preview import VideoPreview, preview_video
 from .settings_panel import BIN_NAME, VIDEO_CRF_TIP
 from .style import Radius, Space, Type, tokens, ui_font
 from .widgets import ElidedLabel, button, text

@@ -34,7 +34,7 @@ from pathlib import Path as _Path
 from typing import Any, cast
 
 from . import APP_NAME, __version__, presets
-from .engine import DONE, FAILED, JobEvents, run_job, undo_run
+from .engine import DONE, FAILED, JobEvents, run_job
 from .fileops import BIN_NAME
 from .formats import human
 from .log import log
@@ -42,6 +42,7 @@ from .log import setup as setup_log
 from .plan import plan_entry
 from .scanner import scan
 from .settings import Settings, history_enabled
+from .undo import undo_run
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 PLAN_LIFETIME = 30 * 60                 # seconds a plan can be carried out

@@ -260,7 +260,7 @@ def test_trim_from_convert(win, tmp_path, monkeypatch):
 
 
 def test_convert_presets_from_the_page_and_the_context_menu(win, tmp_path, monkeypatch):
-    from wick import engine, journal
+    from wick import journal, undo
     from wick.gui import convert_presets, convert_tab, integration
 
     conv = win.converter
@@ -285,7 +285,7 @@ def test_convert_presets_from_the_page_and_the_context_menu(win, tmp_path, monke
     assert _wait(lambda: (tmp_path / "a.webp").exists() and not conv.busy(), 60)
     assert not (tmp_path / "a.jpg").exists() and (tmp_path / "done" / "a.jpg").exists()   # the original moved
     run = journal.list_runs()[0]
-    engine.undo_run(run.run_id)
+    undo.undo_run(run.run_id)
     assert (tmp_path / "a.jpg").exists() and not (tmp_path / "a.webp").exists()          # and came back
 
     assert conv.apply_preset("Web pictures")

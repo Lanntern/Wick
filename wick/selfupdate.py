@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, https, updates, walk
+from .hashing import file_sha256
 from .tools import https_url
 
 STAGING = ".wick-update"
@@ -261,14 +262,6 @@ def _old_manifest(plat: str) -> dict[str, Any] | None:
 
 
 # ----- Which files change --------------------------------------------------------------------------------------
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(1 << 20):
-            digest.update(chunk)
-    return digest.hexdigest()
-
 
 def _matches(path: Path, entry: dict[str, Any]) -> bool:
     try:

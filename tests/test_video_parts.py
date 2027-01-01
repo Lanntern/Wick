@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import have
-from wick import chunked, detected, engine, quality, tools, video, video_encoders
+from wick import chunked, detected, engine, quality, tools, video, video_args, video_encoders, video_look, video_quality
 from wick.plan import Plan
 from wick.probe import VideoInfo, probe_video
 from wick.settings import Settings
@@ -227,11 +227,11 @@ def test_grain_is_measured(tmp_path):
                         f"noise=alls={strength}:allf=t", "-c:v", "libx264", "-crf", "2", "-pix_fmt", "yuv420p",
                         str(p)], check=True)
         info = probe_video(p)
-        levels.append(video.grain_level(p, info, s, "libsvtav1"))
+        levels.append(video_look.grain_level(p, info, s, "libsvtav1"))
     assert levels[0] == 0 and 0 < levels[1] < levels[2]
-    assert video.grain_level(p, info, s, "hevc_nvenc") == 0                # only SVT-AV1 re-creates grain
-    assert video.grain_level(p, info, Settings(video_grain="off"), "libsvtav1") == 0
-    args = video.build_args(p, tmp_path / "o.mkv", info, s, "libsvtav1", 30, grain=10, threads=4)
+    assert video_look.grain_level(p, info, s, "hevc_nvenc") == 0                # only SVT-AV1 re-creates grain
+    assert video_look.grain_level(p, info, Settings(video_grain="off"), "libsvtav1") == 0
+    args = video_args.build_args(p, tmp_path / "o.mkv", info, s, "libsvtav1", 30, tuning=video_args.Tuning(10, 4))
     svt = args[args.index("-svtav1-params") + 1]
     assert "film-grain=10:film-grain-denoise=1:lp=4" in svt and svt.startswith(video_encoders.svt_tuning())
 
@@ -329,11 +329,11 @@ def test_each_frame_is_compared_with_its_own_original(tmp_path, monkeypatch, kin
     if kind == "older FFmpeg":
         monkeypatch.setattr(quality, "_pairs_nearest", lambda name: False)
     s = Settings(video_codec="hevc", video_encoder="cpu", video_effort="veryfast")
-    size, prepare = video.frame_size(info, s), video.reference_filter(info, s)
+    size, prepare = video_args.frame_size(info, s), video_args.reference_filter(info, s)
     whole, sample = tmp_path / "whole.mkv", tmp_path / "sample.mkv"
-    subprocess.run(video.build_args(src, whole, info, s, "libx265", 6, progress=False), check=True)
+    subprocess.run(video_args.build_args(src, whole, info, s, "libx265", 6, progress=False), check=True)
     for start in (1.0, 1.508):
-        subprocess.run(video.build_args(src, sample, info, s, "libx265", 6, segment=(start, 2.0), progress=False),
+        subprocess.run(video_args.build_args(src, sample, info, s, "libx265", 6, segment=(start, 2.0), progress=False),
                        check=True)
         for metric, least in (("SSIM-video", 0.985), ("VMAF", 95.0)):
             if metric == "VMAF" and not quality.has_vmaf():
@@ -369,23 +369,23 @@ def test_a_short_clips_chosen_try_is_the_result(tmp_path, monkeypatch, target):
     assert chosen in tried and ("target not reached" in plan.outcome) is (target == "out of reach")
     assert "VMAF" in plan.outcome and len(probe_video(out).audio_streams()) == 1
     again = tmp_path / "again.mp4"
-    subprocess.run(video.build_args(src, again, info, s, "libsvtav1", chosen, progress=False), check=True)
+    subprocess.run(video_args.build_args(src, again, info, s, "libsvtav1", chosen, progress=False), check=True)
     assert abs(again.stat().st_size - out.stat().st_size) <= 0.02 * again.stat().st_size
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted({"clip.mp4", "again.mp4", out.name})
 
 
 def test_the_guided_search_makes_the_same_choice():
     """Where the first tries go depends on the scores; what is chosen doesn't."""
-    for encoder, top, slope in itertools.product(video.SMART_STEPS, (99.9, 97.0, 95.0, 94.0), (0.02, 0.06, 0.2, 0.7)):
-        steps = video.SMART_STEPS[encoder]
+    for encoder, top, slope in itertools.product(video_quality.SMART_STEPS, (99.9, 97.0, 95.0, 94.0), (0.02, 0.06, 0.2, 0.7)):
+        steps = video_quality.SMART_STEPS[encoder]
         for target in ("identical", "high", "good"):
             def attempt(q, top=top, slope=slope, target=target, steps=steps):
                 score = quality.Score("VMAF", top - slope * abs(q - steps[0]))
                 return score.meets(target), score
             by_halves = quality.search(steps, attempt)
-            assert video.search_setting(encoder, "VMAF", target, attempt) == by_halves
+            assert video_quality.search_setting(encoder, "VMAF", target, attempt) == by_halves
             if by_halves:                      # (as when another stretch settled it)
-                assert video.search_setting(encoder, "VMAF", target, attempt, at_most=by_halves[0]) == by_halves
+                assert video_quality.search_setting(encoder, "VMAF", target, attempt, at_most=by_halves[0]) == by_halves
     assert quality.guide("Butteraugli", "good") is None
 
 
