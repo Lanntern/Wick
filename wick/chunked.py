@@ -26,6 +26,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, wait
 from pathlib import Path
+from typing import NamedTuple
 
 from . import steps, tools
 from .fileops import in_same_job, open_to_workers, remove_quietly
@@ -36,7 +37,7 @@ from .settings import VideoSettings
 from .video import drops_repeats, has_filter
 from .video_encoders import is_gpu
 
-PARTS_VERSION = 3
+PARTS_VERSION = 4
 PARTS_KEEP_DAYS = 14
 MIN_VIDEO_SECONDS = 90        # shorter videos are encoded as a whole
 MIN_PART_SECONDS = 10.0       # parts at least this long (more parts cost more start-ups and seeks)...
@@ -54,8 +55,10 @@ SCENE_THRESHOLD = 12          # ffmpeg scdet: how different two frames must be t
 
 
 def applies(info: VideoInfo, s: VideoSettings, encoder: str) -> bool:
-
+    """Not for TV recordings and DVDs: they have no index, so FFmpeg can't start at an exact frame and every part
+    would miss some."""
     return (s.video_chunked and not is_gpu(encoder) and info.duration >= MIN_VIDEO_SECONDS
+            and info.container not in ("mpegts", "mpeg")
             and info.fps > 0 and not drops_repeats(info, s))
 
 
@@ -96,27 +99,58 @@ def plan_parts(duration: float, fps: float, cuts: list[float], measured: bool = 
     return [(start, starts[i + 1] if i + 1 < len(starts) else 0.0) for i, start in enumerate(starts)]
 
 
-def edge_frames(src: Path, info: VideoInfo, parts: list[tuple[float, float]]) -> tuple[list[float], list[float]]:
-    """The times in the original of each part's first frame, and of the last frame of each part but the last. Parts
-    are joined at exactly the first ones (so nothing drifts against the soundtrack, whatever the frame rate, steady
-    or variable); the others say how long each part must come out, when the frames around a cut are far apart."""
+class Picture(NamedTuple):
+    """When the main video's picture is shown, in seconds of the file's own time (``zero``: what the file calls 0,
+    as MPEG-TS clocks start anywhere). Sound can start before it and go on after it."""
+    first: float
+    last: float
+    zero: float
+
+
+def picture_times(src: Path, info: VideoInfo) -> Picture:
+    """The times of the picture's first and last frame."""
+    ffprobe = tools.require("ffprobe")
+    # From shortly before the end: FFprobe goes back to the last keyframe, wherever the picture ends. Some formats
+    # can't be searched like that: all of it is read then (only the packets, nothing is decoded).
+    for near_end in (["-read_intervals", f"{max(0.0, info.duration - 1):.3f}%"], []):
+        proc = tools.run([ffprobe, "-v", "error", "-select_streams", _video_stream_number(info), *near_end,
+                          "-show_entries", "packet=pts_time:stream=start_time:format=start_time", "-of", "json",
+                          str(src)], timeout=600, check=False)
+        try:
+            found = json.loads(proc.stdout)
+        except ValueError:
+            continue
+        times = [float(p["pts_time"]) for p in found.get("packets", []) if "pts_time" in p]
+        if times:
+            zero = float(found.get("format", {}).get("start_time", 0))
+            first = float((found.get("streams") or [{}])[0].get("start_time", zero))
+            return Picture(max(0.0, first - zero), max(times) - zero, zero)
+    return Picture(0.0, info.duration - 1 / info.fps, 0.0)
+
+
+def edge_frames(src: Path, info: VideoInfo, parts: list[tuple[float, float]],
+                picture: Picture) -> tuple[list[float], list[float]]:
+    """The times in the original of each part's first and last frame. Parts are joined at exactly the first ones (so
+    nothing drifts against the soundtrack, whatever the frame rate, steady or variable); the last ones say how long
+    each part must come out, when the frames around a cut are far apart."""
     from .video import two_at_a_time
 
     ffprobe = tools.require("ffprobe")
 
     def around(part: tuple[float, float]) -> tuple[float, float]:
         start = part[0]
+        at = start + picture.zero
         # (an end time, not "+4": that counts from the keyframe FFprobe goes back to, and can end before the cut)
-        proc = tools.run([ffprobe, "-v", "error", "-select_streams", f"{_video_stream_number(info)}",
-                          "-read_intervals", f"{max(0.0, start - 2):.3f}%{start + 2:.3f}", "-show_entries", "frame=pts_time",
+        proc = tools.run([ffprobe, "-v", "error", "-select_streams", _video_stream_number(info),
+                          "-read_intervals", f"{max(0.0, at - 2):.3f}%{at + 2:.3f}", "-show_entries", "frame=pts_time",
                           "-of", "csv=p=0", str(src)], timeout=300, check=False)
-        times = sorted(float(t) for t in re.findall(r"^\s*([0-9.]+)", proc.stdout, re.M))
+        times = [float(t) - picture.zero for t in re.findall(r"^\s*([0-9.]+)", proc.stdout, re.M)]
         half = 0.5 / info.fps
         return (max((t for t in times if t < start), default=start - half),
                 min((t for t in times if t >= start), default=start + half))
 
-    edges = list(two_at_a_time(around, parts[1:]))
-    return [0.0, *(first for _, first in edges)], [last for last, _ in edges]
+    edges = two_at_a_time(around, parts[1:])
+    return [picture.first, *(first for _, first in edges)], [*(last for last, _ in edges), picture.last]
 
 
 def _video_stream_number(info: VideoInfo) -> str:
@@ -238,8 +272,10 @@ class _SceneEncode:
             self.state = {}
         if not self.state.get("parts"):
             steps.report("Finding the scene changes")
-            planned = plan_parts(info.duration, info.fps, scene_cuts(src, info, cancel), measures_quality(s))
-            starts, lasts = edge_frames(src, info, planned)
+            picture = picture_times(src, info)
+            planned = plan_parts(picture.last + 1 / info.fps, info.fps, scene_cuts(src, info, cancel),
+                                 measures_quality(s))
+            starts, lasts = edge_frames(src, info, planned, picture)
             self.state = {"parts": planned, "starts": starts, "lasts": lasts, "q": {}, "done": []}
             self.save()
         self.parts: list[tuple[float, float]] = [tuple(p) for p in self.state["parts"]]
@@ -249,13 +285,12 @@ class _SceneEncode:
         self.smart = measures_quality(s)
         self.metric = quality.video_metric(s.video_metric)
         self.size = frame_size(info, s)
+        starts = self.state["starts"]
+        # How long each part comes out: to the end of its last frame, which is shown longer when the next one is late.
+        self.expected = [last - first + 1 / info.fps for first, last in zip(starts, self.state["lasts"], strict=True)]
         # Up to just before the next part's first frame: FFmpeg counts a length from the first frame it keeps, and
         # rounds it to milliseconds, so the time between two cuts could take that frame in as well.
-        starts = self.state["starts"]
-        self.lengths = [b - a - 0.001 for a, b in itertools.pairwise(starts)] + [info.duration - self.parts[-1][0]]
-        # How long each part comes out: to the end of its last frame, which is shown longer when the next one is late.
-        self.expected = [last - first + 1 / info.fps
-                         for first, last in zip(starts, self.state["lasts"], strict=False)] + self.lengths[-1:]
+        self.lengths = [b - a - 0.001 for a, b in itertools.pairwise(starts)] + self.expected[-1:]
         self.progress = {i: 1.0 for i in self.done}
 
     def save(self) -> None:
@@ -432,6 +467,7 @@ class _SceneEncode:
                    str(listing), "-c", "copy", str(joined)], timeout=3600)
         steps.report("Adding the soundtrack, subtitles and chapters")
         tools.run_ffmpeg_progress(build_args(self.src, out, self.info, self.s, self.encoder, video_from=joined,
+                                             video_delay=starts[0],
                                              grain=self.grain, fonts=fonts), self.info.duration, None, self.cancel)
 
     def notes(self) -> list[str]:

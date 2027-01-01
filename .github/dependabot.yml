@@ -13,6 +13,15 @@ updates:
       python-libraries:
         patterns: ["*"]
     open-pull-requests-limit: 5
+  - package-ecosystem: pip            # the tools that check, test and build Wick (requirements-*.txt there)
+    directory: "/.github"
+    schedule:
+      interval: weekly
+    cooldown:                         # a week for a bad or hijacked version to be found out
+      default-days: 7
+    groups:
+      check-and-test-tools:
+        patterns: ["*"]
   - package-ecosystem: cargo          # the native file table reader (native/mft): PyO3
     directory: "/native/mft"
     schedule:

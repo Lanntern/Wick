@@ -479,19 +479,21 @@ def grain_level(src: Path, info: VideoInfo, s: VideoSettings, encoder: str,
 def build_args(src: Path, dst: Path, info: VideoInfo, s: VideoSettings, encoder: str, q: int | None = None,
                segment: tuple[float, float] | None = None, progress: bool = True, remux: bool = False,
                fit: tuple[int, int, tuple[int, int]] | None = None, hw_decode: bool = False, grain: int = 0,
-               threads: int = 0, video_from: Path | None = None, probe: bool = False, fonts=None) -> list[str]:
+               threads: int = 0, video_from: Path | None = None, video_delay: float = 0.0, probe: bool = False,
+               fonts=None) -> list[str]:
     """ffmpeg command for the full encode, or (with ``segment=(start, length)``) a sample or one part of a
     scene-by-scene encode (video only). ``remux``: copy the video as it is and only leave out tracks (audio/subtitles
     in other languages). ``probe``: a quick, faster-preset encode for choosing the quality (scene by scene).
     ``grain``: AV1 film-grain synthesis level (0: none). ``threads``: limit the encoder's
     threads (parts encoded side by side). ``video_from``: the video is already encoded (the joined parts): copy it
-    from there and take everything else from ``src``. ``fonts``: a subfonts.FontPlan for the subtitle fonts.
+    from there, shown ``video_delay`` seconds in, and take everything else from ``src``. ``fonts``: a
+    subfonts.FontPlan for the subtitle fonts.
     ``fonts.covers``: MP4 cover pictures stored smaller. ``info.screen``: a screen recording (SVT-AV1's screen-content
     tools)."""
     mp4 = is_mp4(dst.suffix)
     if q is None and not remux:
         q = encoders.encoder_quality(s, encoder)
-    args, picture_input = _input_args(src, segment, progress, hw_decode, video_from,
+    args, picture_input = _input_args(src, segment, progress, hw_decode, video_from, video_delay,
                                       fonts.covers if fonts is not None and not segment else {})
     keep_audio, mapped = _mapped_streams(info, s, mp4, segment, fonts)
     for st in mapped:
@@ -544,7 +546,7 @@ def _encode_args(info: VideoInfo, s: VideoSettings, encoder: str, q: int | None,
 
 
 def _input_args(src: Path, segment, progress: bool, hw_decode: bool, video_from: Path | None,
-                pictures: dict[int, Any]) -> tuple[list[str], dict[int, int]]:
+                video_delay: float, pictures: dict[int, Any]) -> tuple[list[str], dict[int, int]]:
     """ffmpeg and its inputs: the source (or a part of it), the already-encoded video, smaller cover pictures.
     Also, for each cover stream, the input it now comes from."""
     args = [tools.require("ffmpeg"), *tools.FFMPEG_QUIET, "-y"]
@@ -561,7 +563,7 @@ def _input_args(src: Path, segment, progress: bool, hw_decode: bool, video_from:
             args += ["-t", f"{segment[1]:.3f}"]
     args += ["-i", str(src)]
     if video_from is not None:
-        args += ["-i", str(video_from)]
+        args += ["-itsoffset", f"{video_delay:.6f}", "-i", str(video_from)]
     picture_input: dict[int, int] = {}
     for n, (index, path) in enumerate(sorted(pictures.items())):
         args += ["-i", str(path)]
