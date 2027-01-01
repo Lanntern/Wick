@@ -1,5 +1,5 @@
 """The panel that drops down from the menu bar icon on a Mac (clicking it): what's running, with its progress; what
-Home last found that could be smaller; and the quick actions (Compress for Discord, Compress Files, Watch Folders).
+Home last found that could be smaller; and the quick actions (Compress Clipboard, Compress Files, Watch Folders).
 Clicking anywhere else closes it. The full menu stays on right-click.
 """
 
@@ -62,9 +62,10 @@ class TrayPanel(QWidget):
         lay.addLayout(hbox(self.suggestion_go, None))
 
         lay.addWidget(self._rule())
-        self.discord = QPushButton("Compress Clipboard for Discord")
-        self.discord.setToolTip("Makes the picture or video you copied fit Discord's upload limit, ready to paste")
-        self.discord.clicked.connect(lambda: self._then(win.compress_clipboard_for_discord))
+        self.discord = QPushButton("Compress Clipboard")
+        self.discord.setToolTip("Makes the picture or video you copied fit the app's size limit, ready to paste. "
+                                "Choose the app in Settings › Integration.")
+        self.discord.clicked.connect(lambda: self._then(lambda: win.compress_clipboard()))
         lay.addWidget(self.discord)
         files = QPushButton("Compress Files…")
         files.clicked.connect(lambda: self._then(lambda: win.open_target("compress-files")))
@@ -132,7 +133,7 @@ class TrayPanel(QWidget):
         from . import hotkey
 
         key = self.win.discord_shortcut_label() if hotkey.available() else ""
-        self.discord.setText("Compress Clipboard for Discord" + (f"   {key}" if key else ""))
+        self.discord.setText(f"Compress Clipboard for {self.win.clipboard_share.app().name}" + (f"   {key}" if key else ""))
         self.adjustSize()
 
     def _go(self, task) -> None:

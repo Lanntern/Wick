@@ -16,6 +16,7 @@ from .. import overview
 from ..fileops import BIN_NAME
 from ..formats import KIND_LABEL, human, plural, type_label
 from ..mediainfo import cadence_note, describe
+from .clipboard_share import app_menu
 from .controls import STATUS_ROLE, ProgressBar, StatusDelegate
 from .dialogs import inform
 from .filelist import (
@@ -195,15 +196,15 @@ class HomeTab(Page):
         open_clean = button("Open Clean Up", "", "broom")
         open_clean.clicked.connect(lambda: self.win.go_to(self.win.cleanup))
         side.lay.addWidget(open_clean, 0, Qt.AlignmentFlag.AlignLeft)
-        # (Compress for Discord was only in Settings and the tray's menu: say here that it exists)
+        # (Compressing for an app was only in Settings and the tray's menu: say here that it exists)
         side.lay.addSpacing(Space.S)
-        side.lay.addWidget(text("Sharing on Discord", Type.HEADLINE, bold=True))
+        side.lay.addWidget(text("Sharing", Type.HEADLINE, bold=True))
         self.discord_hint = text("", Type.BODY, secondary=True, wrap=True)
         side.lay.addWidget(self.discord_hint)
         self.set_discord_shortcut("")
         discord = button("Compress Clipboard", "", None,     # (no icon: the side card sets the page's narrowest width)
-                         "Makes the picture or video you copied fit Discord's upload limit, ready to paste")
-        discord.clicked.connect(lambda: self.win.compress_clipboard_for_discord())
+                         "Makes the picture or video you copied fit an app's size limit, ready to paste")
+        discord.setMenu(app_menu(discord, lambda key: self.win.compress_clipboard(key)))
         side.lay.addWidget(discord, 0, Qt.AlignmentFlag.AlignLeft)
         side.lay.addStretch(1)
         row.addWidget(side, 1)
@@ -215,11 +216,10 @@ class HomeTab(Page):
         self._show_folders()
         self._update_send()
 
-    def set_discord_shortcut(self, key: str) -> None:
-        """``key``: the system-wide shortcut for Compress for Discord, or "" when there's none."""
-        press = f"press {key} anywhere" if key else "press the button below"
-        self.discord_hint.setText(f"Copy a picture or video, {press}, then paste it: it fits Discord's upload "
-                                  "limit.")
+    def set_discord_shortcut(self, key: str, app: str = "Discord") -> None:
+        """``key``: the system-wide shortcut that compresses the clipboard for ``app``, or "" when there's none."""
+        press = f"press {key} anywhere for {app}, or choose an app below" if key else "choose an app below"
+        self.discord_hint.setText(f"Copy a picture or video, {press}, then paste it: it fits the app's size limit.")
 
     def shortcuts(self) -> list[tuple[str, Callable[[], object]]]:
         return [

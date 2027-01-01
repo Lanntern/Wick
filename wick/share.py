@@ -1,10 +1,10 @@
-"""Make a picture or video fit an upload limit, in a format Discord shows inline (its preview and player).
+"""Make a picture or video fit an app's size limit, in a format that app shows (Discord's preview and player, say).
 
 The best quality that fits, not the smallest file: what already fits and plays is left as it is. Otherwise
-* photos become JPEG and pictures with transparency WebP, at the highest quality that fits (smaller only when even
-  low quality doesn't);
-* videos (and animations too big for their format) become MP4 (H.264 and AAC, which every Discord app plays) at the
-  bitrate that fills the limit, smaller in size when that bitrate is too low for the picture, HDR made SDR.
+* photos become JPEG and pictures with transparency WebP (PNG where WebP isn't shown), at the highest quality that
+  fits (smaller only when even low quality doesn't);
+* videos (and animations too big for their format) become MP4 (H.264 and AAC, which play everywhere) at the bitrate
+  that fills the limit, smaller in size when that bitrate is too low for the picture, HDR made SDR.
 The original is never changed: results go to a folder of their own (``out_dir``).
 """
 
@@ -22,15 +22,33 @@ from . import tools
 from .formats import human
 from .isolated import isolated
 
-# Discord's upload limits (bytes; a little under, as Discord measures in MB). Nitro Basic and Nitro raise them.
-LIMITS = {"discord": 10_000_000, "discord_basic": 50_000_000, "discord_nitro": 500_000_000}
-LIMIT_LABELS = {"discord": "10 MB (free)", "discord_basic": "50 MB (Nitro Basic)", "discord_nitro": "500 MB (Nitro)"}
-MARGIN = 0.98                     # aim this far under the limit (containers and Discord's own counting)
 
-STILL_OK = {"JPEG", "PNG", "WEBP", "GIF"}         # pictures Discord previews as they are
-ANIMATION_OK = {"GIF", "WEBP"}
-VIDEO_CODECS_OK = {"h264", "vp8", "vp9"}          # (HEVC and AV1 don't play in every Discord app)
-VIDEO_CONTAINERS_OK = {"mov", "mp4", "webm"}       # (ffprobe names several at once: "mov,mp4,m4a,...")
+@dataclass(frozen=True)
+class App:
+    """Where a file is going: what it's called, how big a file may be (bytes), and what it shows."""
+    name: str
+    limit: int
+    label: str                    # in lists
+    together: bool = False        # the limit is for all files together (one email)
+    webp: bool = False            # shows WebP as a picture (WhatsApp makes it a sticker, mail apps an attachment)
+    open_video: bool = False      # plays VP8 and VP9 as well
+
+
+# Discord counts in MB; its paid plans raise the limit. WhatsApp: 64 MB for a video, its help pages say. Email:
+# Outlook.com and iCloud take 20 MB for a whole message, and attachments grow by 37% in it. Messenger and Signal: 25
+# and 100 MB a file.
+APPS = {
+    "discord": App("Discord", 10_000_000, "Discord, 10 MB (free)", webp=True, open_video=True),
+    "discord_basic": App("Discord", 50_000_000, "Discord, 50 MB (Nitro Basic)", webp=True, open_video=True),
+    "discord_nitro": App("Discord", 500_000_000, "Discord, 500 MB (Nitro)", webp=True, open_video=True),
+    "whatsapp": App("WhatsApp", 64_000_000, "WhatsApp, 64 MB"),
+    "email": App("Email", 14_000_000, "Email, 14 MB in all", together=True),
+    "messenger": App("Messenger", 25_000_000, "Messenger, 25 MB"),
+    "signal": App("Signal", 100_000_000, "Signal, 100 MB"),
+}
+MARGIN = 0.98                     # aim this far under the limit (containers, and how the app counts)
+
+STILL_OK = {"JPEG", "PNG", "GIF"}                 # pictures every app shows as they are
 SHORT_SIDES = (2160, 1440, 1080, 720, 540, 480, 360, 240)
 MIN_BPP = 0.06                    # bits per pixel per frame under which H.264 falls apart: use a smaller picture
 QUALITIES = (95, 92, 90, 87, 84, 80, 76, 72, 68, 64, 60, 55, 50, 45, 40)
@@ -68,9 +86,20 @@ def prepare_dir(root: Path, keep_hours: float = 24) -> Path:
     return out
 
 
-def fit(src: Path, out_dir: Path, limit: int, progress: Progress | None = None,
+def _plays(info, app: App) -> bool:
+    """Does ``app`` play this video as it is? (HEVC and AV1 don't play in every one of Discord's apps, or others'.)"""
+    codecs, containers = {"h264"}, {"mov", "mp4"}         # (ffprobe names several at once: "mov,mp4,m4a,...")
+    if app.open_video:
+        codecs, containers = codecs | {"vp8", "vp9"}, containers | {"webm"}
+    return bool(info.codec in codecs and containers & set(info.container.split(","))
+                and info.pix_fmt in ("yuv420p", "yuvj420p") and not info.hdr)
+
+
+def fit(src: Path, out_dir: Path, app: App, limit: int = 0, progress: Progress | None = None,
         cancel: threading.Event | None = None) -> Shared:
-    """``src`` as a file Discord previews, at most ``limit`` bytes. Raises ShareError when it can't be done."""
+    """``src`` as a file ``app`` shows, within its limit (or ``limit`` bytes: a file's share of one that counts for all
+    of them). Raises ShareError when it can't be done."""
+    limit = limit or app.limit
     say = progress or (lambda _f, _m: None)
     target = int(limit * MARGIN)
     size = src.stat().st_size
@@ -78,14 +107,14 @@ def fit(src: Path, out_dir: Path, limit: int, progress: Progress | None = None,
     if picture is not None:
         fmt, frames = picture
         if frames <= 1:
-            if size <= limit and fmt in STILL_OK:
+            if size <= limit and (fmt in STILL_OK or fmt == "WEBP" and app.webp):
                 return Shared(src, "Already fits")
             with tools.cancelling(cancel or threading.Event()):
-                data, ext, note = _fit_still(src, target, say)
+                data, ext, note = _fit_still(src, target, app.webp, say)
             out = _free_name(out_dir, src.stem, ext)
             out.write_bytes(data)
             return Shared(out, note)
-        if size <= limit and fmt in ANIMATION_OK:
+        if size <= limit and (fmt == "GIF" or fmt == "WEBP" and app.webp):
             return Shared(src, "Already fits")
         say(0.0, "Making a video of the animation")       # (an MP4 is far smaller than a GIF of the same frames)
     from .probe import probe_video
@@ -93,10 +122,29 @@ def fit(src: Path, out_dir: Path, limit: int, progress: Progress | None = None,
     info = probe_video(src)
     if info is None or info.duration <= 0:
         raise ShareError(f"{src.name} isn't a picture or video")
-    if (size <= limit and info.codec in VIDEO_CODECS_OK and VIDEO_CONTAINERS_OK & set(info.container.split(","))
-            and info.pix_fmt in ("yuv420p", "yuvj420p") and not info.hdr):
+    if size <= limit and _plays(info, app):
         return Shared(src, "Already fits")
     return _fit_video(src, out_dir, info, target, say, cancel)
+
+
+def fit_all(files: list[Path], out_dir: Path, app: App, progress: Progress | None = None,
+            cancel: threading.Event | None = None) -> list[Shared]:
+    """``fit`` for each of ``files``, in their order. Where the limit counts for all together (an email), the
+    smallest go first and leave what they don't need to the bigger ones."""
+    say = progress or (lambda _f, _m: None)
+    done: dict[int, Shared] = {}
+    left = app.limit
+    n = len(files)
+    for k, i in enumerate(sorted(range(n), key=lambda i: files[i].stat().st_size)):
+        name = files[i].name if n == 1 else f"{files[i].name} ({k + 1} of {n})"
+
+        def one(fraction: float, message: str, k: int = k, name: str = name) -> None:
+            say((k + max(0.0, min(1.0, fraction))) / n, message or name)
+
+        one(0.0, name)
+        done[i] = fit(files[i], out_dir, app, left // (n - k) if app.together else 0, one, cancel)
+        left -= done[i].path.stat().st_size
+    return [done[i] for i in range(n)]
 
 
 # ---------------------------------------------------------------- pictures
@@ -127,7 +175,7 @@ def _has_transparency(im) -> bool:
 
 
 @isolated(reads_only=True, raises=(ShareError,))
-def _fit_still(src: Path, target: int, say: Progress) -> tuple[bytes, str, str]:
+def _fit_still(src: Path, target: int, webp: bool, say: Progress) -> tuple[bytes, str, str]:
     """(the picture as a file that fits, its extension, what was done)."""
     from PIL import Image, ImageOps
 
@@ -137,6 +185,13 @@ def _fit_still(src: Path, target: int, say: Progress) -> tuple[bytes, str, str]:
         im.load()
     alpha = _has_transparency(im)
     im = im.convert("RGBA" if alpha else "RGB")
+    if alpha and not webp:
+        buf = io.BytesIO()
+        im.save(buf, "PNG", optimize=True, **({"icc_profile": icc} if icc else {}))
+        if buf.tell() <= target:
+            return buf.getvalue(), ".png", f"PNG · {human(buf.tell())}"
+        im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im).convert("RGB")   # (JPEG has no transparency)
+        alpha = False
     fmt, ext = ("WEBP", ".webp") if alpha else ("JPEG", ".jpg")
     scale = 1.0
     for step in range(8):                     # each round a smaller picture, when no quality fits
@@ -251,4 +306,4 @@ def _duration(seconds: float) -> str:
     return f"{m} min {s} s" if m else f"{s} s"
 
 
-__all__ = ["LIMITS", "LIMIT_LABELS", "Shared", "ShareError", "fit", "prepare_dir"]
+__all__ = ["APPS", "App", "Shared", "ShareError", "fit", "fit_all", "prepare_dir"]

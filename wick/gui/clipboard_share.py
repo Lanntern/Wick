@@ -1,5 +1,6 @@
-"""Compress for Discord: the picture or video in the clipboard, made to fit Discord's upload limit, put back on the
-clipboard ready to paste (a system-wide shortcut, the menu bar panel and the tray menu start it).
+"""Compress for sharing: the picture or video in the clipboard, made to fit the limit of the app it goes to (Discord,
+WhatsApp, an email: share.APPS), put back on the
+clipboard ready to paste (a system-wide shortcut, Home, the menu bar panel and the tray menu start it).
 
 What's in the clipboard: files copied in Finder or Explorer, or a picture (a screenshot copied to the clipboard).
 The originals are never changed; results go to a folder in Wick's data folder and are removed a day later.
@@ -9,13 +10,15 @@ is ready to paste or why it couldn't be made.
 
 from __future__ import annotations
 
+import functools
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QObject, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QImage
-from PySide6.QtWidgets import QProgressBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QMenu, QProgressBar, QVBoxLayout, QWidget
 
 from .. import share
 from ..formats import plural
@@ -45,10 +48,18 @@ def clipboard_media(folder: Path) -> list[Path]:
 
 
 def put_files(paths: list[Path]) -> None:
-    """The files on the clipboard, as Finder or Explorer copies them (Discord uploads them on paste)."""
+    """The files on the clipboard, as Finder or Explorer copies them (apps upload them on paste)."""
     data = QMimeData()
     data.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
     QGuiApplication.clipboard().setMimeData(data)
+
+
+def app_menu(parent: QWidget, run: Callable[[str], object]) -> QMenu:
+    """"Compress the clipboard for": one line per app, with its limit."""
+    menu = QMenu(parent)
+    for key, app in share.APPS.items():
+        menu.addAction(app.label, functools.partial(run, key))
+    return menu
 
 
 class _Worker(QThread):
@@ -56,28 +67,19 @@ class _Worker(QThread):
     finished_ok = Signal(object)          # list[share.Shared]
     failed = Signal(str)
 
-    def __init__(self, files: list[Path], folder: Path, limit: int):
+    def __init__(self, files: list[Path], folder: Path, app: share.App):
         super().__init__()
-        self.files, self.folder, self.limit = files, folder, limit
+        self.files, self.folder, self.app = files, folder, app
         self.cancel = threading.Event()
 
     def run(self) -> None:
-        done: list[share.Shared] = []
-        n = len(self.files)
         try:
-            for i, f in enumerate(self.files):
-                name = f.name if n == 1 else f"{f.name} ({i + 1} of {n})"
-
-                def say(fraction: float, message: str, i: int = i, name: str = name) -> None:
-                    self.progress.emit((i + max(0.0, min(1.0, fraction))) / n, message or name)
-
-                say(0.0, name)
-                done.append(share.fit(f, self.folder, self.limit, say, self.cancel))
+            done = share.fit_all(self.files, self.folder, self.app, self.progress.emit, self.cancel)
         except share.ShareError as e:
             self.failed.emit(str(e))
             return
         except Exception as e:  # noqa: BLE001 - untrusted files and ffmpeg: anything can go wrong
-            log.exception("Compress for Discord failed")
+            log.exception("Compressing for an app failed")
             self.failed.emit(f"Couldn't compress it: {e}")
             return
         self.finished_ok.emit(done)
@@ -105,7 +107,7 @@ class SharePanel(QWidget):
         self.bar = QProgressBar(textVisible=False, maximum=1000)
         lay.addWidget(self.bar)
         self.setFixedWidth(340)
-        self.setAccessibleName("Compress for Discord")
+        self.setAccessibleName("Compress for sharing")
         self._hide = QTimer(self, singleShot=True)
         self._hide.timeout.connect(self.hide)
 
@@ -142,13 +144,14 @@ class SharePanel(QWidget):
 
 
 class ClipboardShare(QObject):
-    """Runs one Compress for Discord at a time; ``limit_key`` is a share.LIMITS key."""
+    """Runs one at a time; ``app_key`` (a share.APPS key) is where files go when nothing else is chosen."""
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self.panel: SharePanel | None = None
         self.worker: _Worker | None = None
-        self.limit_key = "discord"
+        self.app_key = "discord"
+        self._name = ""
         self._shown = QTimer(self, singleShot=True)
         self._shown.timeout.connect(self._show_progress)
         self._last: tuple[float, str] = (0.0, "")
@@ -161,23 +164,27 @@ class ClipboardShare(QObject):
     def busy(self) -> bool:
         return self.worker is not None and self.worker.isRunning()
 
-    def run(self) -> None:
+    def app(self) -> share.App:
+        return share.APPS.get(self.app_key, share.APPS["discord"])
+
+    def run(self, key: str = "") -> None:
         if self.busy():
             self._show_progress()
             return
-        folder = share.prepare_dir(data_dir() / "for-discord")
+        folder = share.prepare_dir(data_dir() / "for-discord")       # (its first name: what an older version left is cleared)
         files = clipboard_media(folder)
         if not files:
             self._panel().result("Nothing to compress", "Copy a picture or video first (in Finder, Explorer or an "
                                  "app), then press the shortcut again.", 4)
             return
-        limit = share.LIMITS.get(self.limit_key, share.LIMITS["discord"])
+        app = share.APPS.get(key) or self.app()
+        self._name = app.name
         self._started = time.monotonic()
         self._last = (0.0, files[0].name)
-        self.worker = _Worker(files, folder, limit)
+        self.worker = _Worker(files, folder, app)
         self.worker.progress.connect(self._progress)
         self.worker.finished_ok.connect(self._done)
-        self.worker.failed.connect(lambda why: self._panel().result("Couldn't compress for Discord", why, 6))
+        self.worker.failed.connect(lambda why: self._panel().result(f"Couldn't compress for {self._name}", why, 6))
         self.worker.start()
         self._shown.start(SHOW_AFTER_MS)
 
@@ -188,7 +195,7 @@ class ClipboardShare(QObject):
 
     def _show_progress(self) -> None:
         fraction, message = self._last
-        self._panel().working("Compressing for Discord…", message, fraction or None)
+        self._panel().working(f"Compressing for {self._name}…", message, fraction or None)
 
     def _done(self, results: list[share.Shared]) -> None:
         self._shown.stop()
@@ -197,4 +204,4 @@ class ClipboardShare(QObject):
         self._panel().result("Ready to paste", detail, 2.5)
 
 
-__all__ = ["ClipboardShare", "clipboard_media", "put_files"]
+__all__ = ["ClipboardShare", "app_menu", "clipboard_media", "put_files"]
