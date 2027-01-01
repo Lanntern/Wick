@@ -396,6 +396,70 @@ def test_the_sound_of_a_video(media_dir):
     assert r.status == DONE and probe_audio(r.output).codec == "mp3"
 
 
+def _subtitled(media_dir, name="film.mkv", tracks=(("eng", ""), ("swe", "Forced"), ("", ""))):
+    """A short video with a text track for each (language, title); the last one's lines say which it is."""
+    inputs, maps = [], []
+    for k, (language, title) in enumerate(tracks):
+        srt = media_dir / f"in{k}.txt"
+        srt.write_text(f"1\n00:00:00,500 --> 00:00:01,500\n<i>Line</i> {k} åäö\n\n", "utf-8")
+        inputs += ["-f", "srt", "-i", srt.name]
+        maps += ["-map", str(k + 1), f"-metadata:s:s:{k}", f"language={language}", f"-metadata:s:s:{k}", f"title={title}"]
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=160x120:r=25:d=3", *inputs, "-map", "0", *maps, "-c:v", "libx264", "-c:s",
+           "mov_text" if name.endswith(".mp4") else "srt", name, cwd=media_dir)
+    for k in range(len(tracks)):
+        (media_dir / f"in{k}.txt").unlink()
+    return media_dir / name
+
+
+_SUBTITLES = convert.ConvertOptions(image_target="none", video_target="subtitles")
+
+
+def test_subtitles_become_files_of_their_own(media_dir):
+    """Named as players look for them beside the video; several go in a folder."""
+    film = _subtitled(media_dir)
+    one = _subtitled(media_dir, "one.mp4", (("ger", ""),))
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=160x120:r=25:d=2", "-c:v", "libx264", "plain.mp4", cwd=media_dir)
+    results, _ = _convert_all(media_dir, _SUBTITLES, Settings(output_mode="beside", min_video_mb=0))
+    got = {r.entry.path.name: r for r in results}
+    assert got["film.mkv"].status == DONE, got["film.mkv"].message
+    folder = got["film.mkv"].output
+    assert folder.name == "film subtitles"
+    assert sorted(p.name for p in folder.iterdir()) == ["film.en.srt", "film.srt", "film.sv.forced.srt"]
+    assert "<i>Line</i> 1 åäö" in (folder / "film.sv.forced.srt").read_text("utf-8")
+    assert got["one.mp4"].output.name == "one.de.srt" and "Line</i> 0" in got["one.mp4"].output.read_text("utf-8")
+    assert got["plain.mp4"].status != DONE and "no subtitles" in got["plain.mp4"].message
+    assert film.exists() and one.exists()
+
+
+def test_saving_subtitles_never_takes_the_video_away(media_dir, tmp_path):
+    """"Replace originals" and "Move them to a folder" are for conversions: these files don't replace a film."""
+    film = _subtitled(media_dir)
+    before = film.read_bytes()
+    for s in (Settings(output_mode="replace", min_video_mb=0),
+              Settings(output_mode="beside", originals_to=str(tmp_path / "originals"), min_video_mb=0)):
+        results, _ = _convert_all(media_dir, _SUBTITLES, s)
+        assert [r.status for r in results if r.entry.path == film] == [DONE]
+        assert film.read_bytes() == before
+
+
+def test_an_empty_subtitle_track_is_left_out(media_dir):
+    (media_dir / "empty.ass").write_text("[Script Info]\n\n[Events]\nFormat: Start, End, Text\n", "utf-8")
+    (media_dir / "full.ass").write_text("[Script Info]\n\n[Events]\nFormat: Layer, Start, End, Style, Text\n"
+                                        "Dialogue: 0,0:00:00.50,0:00:01.00,Default,{\\i1}Styled\n", "utf-8")
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=160x120:r=25:d=2", "-i", "empty.ass", "-i", "full.ass", "-map", "0", "-map", "1",
+           "-map", "2", "-c:v", "libx264", "-c:s", "ass", "film.mkv", cwd=media_dir)
+    results, _ = _convert_all(media_dir, _SUBTITLES, Settings(output_mode="beside", min_video_mb=0))
+    r = next(r for r in results if r.entry.path.name == "film.mkv")
+    assert r.status == DONE and r.output.name == "film.ass" and "{\\i1}Styled" in r.output.read_text("utf-8"), r.message
+
+
+def test_every_kind_of_subtitle_track_has_a_place():
+    """A kind Wick keeps in a video is one it can save."""
+    from wick.video_args import _MKV_SUBTITLES
+
+    assert set(convert._SUBTITLE_FILES) >= _MKV_SUBTITLES
+
+
 def test_turning_pictures_without_losing_quality(media_dir):
     from wick import metadata as md
 

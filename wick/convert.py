@@ -53,7 +53,7 @@ from .isolated import isolated
 from .log import ignored
 from .pdftools import WrongPassword
 from .plan import Plan
-from .probe import VideoInfo, probe_audio, probe_video
+from .probe import StreamInfo, VideoInfo, probe_audio, probe_video
 from .settings import Settings
 
 # id: (label, extension, supports animation, supports lossless, lossy quality applies)
@@ -98,8 +98,10 @@ VIDEO_TARGETS = {
     "audio_opus": ("Sound only: Opus", ".opus", "audio"),
     "audio_flac": ("Sound only: FLAC", ".flac", "audio"),
     "audio_wav": ("Sound only: WAV", ".wav", "audio"),
+    "subtitles": ("Subtitles only: a file for each", "", "subtitles"),     # the video always stays: extract_subtitles
 }
 SOUND_TARGETS = {k for k, v in VIDEO_TARGETS.items() if v[2] == "audio"}
+NO_PICTURE_TARGETS = {*SOUND_TARGETS, "subtitles"}
 
 
 def suggested_image_targets(entries) -> dict[str, Any]:
@@ -255,7 +257,7 @@ def describe(kind: str, opts: ConvertOptions) -> str:
     text = _describe(kind, opts)
     t = opts.target_for(kind)
     if t is not None and kind not in (AUDIO, DOC, DOCUMENT, PDF, FONT, COMIC, ARCHIVE) \
-            and t[0] not in SOUND_TARGETS \
+            and t[0] not in NO_PICTURE_TARGETS \
             and turn_label(opts):
         text = (text.replace("Same format (to rotate or flip)", "Same format") + ", " + turn_label(opts))
     return text
@@ -265,7 +267,7 @@ def _describe(kind: str, opts: ConvertOptions) -> str:
     t = opts.target_for(kind)
     if t is None:
         return "Not converted"
-    if kind == VIDEO and t[0] in SOUND_TARGETS:
+    if kind == VIDEO and t[0] in NO_PICTURE_TARGETS:
         return VIDEO_TARGETS[t[0]][0]
     if kind == VIDEO:
         parts = [re.sub(r" \(.*\)$", "", VIDEO_TARGETS[t[0]][0]) if opts.video_height or opts.video_fps
@@ -1001,6 +1003,77 @@ def extract_audio(src: Path, target: str, opts: ConvertOptions, s: Settings,
             remove_quietly(out)
             raise
     return convert_audio(src, info, fmt, s, on_progress, cancel, opts), ""
+
+
+# What a subtitle track is saved as, by its codec: (extension, FFmpeg's encoder). Text as SubRip unless it's styled
+# (ASS) or WebVTT; pictures of text as they are: Blu-ray's as .sup, DVD's and TV's in a small Matroska file.
+_SUBTITLE_FILES = {"subrip": (".srt", "copy"), "srt": (".srt", "copy"), "ass": (".ass", "copy"), "ssa": (".ass", "ass"),
+                   "webvtt": (".vtt", "webvtt"), "mov_text": (".srt", "srt"), "text": (".srt", "srt"),
+                   "hdmv_pgs_subtitle": (".sup", "copy"), "dvd_subtitle": (".mks", "copy"),
+                   "dvb_subtitle": (".mks", "copy")}
+
+
+def _subtitle_name(track: StreamInfo) -> str:
+    """".en.forced": what players read from the name of a subtitle file beside a video."""
+    from .languages import normalize
+
+    code = track.language.lower()
+    language = normalize(code) or (code if len(code) == 3 and code.isalpha() and code.isascii() and code != "und" else "")
+    title = track.title.lower()
+    return "".join(f".{x}" for x in (
+        language, "forced" if track.forced or "forced" in title else "",
+        "sdh" if "sdh" in title or "hearing" in title else "") if x)
+
+
+def extract_subtitles(src: Path, info: VideoInfo, on_progress: Callable[[float], None] | None = None,
+                      cancel: threading.Event | None = None) -> tuple[Path, str]:
+    """A video's subtitles as files of their own: (temp file, its extension with the language: ".en.srt"), or
+    (temp folder, "") when there are several. Tracks with nothing in them are left out."""
+    from .engine import unique_path
+
+    tracks = [t for t in info.subtitle_streams() if t.codec in _SUBTITLE_FILES]
+    if not tracks:
+        raise ValueError("This video's subtitles are of a kind that can't be saved as a file"
+                         if info.subtitle_streams() else "This video has no subtitles")
+    folder = work_name(src.parent, "", "-subtitles")
+    folder.mkdir()                           # (in this file's work folder: the encoder may write in it)
+    try:
+        steps.report("Copying the subtitles out")
+        made: list[tuple[Path, str]] = []
+        args: list[str] = []
+        for k, t in enumerate(tracks):
+            ext, encoder = _SUBTITLE_FILES[t.codec]
+            out = folder / f"track{k}{ext}"
+            made.append((out, _subtitle_name(t) + ext))
+            args += ["-map", f"0:{t.index}", "-c:s", encoder, str(out)]
+        tools.run_ffmpeg_progress([tools.require("ffmpeg"), *tools.FFMPEG_JOB, "-i", str(src), *args], info.duration,
+                                  on_progress, cancel)
+        steps.report("Checking the result")
+        kept = [(out, ending) for out, ending in made if _has_subtitles(out)]
+        if not kept:
+            raise VerificationFailed("The subtitles are empty")
+        for out, _ending in made:
+            if (out, _ending) not in kept:
+                remove_quietly(out)
+        if len(kept) == 1:
+            single = work_name(src.parent, kept[0][0].suffix)
+            kept[0][0].replace(single)
+            shutil.rmtree(folder, ignore_errors=True)
+            return single, kept[0][1]
+        for out, ending in kept:
+            out.rename(unique_path(folder / (src.stem + ending)))
+        return folder, ""
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+
+
+def _has_subtitles(path: Path) -> bool:
+    """Can the saved file be read back, with at least one line (or picture) in it?"""
+    from .probe import ffprobe
+
+    found = ffprobe(path, "packet=size", stream="s:0", interval="%+#3")
+    return any(int(p.get("size", 0)) > 0 for p in found.get("packets", []))
 
 
 @isolated(raises=(WrongPassword,))
