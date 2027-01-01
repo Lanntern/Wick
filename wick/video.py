@@ -170,7 +170,7 @@ class _VideoEncode:
     q: int | None = None
     grain: int = 0
     notes: list[str] = field(default_factory=list)
-    kept: Any = None                 # the score of a try that is the finished video already (WholeTries)
+    kept: Any = None                 # the finished video's score, when it's known already (WholeTries, chunked)
 
     def look_at_source(self) -> None:
         base = dolby_vision_base(self.info)
@@ -206,7 +206,7 @@ class _VideoEncode:
         from . import chunked
 
         try:
-            _, part_notes = chunked.encode(self.src, self.out, self.info, self.s, self.encoder, self.grain,
+            part_notes, self.kept = chunked.encode(self.src, self.out, self.info, self.s, self.encoder, self.grain,
                                            self.on_progress, self.cancel, self.fonts)
             self.notes += part_notes
             result = self.finish(self.encoder)
@@ -222,6 +222,7 @@ class _VideoEncode:
             remove_quietly(self.out)
             chunked.finished(self.src, self.s, self.encoder, self.grain)
             self.notes = [n for n in self.notes if n.startswith(_GRAIN_NOTES)] + ["encoded as a whole"]
+            self.kept = None
             return None
 
     def choose_quality(self) -> None:

@@ -84,7 +84,8 @@ Options:
   chosen instead; if the chosen one isn't available, VMAF is used.
 - **Scene by scene** (processor encodes of videos over 90 seconds): the video is split at scene changes, the
   parts are encoded side by side, and they're joined at the original frame times. With Smart quality, each scene
-  gets the quality it needs. If encoding stops (you stop it, the app crashes, or the PC restarts), it picks up
+  gets the quality it needs, every second of the finished video is measured, and only the parts that miss the
+  target are encoded again. If encoding stops (you stop it, the app crashes, or the PC restarts), it picks up
   where it left off next time. Unused parts are removed after 14 days.
 - **Film grain** (AV1 on the processor): grain is removed before encoding and similar grain is re-created during
   playback, which saves a lot on grainy footage. The grain level is measured per video; clean videos are left as

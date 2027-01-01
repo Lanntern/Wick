@@ -12,6 +12,7 @@ differences are not visible in normal viewing.
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import math
 import os
 import re
@@ -98,6 +99,32 @@ class Score:
         if name == "Butteraugli":
             return f"Butteraugli {self.value:.2f}"
         return f"{name} {self.value:.1f}{' dB' if name == 'XPSNR' else ''}"
+
+
+@dataclass
+class StretchScore(Score):
+    """A whole stretch of video: ``value`` is its average, ``lowest`` its worst few seconds."""
+    lowest: float = 0.0
+
+    def counted(self, target: str) -> Score:
+        """What counts towards ``target``: the average, unless a few seconds are more than a level worse (an average
+        of "looks identical" mustn't hide a moment where differences are easy to see)."""
+        levels = THRESHOLDS[self.metric]
+        level = abs(levels["identical"] - levels["high"] if target == "identical" else levels["high"] - levels["good"])
+        if self.metric in LOWER_IS_BETTER:
+            return Score(self.metric, max(self.value, self.lowest - level))
+        return Score(self.metric, min(self.value, self.lowest + level))
+
+
+@dataclass
+class WholeScore(Score):
+    """A whole video, measured from start to end: ``value`` is what counts (its weakest part's StretchScore.counted)."""
+    average: float = 0.0
+    lowest: float = 0.0
+
+    def __str__(self) -> str:
+        lowest = str(Score(self.metric, self.lowest)).split(" ", 1)[1]
+        return f"{Score(self.metric, self.average)} on average, {lowest} at its lowest"
 
 
 T = TypeVar("T")
@@ -335,12 +362,18 @@ def _frame_by_frame(name: str, options: str = "") -> tuple[str, str]:
 
 def _compare(dist: list[str], ref: list[str], length: float, size: tuple[int, int], prepare: str, metric: str,
              grain: int = 0, subsample: int = 1, whole: bool = False) -> Score:
+    return Score(metric, _compare_stretches(dist, ref, length, size, prepare, metric, grain, subsample, whole)[0])
+
+
+def _compare_stretches(dist: list[str], ref: list[str], length: float, size: tuple[int, int], prepare: str, metric: str,
+                       grain: int, subsample: int, whole: bool, cuts: tuple[float, ...] = ()) -> list[float]:
     """Compare a stretch of a candidate (``dist``: ffmpeg input arguments) with the same stretch of the original
     (``ref``), at the candidate's size. ``prepare``: the filters the candidate's picture went through before scaling
     (video.reference_filter). ``whole``: the candidate is only this stretch, starting with its first frame; else both
     keep the times they have after seeking. ``grain``: the candidate was encoded with film-grain synthesis, so it's
     decoded without the grain and compared with a lightly denoised original (comparing grain with different
-    grain would measure only the grain)."""
+    grain would measure only the grain). ``cuts``: where to divide it (seconds from its start); each piece gets its
+    own score."""
     ffmpeg = tools.require("ffmpeg")
     w, h = size
     clean = _denoise_filter(grain)
@@ -350,19 +383,25 @@ def _compare(dist: list[str], ref: list[str], length: float, size: tuple[int, in
     # downscale: much quicker, and the measured stretches are short)
     no_grain = ["-export_side_data", "film_grain"] if grain else []   # (the decoder hands the grain over, unapplied)
     if metric in ("SSIMULACRA2-video", "Butteraugli"):
-        return _compare_frames(ffmpeg, no_grain + dist, ref, length, ref_chain, metric)
+        return [_compare_frames(ffmpeg, no_grain + dist, ref, length, ref_chain, metric).value]
     compare, shift = _frame_by_frame(*{
         "VMAF": ("libvmaf", f"n_threads={os.cpu_count() or 4}:n_subsample={max(1, subsample)}"),
         "SSIM-video": ("ssim",), "XPSNR": ("xpsnr",)}[metric])
     times = "PTS-STARTPTS" if whole else "PTS"
-    ref_f = f"[1:v]{ref_chain},format=yuv420p,setpts={times}{shift}[r]"
-    dist_f = f"[0:v]format=yuv420p,setpts={times}[d]"
+    n = len(cuts) + 1
+    edges = [":".join(x for x in (f"start={a:.5f}", f"end={b:.5f}" if b else "") if x)
+             for a, b in itertools.pairwise([0.0, *cuts, 0.0])]
+    each = [f"[d{k}]trim={e}[x{k}];[r{k}]trim={e}[y{k}];[x{k}][y{k}]{compare}" for k, e in enumerate(edges)]
+    graph = ";".join([f"[0:v]format=yuv420p,setpts={times},split={n}" + "".join(f"[d{k}]" for k in range(n)),
+                      f"[1:v]{ref_chain},format=yuv420p,setpts={times}{shift},split={n}" + "".join(f"[r{k}]" for k in range(n)),
+                      *each]) if cuts else (f"[0:v]format=yuv420p,setpts={times}[d];"
+                                            f"[1:v]{ref_chain},format=yuv420p,setpts={times}{shift}[r];[d][r]{compare}")
     proc = tools.run([ffmpeg, *tools.FFMPEG_BASE, *no_grain, *dist, *ref, "-lavfi",
-                      f"{dist_f};{ref_f};[d][r]{compare}", "-f", "null", "-"], timeout=3600, check=False, untrusted=True)
-    value = _parse(proc.stderr, metric)
-    if value is None:
+                      graph, "-f", "null", "-"], timeout=3600, check=False, untrusted=True)
+    values = [float(v) for v in re.findall(_PATTERNS[metric], proc.stderr)]
+    if len(values) < n:
         raise RuntimeError("Couldn't measure video quality")
-    return Score(metric, value)
+    return values[-n:]
 
 
 def _denoise_filter(grain: int) -> str:
@@ -444,6 +483,29 @@ def score_video_segment(source: Path, start: float, length: float, sample: Path,
     sample's resolution."""
     return _compare(["-t", f"{length:.3f}", "-i", str(sample)], _input(source, start, length), length, size,
                     prepare, metric or _default_video_metric(), grain, subsample, whole=True)
+
+
+STRETCH_SECONDS = 4.0
+
+
+def score_part(source: Path, start: float, length: float, part: Path, size: tuple[int, int], fps: float,
+               prepare: str = "", metric: str | None = None, grain: int = 0, subsample: int = 1) -> StretchScore:
+    """score_video_segment, for a longer stretch: its average and its worst few seconds, in one go."""
+    metric = metric or _default_video_metric()
+    n = max(1, round(length / STRETCH_SECONDS)) if metric in _PATTERNS else 1     # (the others look at single frames)
+    cuts = tuple((round(length * k / n * fps) - 0.5) / fps for k in range(1, n))  # (halfway between two frames)
+
+    def compared(at: tuple[float, ...]) -> list[float]:
+        return _compare_stretches(["-t", f"{length:.3f}", "-i", str(part)], _input(source, start, length), length, size,
+                                  prepare, metric, grain, subsample, True, at)
+
+    try:
+        values = compared(cuts)
+    except RuntimeError:          # (no frame in one of the pieces: a picture that stands still for seconds)
+        if not cuts:
+            raise
+        values = compared(())
+    return StretchScore(metric, sum(values) / len(values), max(values) if metric in LOWER_IS_BETTER else min(values))
 
 
 def score_video_output(source: Path, output: Path, start: float, length: float, size: tuple[int, int],

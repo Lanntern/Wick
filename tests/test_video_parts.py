@@ -505,3 +505,71 @@ def test_recordings_without_an_index_are_encoded_as_a_whole():
     s = Settings(video_encoder="cpu")
     assert chunked.applies(info("matroska,webm"), s, "libsvtav1")
     assert not chunked.applies(info("mpegts"), s, "libsvtav1") and not chunked.applies(info("mpeg"), s, "libsvtav1")
+
+
+def test_a_good_average_does_not_hide_a_bad_moment():
+    part = quality.StretchScore("VMAF", 96.0, 85.0)
+    assert not part.counted("identical").meets("identical")
+    assert quality.StretchScore("VMAF", 96.0, 94.0).counted("identical").meets("identical")
+    worse = quality.THRESHOLDS["Butteraugli"]
+    assert not quality.StretchScore("Butteraugli", worse["identical"], worse["good"] * 2).counted("identical").meets("identical")
+
+
+def _clip(path: Path, *filters: str) -> VideoInfo:
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:d=12:r=30", *filters,
+                    "-c:v", "libx264", "-crf", "12", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)], check=True)
+    info = probe_video(path)
+    assert info is not None
+    return info
+
+
+def test_the_worst_seconds_of_a_part_are_found(tmp_path):
+    """Two bad seconds inside a good part: the average alone said little about them."""
+    _clip(tmp_path / "src.mkv")
+    _clip(tmp_path / "bad.mkv", "-vf", "boxblur=6:enable='between(t,5,7)'")
+    got = quality.score_part(tmp_path / "src.mkv", 0, 12, tmp_path / "bad.mkv", (320, 180), 30)
+    assert got.lowest < got.value - 10
+
+
+def test_a_picture_that_stands_still_is_measured_too(tmp_path):
+    """No frames at all in some of its seconds."""
+    _clip(tmp_path / "src.mkv", "-vf", "select='not(between(n,90,270))'", "-fps_mode", "vfr")
+    got = quality.score_part(tmp_path / "src.mkv", 0, 12, tmp_path / "src.mkv", (320, 180), 30)
+    assert got.value > 90
+
+
+def test_a_part_that_misses_its_target_is_encoded_again_better(scenes, small_parts, tmp_path, monkeypatch):
+    """Every part is measured as it was finally encoded, and only the weak one is done again."""
+    s = Settings(video_codec="hevc", video_encoder="cpu", video_grain="off", smart_quality=True)
+    encoded: list[tuple[int, int]] = []
+    real_encode, real_score = chunked._SceneEncode._encode, chunked._SceneEncode._score
+
+    def encode(self, i, tmp, q, *rest):
+        encoded.append((i, q))
+        real_encode(self, i, tmp, q, *rest)
+
+    def score(self, i, part, level):
+        got = real_score(self, i, part, level)
+        if i == 1 and ".tmp" in part.name and len([e for e in encoded if e[0] == 1]) == 1:
+            return quality.StretchScore(got.metric, 80.0, 80.0)
+        return quality.StretchScore(got.metric, 99.0, 99.0) if ".tmp" in part.name else got
+
+    monkeypatch.setattr(chunked._SceneEncode, "_encode", encode)
+    monkeypatch.setattr(chunked._SceneEncode, "_score", score)
+    monkeypatch.setattr(chunked._SceneEncode, "choose", lambda self, i: (28, 0))
+    notes, whole = chunked.encode(scenes, tmp_path / "out.mp4", probe_video(scenes), s, "libx265", 0)
+    parts = {i for i, _ in encoded}
+    assert len(encoded) == len(parts) + 1 and len(parts) > 2
+    first, second = [q for i, q in encoded if i == 1]
+    assert second < first and whole is not None and whole.average == pytest.approx(99.0), notes
+
+
+def test_a_long_videos_score_covers_all_of_it(small_parts, tmp_path, monkeypatch):
+    """Scene by scene for real (not encoded as a whole after an error), with the score of every part."""
+    monkeypatch.setattr(video_quality, "measure", lambda *a, **k: pytest.fail("only three stretches measured"))
+    s = Settings(video_codec="hevc", video_encoder="cpu", video_grain="off", smart_quality=True)
+    src = tmp_path / "src.mkv"
+    info = _clip(src)
+    plan = Plan(True, target_ext=".mp4")
+    video.convert_video(src, info, plan, s)
+    assert "scene by scene" in plan.outcome and "on average" in plan.outcome and "at its lowest" in plan.outcome
