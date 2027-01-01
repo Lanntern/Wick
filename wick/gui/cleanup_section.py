@@ -86,6 +86,7 @@ class Tool:
     scan: Callable[[ToolSection, Callable[..., Any], threading.Event], ScanResult]
     actions: list[tuple[str, str, str]]                    # (action id, button label, kind)
     folder_label: str = "Look in"
+    report: bool = False         # only says what it found: nothing to select or do, and its notes are the summary
     options: Callable[[ToolSection], list[tuple[str, QWidget]]] = lambda _s: []
     note: str = ""
     available: Callable[[], str] = lambda: ""              # returns a reason when unavailable
@@ -333,7 +334,8 @@ class ToolSection(QWidget):
         header = make_sortable(self.tree)
         self.tree.sortByColumn(-1, Qt.SortOrder.AscendingOrder)
         header.remember(f"cleanup-{tool.key}")
-        add_header_checkbox(self.tree, C_NAME, self._update_summary)
+        if not tool.report:
+            add_header_checkbox(self.tree, C_NAME, self._update_summary)
         header.set_expander(C_NAME, self._all_open, lambda: self.open_all(not self._all_open()))
         self.tree.itemExpanded.connect(lambda *_: self.tree.header().viewport().update())
         self.tree.itemCollapsed.connect(lambda *_: self.tree.header().viewport().update())
@@ -373,6 +375,8 @@ class ToolSection(QWidget):
         self._below = hbox(None, margins=(Space.M, 0, Space.M, Space.M))
         results.lay.addLayout(self._below)
         self._bar, self._results = bar, results
+        self.select_all.setVisible(not tool.report)
+        self.select_none.setVisible(not tool.report)
         lay.addWidget(results, 1)
         self._update_buttons()
 
@@ -395,7 +399,7 @@ class ToolSection(QWidget):
         self._fitted_room, self._fitting = room, True
 
         def need(beside: bool, none: bool) -> int:
-            self.select_none.setVisible(none)
+            self.select_none.setVisible(none and not self.tool.report)
             target = self._bar if beside else self._below
             if target.indexOf(self._actions) < 0:
                 target.addWidget(self._actions)
@@ -506,7 +510,7 @@ class ToolSection(QWidget):
         if result.items:
             self.placeholder.clear()
         else:
-            self.placeholder.show_message("Nothing found. " + " ".join(result.notes))
+            self.placeholder.show_message(" ".join(([] if self.tool.report else ["Nothing found."]) + result.notes))
 
     def _partial(self, key: str, items) -> None:
         if key != self.tool.key or not items or getattr(self, "_scan_complete", False):
@@ -836,6 +840,8 @@ class ToolSection(QWidget):
             msg = (f"{len(self.result.items):,} folders · <b>{len(chosen):,} selected</b>"
                    + (f" · {hidden:,} not suggested, hidden" if hidden else "")
                    + (f" · Est. saving {human(size)}" if size and known_estimates else ""))
+        elif self.tool.report:
+            msg = " ".join(self.result.notes)
         elif not all_items:
             msg = "Nothing found. " + " ".join(self.result.notes)
         else:
@@ -868,7 +874,8 @@ class ToolSection(QWidget):
             b.setText(f"{label} ({estimate}{human(size)})" if show_size else label)
         rows = bool(self._items()) if self.result is not None else False    # (nothing found: nothing to select)
         self.select_all.setEnabled(rows and not self.busy())
-        self.select_all.setVisible(self.result is None or self.result.rebuild is None)   # (folder sizes: none are)
+        sizes = self.result is not None and self.result.rebuild is not None     # (folder sizes: none is suggested)
+        self.select_all.setVisible(not self.tool.report and not sizes)
         self.select_none.setEnabled(rows and not self.busy())
 
     # ---- actions
