@@ -538,7 +538,7 @@ def undo_rename(rec: journal.FileRecord) -> str:
     return f"Named {original.name} again"
 
 
-# ------------------------------------------------------------------ undo (called from engine.undo_record)
+# ------------------------------------------------------------------ undo (called from undo.undo_record)
 
 def undo_hardlink(rec: journal.FileRecord) -> str:
     """Give the path its own copy again (contents are identical, so this is lossless)."""

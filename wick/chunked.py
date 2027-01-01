@@ -31,10 +31,10 @@ from typing import NamedTuple
 from . import steps, tools
 from .fileops import in_same_job, open_to_workers, remove_quietly
 from .formats import plural
-from .probe import VideoInfo, probe_video
+from .probe import VideoInfo, ffprobe, probe_video
 from .scanner import PARTS_PREFIX
 from .settings import VideoSettings
-from .video import drops_repeats, has_filter
+from .video_args import drops_repeats, has_filter
 from .video_encoders import is_gpu
 
 PARTS_VERSION = 4
@@ -109,17 +109,11 @@ class Picture(NamedTuple):
 
 def picture_times(src: Path, info: VideoInfo) -> Picture:
     """The times of the picture's first and last frame."""
-    ffprobe = tools.require("ffprobe")
     # From shortly before the end: FFprobe goes back to the last keyframe, wherever the picture ends. Some formats
     # can't be searched like that: all of it is read then (only the packets, nothing is decoded).
-    for near_end in (["-read_intervals", f"{max(0.0, info.duration - 1):.3f}%"], []):
-        proc = tools.run([ffprobe, "-v", "error", "-select_streams", _video_stream_number(info), *near_end,
-                          "-show_entries", "packet=pts_time:stream=start_time:format=start_time", "-of", "json",
-                          str(src)], timeout=600, check=False)
-        try:
-            found = json.loads(proc.stdout)
-        except ValueError:
-            continue
+    for near_end in (f"{max(0.0, info.duration - 1):.3f}%", ""):
+        found = ffprobe(src, "packet=pts_time:stream=start_time:format=start_time", stream=_video_stream_number(info),
+                        interval=near_end, timeout=600)
         times = [float(p["pts_time"]) for p in found.get("packets", []) if "pts_time" in p]
         if times:
             zero = float(found.get("format", {}).get("start_time", 0))
@@ -133,18 +127,15 @@ def edge_frames(src: Path, info: VideoInfo, parts: list[tuple[float, float]],
     """The times in the original of each part's first and last frame. Parts are joined at exactly the first ones (so
     nothing drifts against the soundtrack, whatever the frame rate, steady or variable); the last ones say how long
     each part must come out, when the frames around a cut are far apart."""
-    from .video import two_at_a_time
-
-    ffprobe = tools.require("ffprobe")
+    from .video_look import two_at_a_time
 
     def around(part: tuple[float, float]) -> tuple[float, float]:
         start = part[0]
         at = start + picture.zero
         # (an end time, not "+4": that counts from the keyframe FFprobe goes back to, and can end before the cut)
-        proc = tools.run([ffprobe, "-v", "error", "-select_streams", _video_stream_number(info),
-                          "-read_intervals", f"{max(0.0, at - 2):.3f}%{at + 2:.3f}", "-show_entries", "frame=pts_time",
-                          "-of", "csv=p=0", str(src)], timeout=300, check=False)
-        times = [float(t) - picture.zero for t in re.findall(r"^\s*([0-9.]+)", proc.stdout, re.M)]
+        found = ffprobe(src, "frame=pts_time", stream=_video_stream_number(info),
+                        interval=f"{max(0.0, at - 2):.3f}%{at + 2:.3f}", timeout=300)
+        times = [float(f["pts_time"]) - picture.zero for f in found.get("frames", []) if "pts_time" in f]
         half = 0.5 / info.fps
         return (max((t for t in times if t < start), default=start - half),
                 min((t for t in times if t >= start), default=start + half))
@@ -164,7 +155,7 @@ def part_workers(info: VideoInfo, s: VideoSettings) -> tuple[int, int]:
     encoder doesn't keep its cores busy all the time (on 4 cores, two parts instead of one: 4-11% faster for AV1,
     18% for HEVC, and the same files; three gained nothing more at 1080p). Fewer parts when memory is short (an
     SVT-AV1 instance needs roughly 1.5 GB at 1080p, 5 GB at 4K) or when several videos run at once."""
-    from .video import parallel_videos
+    from .video_args import parallel_videos
 
     cores = os.cpu_count() or 4
     pixels = max(1, info.width * info.height)
@@ -253,7 +244,7 @@ class _SceneEncode:
     def __init__(self, src: Path, info: VideoInfo, s: VideoSettings, encoder: str, grain: int,
                  on_progress: Callable[[float], None] | None, cancel: threading.Event):
         from . import quality
-        from .video import frame_size, measures_quality
+        from .video_args import frame_size, measures_quality
 
         self.src, self.info, self.s, self.encoder, self.grain = src, info, s, encoder, grain
         self.on_progress, self.cancel = on_progress, cancel
@@ -310,8 +301,8 @@ class _SceneEncode:
     def choose(self, i: int) -> tuple[int, int]:
         """(quality setting, grain level) for part ``i``. A part whose target can't be reached with grain
         re-created (some textures don't survive the denoising) is encoded with its grain kept instead."""
-        from .video import SMART_STEPS
         from .video_encoders import encoder_quality
+        from .video_quality import SMART_STEPS
 
         if not self.smart:
             return encoder_quality(self.s, self.encoder), self.grain
@@ -324,7 +315,7 @@ class _SceneEncode:
             chosen = self._search(i, 0)
         if chosen is None:
             from .images import NotWorthIt
-            from .video import source_rate_limit
+            from .video_args import source_rate_limit
 
             if source_rate_limit(self.info, self.s, self.encoder):
                 raise NotWorthIt("Requested video quality cannot be reached within the source bitrate budget; original kept")
@@ -338,7 +329,8 @@ class _SceneEncode:
     def _search(self, i: int, level: int):
         """The quality setting that meets the target for part ``i`` (encoding short probes of it)."""
         from . import quality
-        from .video import build_args, reference_filter, search_setting
+        from .video_args import Tuning, build_args, reference_filter
+        from .video_quality import search_setting
 
         s, start = self.s, self.parts[i][0]
         probe = self.folder / f"probe-{i:04d}.mkv"
@@ -349,7 +341,7 @@ class _SceneEncode:
                 raise tools.Cancelled()
             try:
                 tools.run(build_args(self.src, probe, self.info, s, self.encoder, q, segment=self._segment(i),
-                                     progress=False, grain=level, threads=self.threads, probe=True), timeout=3600)
+                                     progress=False, tuning=Tuning(level, self.threads, probe=True)), timeout=3600)
                 score = quality.score_video_segment(self.src, start, self.lengths[i], probe, self.size,
                                                     reference_filter(self.info, s), self.metric, level,
                                                     subsample=SCORED_FRAMES)
@@ -361,7 +353,7 @@ class _SceneEncode:
 
     def one(self, i: int) -> None:
         """Encode part ``i`` (checked for its length) and mark it done."""
-        from .video import build_args
+        from .video_args import Tuning, build_args
 
         if self.stop.is_set():
             raise tools.Cancelled()
@@ -376,7 +368,7 @@ class _SceneEncode:
 
         remove_quietly(tmp)                   # (one left by a stopped job: the worker may not be able to replace it)
         tools.run_ffmpeg_progress(build_args(self.src, tmp, self.info, self.s, self.encoder, q,
-                                             segment=self._segment(i), grain=level, threads=self.threads),
+                                             segment=self._segment(i), tuning=Tuning(level, self.threads)),
                                   self.lengths[i], moved, self.stop)
         got = probe_video(tmp)
         if got is None or abs(got.duration - self.expected[i]) > 1.5 / self.info.fps:
@@ -450,7 +442,7 @@ class _SceneEncode:
 
     def join(self, out: Path, fonts) -> None:
         """The parts joined into one video, then the soundtrack, subtitles and chapters added from the source."""
-        from .video import build_args
+        from .video_args import Joined, Tuning, build_args
 
         steps.report("Joining the parts")
         listing = self.folder / "parts.txt"
@@ -466,9 +458,9 @@ class _SceneEncode:
         tools.run([ffmpeg, *tools.FFMPEG_QUIET, "-y", "-f", "concat", "-safe", "0", "-i",
                    str(listing), "-c", "copy", str(joined)], timeout=3600)
         steps.report("Adding the soundtrack, subtitles and chapters")
-        tools.run_ffmpeg_progress(build_args(self.src, out, self.info, self.s, self.encoder, video_from=joined,
-                                             video_delay=starts[0],
-                                             grain=self.grain, fonts=fonts), self.info.duration, None, self.cancel)
+        tools.run_ffmpeg_progress(build_args(self.src, out, self.info, self.s, self.encoder,
+                                             joined=Joined(joined, starts[0]), tuning=Tuning(self.grain),
+                                             fonts=fonts), self.info.duration, None, self.cancel)
 
     def notes(self) -> list[str]:
         notes = [f"encoded scene by scene in {len(self.parts)} parts"

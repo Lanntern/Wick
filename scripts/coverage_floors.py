@@ -19,6 +19,7 @@ import coverage
 
 FLOORS = {
     "wick/engine.py": 87,            # placing each result: verify, replace, record
+    "wick/undo.py": 80,              # putting back what a run changed
     "wick/pending.py": 88,           # work interrupted midway, finished or undone on the next start
     "wick/journal.py": 83,           # History: what undo reads
     "wick/cleanup/duplicates.py": 80,

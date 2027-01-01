@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from wick import subfonts, video
+from wick import subfonts, video, video_args, video_look
 from wick.probe import StreamInfo, VideoInfo
 from wick.settings import Settings
 
@@ -111,7 +111,7 @@ def test_fonts_in_an_hevc_mkv_are_cut_and_unused_ones_left_out(tmp_path, monkeyp
         back = probe_video(out)
         fonts = [st for st in back.streams if subfonts.is_font(st)]
         assert sorted(st.filename for st in fonts) == ["sans.ttf", "serif.ttf"]
-        assert "fonts cut" in video.made_by_wick(back)
+        assert "fonts cut" in video_args.made_by_wick(back)
         # The fonts as they're stored: the characters drawn are there.
         (tmp_path / "x").mkdir()
         try:
@@ -133,13 +133,13 @@ def test_audio_already_small_is_copied_and_surround_gets_more():
     stereo_big = StreamInfo(2, "audio", "ac3", channels=2, layout="stereo", bit_rate=384_000)
     surround = StreamInfo(3, "audio", "dts", channels=6, layout="5.1(side)", bit_rate=1_509_000)
     flac = StreamInfo(4, "audio", "flac", channels=2, layout="stereo", bit_rate=90_000)
-    args = video._audio_args([stereo_small, stereo_big, surround, flac], s, mp4=False, fit=None)
+    args = video_args.audio_args([stereo_small, stereo_big, surround, flac], s, mp4=False, fit=None)
     joined = " ".join(args)
     assert "-c:a:0" not in joined                                   # copied
     assert "-b:a:1 128k" in joined and "-b:a:2 256k" in joined and "-c:a:3 libopus" in joined
     assert "-filter:a:2 aformat=channel_layouts=7.1|" in joined     # (Opus doesn't take 5.1 with side speakers)
-    assert video.audio_rate(128, 1) == 77 and video.audio_rate(128, 8) == 341 and video.audio_rate(96, 0) == 96
-    mp4 = video._audio_args([StreamInfo(1, "audio", "opus", channels=2, bit_rate=64_000)], s, mp4=True, fit=None)
+    assert video_args.audio_rate(128, 1) == 77 and video_args.audio_rate(128, 8) == 341 and video_args.audio_rate(96, 0) == 96
+    mp4 = video_args.audio_args([StreamInfo(1, "audio", "opus", channels=2, bit_rate=64_000)], s, mp4=True, fit=None)
     assert mp4 == []                                                # (Opus plays in MP4 too)
 
 
@@ -150,7 +150,7 @@ def test_opus_takes_surround_with_side_speakers(tmp_path):
     src = tmp_path / "in.mkv"
     ffmpeg("-f", "lavfi", "-i", "anullsrc=cl=5.1(side):r=48000", "-t", "1", "-c:a", "ac3", str(src))
     st = StreamInfo(0, "audio", "ac3", channels=6, layout="5.1(side)", bit_rate=448_000)
-    args = video._audio_args([st], Settings(audio_bitrate=128), mp4=False, fit=None)
+    args = video_args.audio_args([st], Settings(audio_bitrate=128), mp4=False, fit=None)
     tools.run([tools.require("ffmpeg"), "-v", "error", "-y", "-i", str(src), "-map", "0", "-c", "copy", *args,
                str(tmp_path / "out.mkv")])
     assert (tmp_path / "out.mkv").stat().st_size > 0
@@ -158,19 +158,19 @@ def test_opus_takes_surround_with_side_speakers(tmp_path):
 
 def test_banding_grain_is_light_and_nothing_is_removed(tmp_path, monkeypatch):
     info = VideoInfo("h264", 1920, 1080, "yuv420p", 24.0, 60.0, 5_000_000, 0, [StreamInfo(0, "video", "h264")])
-    monkeypatch.setattr(video, "noise_sigma", lambda *a, **k: 0.5)                  # a clean picture
-    assert video.grain_level(tmp_path / "x.mkv", info, Settings(video_grain="auto"), "libsvtav1") == 0
-    level = video.grain_level(tmp_path / "x.mkv", info, Settings(video_grain="banding"), "libsvtav1")
-    assert level == video.BANDING_GRAIN
-    monkeypatch.setattr(video, "noise_sigma", lambda *a, **k: 4.0)                  # grainy: as before
-    assert video.grain_level(tmp_path / "x.mkv", info, Settings(video_grain="banding"), "libsvtav1") == 14
+    monkeypatch.setattr(video_look, "noise_sigma", lambda *a, **k: 0.5)                  # a clean picture
+    assert video_look.grain_level(tmp_path / "x.mkv", info, Settings(video_grain="auto"), "libsvtav1") == 0
+    level = video_look.grain_level(tmp_path / "x.mkv", info, Settings(video_grain="banding"), "libsvtav1")
+    assert level == video_args.BANDING_GRAIN
+    monkeypatch.setattr(video_look, "noise_sigma", lambda *a, **k: 4.0)                  # grainy: as before
+    assert video_look.grain_level(tmp_path / "x.mkv", info, Settings(video_grain="banding"), "libsvtav1") == 14
     monkeypatch.setattr(video.tools, "require", lambda name: name)
-    args = video.build_args(tmp_path / "x.mkv", tmp_path / "y.mkv", info, Settings(), "libsvtav1", 30,
-                            grain=video.BANDING_GRAIN)
+    args = video_args.build_args(tmp_path / "x.mkv", tmp_path / "y.mkv", info, Settings(), "libsvtav1", 30,
+                            tuning=video_args.Tuning(video_args.BANDING_GRAIN))
     assert "film-grain=4:film-grain-denoise=0" in args[args.index("-svtav1-params") + 1]
     from wick import quality
 
-    assert quality._denoise_filter(video.BANDING_GRAIN) == "" and quality._denoise_filter(10)
+    assert quality._denoise_filter(video_args.BANDING_GRAIN) == "" and quality._denoise_filter(10)
 
 
 def test_the_settings_tag_says_what_made_the_file(tmp_path, monkeypatch):
@@ -178,9 +178,9 @@ def test_the_settings_tag_says_what_made_the_file(tmp_path, monkeypatch):
 
     info = VideoInfo("h264", 1280, 720, "yuv420p", 30.0, 10.0, 2_000_000, 0, [StreamInfo(0, "video", "h264")])
     monkeypatch.setattr(video.tools, "require", lambda name: name)
-    args = video.build_args(tmp_path / "x.mp4", tmp_path / "y.mp4", info, Settings(audio_bitrate=96), "libx265", 24)
+    args = video_args.build_args(tmp_path / "x.mp4", tmp_path / "y.mp4", info, Settings(audio_bitrate=96), "libx265", 24)
     tag = args[args.index("-metadata", args.index("-c:v:0")) + 1]
     assert tag.startswith(f"WICK={__version__}; libx265 24; preset ") and "audio 96k" in tag
     assert "+faststart+use_metadata_tags" in args
-    assert video.made_by_wick(VideoInfo("av1", 1, 1, "", 1, 1, 1, 0, tags={"WICK": "0.2.0"})) == "0.2.0"
-    assert video.made_by_wick(info) == ""
+    assert video_args.made_by_wick(VideoInfo("av1", 1, 1, "", 1, 1, 1, 0, tags={"WICK": "0.2.0"})) == "0.2.0"
+    assert video_args.made_by_wick(info) == ""

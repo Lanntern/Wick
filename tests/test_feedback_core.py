@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from wick import convert, quality, steps, tools, video, video_encoders
+from wick import convert, quality, steps, tools, video_encoders, video_preview
 from wick.formats import ImageInfo
 from wick.probe import StreamInfo, VideoInfo
 from wick.settings import Settings
@@ -116,15 +116,15 @@ class CancellationTests(unittest.TestCase):
             info = VideoInfo("h264", 32, 24, "yuv420p", 24, 2, 1000, 0,
                              streams=[StreamInfo(0, "video", "h264")])
             with patch.object(video_encoders, "choose_encoder", return_value="libx265"), \
-                    patch.object(video, "work_name", return_value=sample), \
-                    patch.object(video, "build_args", return_value=["ffmpeg"]), \
+                    patch.object(video_preview, "work_name", return_value=sample), \
+                    patch.object(video_preview, "build_args", return_value=["ffmpeg"]), \
                     patch.object(tools, "run", side_effect=lambda *a, **k: sample.write_bytes(b"sample")), \
                     patch.object(quality, "score_video_segment", return_value=quality.Score("VMAF", 96)), \
-                    patch.object(video, "_frame_png", return_value=b"png"), \
-                    patch.object(video, "_frame_sequence", side_effect=tools.Cancelled), \
+                    patch.object(video_preview, "_frame_png", return_value=b"png"), \
+                    patch.object(video_preview, "_frame_sequence", side_effect=tools.Cancelled), \
                     patch.object(tempfile, "mkdtemp", return_value=str(frames)):
                 with self.assertRaises(tools.Cancelled):
-                    video.preview_video(root / "input.mp4", info, Settings(video_quality="custom"))
+                    video_preview.preview_video(root / "input.mp4", info, Settings(video_quality="custom"))
             self.assertFalse(sample.exists())
             self.assertFalse(frames.exists())
 

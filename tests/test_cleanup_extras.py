@@ -369,7 +369,7 @@ def test_a_mac_app_goes_to_the_trash_with_its_files_and_comes_back(tmp_path, mon
     from wick import journal
     from wick.cleanup import actions, macapps
     from wick.cleanup.common import Candidate
-    from wick.engine import undo_run
+    from wick.undo import undo_run
 
     home = tmp_path / "home"
     bundle = _mac_app(tmp_path / "Applications", "Example", "com.example.App")

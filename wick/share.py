@@ -195,7 +195,7 @@ def _free_name(folder: Path, stem: str, ext: str) -> Path:
 
 def _fit_video(src: Path, out_dir: Path, info, target: int, say: Progress,
                cancel: threading.Event | None) -> Shared:
-    from .video import display_filter
+    from .video_args import display_filter
 
     seconds = max(0.5, info.duration)
     has_audio = bool(info.audio_streams())

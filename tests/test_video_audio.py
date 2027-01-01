@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from wick import video
+from wick import video, video_args, video_look
 from wick.probe import StreamInfo, probe_video
 from wick.settings import Settings
 
@@ -29,9 +29,9 @@ def test_lower_copies_are_found_by_language_and_quality():
     commentary = a(3, "ac3", "eng", 2, title="Director's commentary", commentary=True)
     dts_ma, dts = a(4, "dts", "fra", 6, profile="DTS-HD MA"), a(5, "dts", "fra", 6, profile="DTS")
     german, untagged = a(6, "ac3", "deu", 6), a(7, "ac3", "", 6)
-    copies = video.lower_copies([truehd, ac3, commentary, dts_ma, dts, german, untagged])
+    copies = video_args.lower_copies([truehd, ac3, commentary, dts_ma, dts, german, untagged])
     assert copies == [ac3, dts]
-    assert not video.lower_copies([a(1, "flac", "eng", 2), a(2, "eac3", "eng", 6)])   # (more channels: not a copy)
+    assert not video_args.lower_copies([a(1, "flac", "eng", 2), a(2, "eac3", "eng", 6)])   # (more channels: not a copy)
 
 
 @needs_ffmpeg
@@ -47,7 +47,7 @@ def test_an_hevc_video_gets_flac_audio_and_loses_the_copy(tmp_path):
            "-disposition:a:0", "default", "-disposition:a:1", "0", str(src))
     info = probe_video(src)
     pcm = info.audio_streams()[1]
-    assert pcm.codec == "pcm_s24le" and pcm.bits == 24 and video.packs_as_flac(pcm, mp4=False)
+    assert pcm.codec == "pcm_s24le" and pcm.bits == 24 and video_args.packs_as_flac(pcm, mp4=False)
     s = Settings(video_dup_audio=True)
     plan = plan_entry(FileEntry(src, src.stat().st_size, "video", 0, video=info, picked=True), s)
     assert plan.convert and plan.route == "video_remux", plan.reason
@@ -71,7 +71,7 @@ def test_surround_is_mixed_down_to_stereo_when_asked(tmp_path):
     src = tmp_path / "in.mkv"
     ffmpeg("-f", "lavfi", "-i", "sine=d=1,aformat=channel_layouts=7.1", "-c:a", "ac3", str(src))
     st = StreamInfo(0, "audio", "ac3", channels=8, layout="7.1", bit_rate=640_000)
-    args = video._audio_args([st], Settings(video_stereo=True), mp4=False, fit=None)
+    args = video_args.audio_args([st], Settings(video_stereo=True), mp4=False, fit=None)
     assert args == ["-c:a:0", "libopus", "-b:a:0", "160k", "-ac:a:0", "2"]
     tools.run([tools.require("ffmpeg"), "-v", "error", "-y", "-i", str(src), "-map", "0", *args,
                str(tmp_path / "out.mka")])
@@ -79,9 +79,9 @@ def test_surround_is_mixed_down_to_stereo_when_asked(tmp_path):
                      str(tmp_path / "out.mka")]).stdout.strip()
     assert got == "2"
     # Copy mode leaves stereo alone; an audio bitrate is used for the mix when set.
-    assert video._audio_args([StreamInfo(0, "audio", "aac", channels=2, bit_rate=128_000)],
+    assert video_args.audio_args([StreamInfo(0, "audio", "aac", channels=2, bit_rate=128_000)],
                              Settings(video_stereo=True), False, None) == []
-    assert "96k" in video._audio_args([st], Settings(video_stereo=True, audio_bitrate=96), False, None)
+    assert "96k" in video_args.audio_args([st], Settings(video_stereo=True, audio_bitrate=96), False, None)
 
 
 def _plan(path, info, s):
@@ -134,9 +134,9 @@ def test_silent_and_identical_soundtracks(tmp_path):
 
 def test_talk_in_a_video_gets_the_speech_bitrate():
     st = StreamInfo(1, "audio", "aac", channels=1, bit_rate=192_000, speech=True)
-    assert video._audio_args([st], Settings(audio_bitrate=128), mp4=False, fit=None)[3] == "48k"
+    assert video_args.audio_args([st], Settings(audio_bitrate=128), mp4=False, fit=None)[3] == "48k"
     st2 = StreamInfo(1, "audio", "aac", channels=2, bit_rate=192_000, speech=True)
-    assert video._audio_args([st2], Settings(audio_bitrate=128), mp4=False, fit=None)[3] == "72k"
+    assert video_args.audio_args([st2], Settings(audio_bitrate=128), mp4=False, fit=None)[3] == "72k"
 
 
 @needs_ffmpeg
@@ -164,8 +164,8 @@ def test_screen_recordings_are_told_from_camera_video(tmp_path):
            "drawbox=x=40:y=200:w=500:h=20:color=gray:t=fill", "-pix_fmt", "yuv420p", "-c:v", "libx264", str(screen))
     ffmpeg("-f", "lavfi", "-i", "testsrc2=s=640x360:d=3,noise=alls=8:allf=t", "-pix_fmt", "yuv420p", "-c:v",
            "libx264", str(camera))
-    assert video.screen_recording(screen, probe_video(screen))
-    assert not video.screen_recording(camera, probe_video(camera))
+    assert video_look.screen_recording(screen, probe_video(screen))
+    assert not video_look.screen_recording(camera, probe_video(camera))
 
 
 def test_dolby_vision_with_a_base_layer_is_planned_and_others_skipped(monkeypatch):
@@ -176,8 +176,8 @@ def test_dolby_vision_with_a_base_layer_is_planned_and_others_skipped(monkeypatc
                          [StreamInfo(0, "video", "hevc")], hdr="Dolby Vision", dv_profile=profile, dv_compat=compat,
                          color={"transfer": "arib-std-b67"})
 
-    assert video.dolby_vision_base(dv(8, 4)) == "HLG" and video.dolby_vision_base(dv(8, 1)) == "HDR10"
-    assert video.dolby_vision_base(dv(5, 0)) == "" and video.dolby_vision_base(dv(8, 6)) == ""
+    assert video_args.dolby_vision_base(dv(8, 4)) == "HLG" and video_args.dolby_vision_base(dv(8, 1)) == "HDR10"
+    assert video_args.dolby_vision_base(dv(5, 0)) == "" and video_args.dolby_vision_base(dv(8, 6)) == ""
 
     class Entry:
         pass
@@ -209,7 +209,7 @@ def test_a_live_photo_clip_keeps_its_name_and_link(tmp_path):
     entries = {e.path.name: e for e in scan([tmp_path], s).entries}
     assert entries["IMG_0001.MOV"].live_pair and entries["IMG_0001.JPG"].live_pair
     info = entries["IMG_0001.MOV"].video
-    assert video.live_photo_id(info) == "6F1A-LIVE"
+    assert video_args.live_photo_id(info) == "6F1A-LIVE"
     import dataclasses
 
     from wick.plan import plan_entry
@@ -221,7 +221,7 @@ def test_a_live_photo_clip_keeps_its_name_and_link(tmp_path):
     try:
         back = probe_video(out)
         # (HEVC: QuickTime files can't hold AV1, and the clip has to stay a .mov to stay paired)
-        assert out.suffix == ".mov" and back.codec == "hevc" and video.live_photo_id(back) == "6F1A-LIVE"
+        assert out.suffix == ".mov" and back.codec == "hevc" and video_args.live_photo_id(back) == "6F1A-LIVE"
     finally:
         out.unlink(missing_ok=True)
     suffixed = plan_entry(entry, Settings(**FAST, output_mode="suffix"))
@@ -250,8 +250,8 @@ def test_grain_is_measured_as_the_formula_says_and_stops_with_the_job(monkeypatc
     info = SimpleNamespace(width=w, height=h, duration=10.0, main_video_index=0)
     stop = threading.Event()
     with tools.cancelling(stop):
-        got = video.noise_sigma(tmp_path / "v.mp4", info)
-    assert len(seen) == video.GRAIN_SAMPLES and all(s is stop for s in seen)
+        got = video_look.noise_sigma(tmp_path / "v.mp4", info)
+    assert len(seen) == video_look.GRAIN_SAMPLES and all(s is stop for s in seen)
 
     y = frame.astype(np.float64)
     conv = np.zeros_like(y)

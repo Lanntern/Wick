@@ -4,7 +4,7 @@ once on slow drives and while a game is in front."""
 import threading
 import time
 
-from wick import drives, engine, video_encoders
+from wick import drives, engine, video_args, video_encoders
 from wick.settings import Settings
 
 
@@ -30,10 +30,9 @@ def test_files_start_biggest_first(tmp_path, monkeypatch):
 
 
 def test_slow_drives_and_graphics_cards_change_the_schedule(tmp_path, monkeypatch):
-    import wick.video as video
 
     monkeypatch.setattr(Settings, "image_workers", lambda self: self.workers or 8)
-    monkeypatch.setattr(video, "parallel_videos", lambda s: 1)
+    monkeypatch.setattr(video_args, "parallel_videos", lambda s: 1)
     monkeypatch.setattr(drives, "slow", lambda paths: "")
     monkeypatch.setattr(video_encoders, "choose_encoder", lambda codec, pref: "libsvtav1")
     plan = engine.schedule(Settings(), [tmp_path], True, True)

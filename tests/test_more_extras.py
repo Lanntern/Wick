@@ -114,7 +114,7 @@ def test_pictures_inside_a_zip_shrink_and_everything_else_stays(tmp_path):
 
 @pytest.mark.skipif(not have("ffmpeg", "ffprobe"), reason="ffmpeg not installed")
 def test_duplicate_subtitle_tracks_are_left_out(tmp_path):
-    from wick import video
+    from wick import video_args, video_look
     from wick.probe import probe_video
 
     srt = "1\n00:00:00,500 --> 00:00:01,500\nHello there\n\n2\n00:00:01,600 --> 00:00:02,500\nBye\n"
@@ -126,9 +126,9 @@ def test_duplicate_subtitle_tracks_are_left_out(tmp_path):
            "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p",
            "-c:s", "srt", "-metadata:s:s", "language=eng", "film.mkv", cwd=tmp_path)
     info = probe_video(src)
-    video.find_duplicate_subtitles(src, info)
+    video_look.find_duplicate_subtitles(src, info)
     assert [t.duplicate for t in info.subtitle_streams()] == [False, True, False]
     s = Settings(video_dup_audio=True)
-    keep_a, keep_s, _dropped = video.select_tracks(info, s)
-    assert len(keep_s) == 2 and "1 duplicate subtitle track left out" in video.tracks_note(info, s)
-    assert len(video.select_tracks(info, Settings())[1]) == 3
+    keep_a, keep_s, _dropped = video_args.select_tracks(info, s)
+    assert len(keep_s) == 2 and "1 duplicate subtitle track left out" in video_args.tracks_note(info, s)
+    assert len(video_args.select_tracks(info, Settings())[1]) == 3

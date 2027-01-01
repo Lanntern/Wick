@@ -376,8 +376,8 @@ def _plan_video(e: FileEntry, s: Settings) -> Plan:
         return _skip("Couldn't read video info")
     if v.duration <= 0:
         return _skip("Unknown duration")
-    from .video import dolby_vision_base, drops_repeats, output_fps, select_tracks
-    from .video import tracks_note as tracks_note_of
+    from .video_args import dolby_vision_base, drops_repeats, output_fps, select_tracks
+    from .video_args import tracks_note as tracks_note_of
 
     base = dolby_vision_base(v) if s.video_dolby_vision else ""
     dv_skip = ("Dolby Vision video. Re-encoding would lose its Dolby Vision layer"
@@ -395,7 +395,7 @@ def _plan_video(e: FileEntry, s: Settings) -> Plan:
         return _plan_video_remux(e, v, s, kept_audio, dropped, tracks_note)
     if dv_skip:
         return _skip(dv_skip)
-    from .video import codec_for
+    from .video_args import codec_for
 
     codec = codec_for(v, s)
     ratio = _video_ratio(v, s, codec, resized, capped, repeats)
@@ -414,7 +414,7 @@ def _plan_video(e: FileEntry, s: Settings) -> Plan:
 def _plan_video_fit(e: FileEntry, v, s: Settings, limit: int) -> Plan:
     """Made to fit under a size limit (Settings › Fit under)."""
     from .formats import human
-    from .video import codec_for
+    from .video_args import codec_for
 
     codec = codec_for(v, s)
     target = video_output_ext(e.path.suffix, codec)
@@ -426,7 +426,7 @@ def _plan_video_remux(e: FileEntry, v, s: Settings, kept_audio: list[Any], dropp
     """Already an efficient codec: the video stays as it is, and only what's around it gets smaller (left-out
     tracks, subtitle fonts, uncompressed or surround audio, broadcast padding) — or nothing is done."""
     from . import subfonts
-    from .video import made_by_wick, packs_as_flac
+    from .video_args import made_by_wick, packs_as_flac
 
     ext = video_output_ext(e.path.suffix, v.codec)
     made = made_by_wick(v)

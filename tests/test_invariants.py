@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from wick import engine, journal, ntfs, trash_restore
+from wick import engine, journal, ntfs, trash_restore, undo
 from wick.cleanup import actions
 from wick.plan import Plan
 from wick.scanner import FileEntry
@@ -144,11 +144,12 @@ def patch_world(monkeypatch):
         fake_os.replace, fake_os.rename, fake_os.remove = world.replace, world.rename, world.remove
         fake_shutil = types.SimpleNamespace(**{k: getattr(shutil, k) for k in dir(shutil) if not k.startswith("__")})
         fake_shutil.move = world.move
-        monkeypatch.setattr(engine, "os", fake_os)
-        monkeypatch.setattr(engine, "shutil", fake_shutil)
+        for module in (engine, undo):
+            monkeypatch.setattr(module, "os", fake_os)
+            monkeypatch.setattr(module, "shutil", fake_shutil)
+            monkeypatch.setattr(module, "trash_restore",
+                                types.SimpleNamespace(find_trashed=world.find_trashed, restore=world.restore))
         monkeypatch.setattr(engine, "move_to_trash", world.trash)
-        monkeypatch.setattr(engine, "trash_restore",
-                            types.SimpleNamespace(find_trashed=world.find_trashed, restore=world.restore))
         monkeypatch.setattr(engine, "trash_available", lambda p: has_bin)
         monkeypatch.setattr(engine, "trusted_again", world.relabel)
         monkeypatch.setattr(engine, "notify_shell", lambda **_: None)
@@ -282,11 +283,12 @@ def test_undo_either_finishes_or_changes_nothing(cfg, tmp_path, patch_world):
         world.faults = faults
         before = {d: sorted(map(str, ps)) for d, ps in world.contents().items()}
         try:
-            done, msg = engine.undo_record("run", rec)
+            done, msg = undo.undo_record("run", rec)
         except Crash:
             done, msg = None, "crash"
         except Exception as e:  # noqa: BLE001 - undo_run catches these per file; the state is what's checked
             done, msg = False, repr(e)
+        assert faults.log                       # (undoing went through the steps that can fail)
         found = world.contents()
         after = {d: sorted(map(str, ps)) for d, ps in found.items()}
         bad = []

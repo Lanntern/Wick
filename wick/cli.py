@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import cast
 
 from . import __version__, journal, presets, tools
-from .engine import DONE, FAILED, FileResult, JobEvents, run_job, undo_run
+from .engine import DONE, FAILED, FileResult, JobEvents, run_job
 from .formats import human
 from .plan import plan_entry
 from .scanner import scan
@@ -37,6 +37,7 @@ from .settings import (
     Settings,
     open_qsettings,
 )
+from .undo import undo_run
 from .video_encoders import available_encoders
 
 
